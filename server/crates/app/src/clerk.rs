@@ -104,7 +104,7 @@ impl Clerk {
         }
         let mut tries = 0;
         loop {
-            match self.workspace.write(&write).await {
+            match self.workspace.write(&write, (self.now_ms)()).await {
                 Ok(done) => return done,
                 Err(problem) => {
                     if let Err(problem) = self.wait(problem, &mut tries).await {

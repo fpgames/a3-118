@@ -21,6 +21,9 @@ const ISSUE_TEMPLATE: &str = ".a3-118/issue.md";
 const PULL_TEMPLATE: &str = ".a3-118/pull.md";
 const USUAL_PULL_TEMPLATE: &str = "pull_request_template.md";
 const OVERLAP_MS: u64 = 5 * 60 * 1000;
+const SETTLE_MS: u64 = 60 * 1000;
+const PAGE: usize = 100;
+const PROBE_LIMIT: u64 = 1000;
 const READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})\
                      {pullRequest{isDraft}}}";
 
@@ -40,6 +43,7 @@ struct Known {
     opened_at: String,
     pull: Option<Pull>,
     steps: Vec<Step>,
+    has_read_steps: bool,
 }
 
 pub struct Workspace {
@@ -150,10 +154,8 @@ impl Workspace {
     }
 
     pub async fn read(&mut self, now_ms: u64) -> Result<Vec<Found>, GitHubError> {
-        let changed = self.catch_up().await?;
-        if self.read_at_ms.is_none() {
-            self.read_steps().await?;
-        }
+        let changed = self.catch_up(now_ms).await?;
+        self.read_steps().await?;
         self.read_at_ms = Some(now_ms);
         Ok(changed.into_iter().filter_map(|id| self.found(id)).collect())
     }
@@ -170,10 +172,10 @@ impl Workspace {
         })
     }
 
-    pub async fn write(&mut self, write: &Write) -> Result<Event, GitHubError> {
+    pub async fn write(&mut self, write: &Write, now_ms: u64) -> Result<Event, GitHubError> {
         Ok(match write {
             Write::Issue { key, spec } => {
-                Event::Opened { key: key.clone(), order: self.open_issue(key, spec).await? }
+                Event::Opened { key: key.clone(), order: self.open_issue(key, spec, now_ms).await? }
             }
             Write::Pull { order, title } => {
                 let Pull { number, state } = self.open_pull(*order, title).await?;
@@ -224,19 +226,41 @@ impl Workspace {
         Ok(home)
     }
 
-    async fn catch_up(&mut self) -> Result<BTreeSet<OrderId>, GitHubError> {
+    async fn catch_up(&mut self, now_ms: u64) -> Result<BTreeSet<OrderId>, GitHubError> {
         let home = self.home().await?;
         let since = self.read_at_ms.map(|at_ms| page::moment(at_ms.saturating_sub(OVERLAP_MS)));
         let since = since.map(|since| format!("&since={since}")).unwrap_or_default();
         let Home { path, login, .. } = &home;
         let sorted = "state=all&sort=created&direction=asc&per_page=100";
-        let entries: Vec<Entry> =
+        let mut entries: Vec<Entry> =
             self.api.list(&format!("{path}/issues?creator={login}&{sorted}{since}")).await?;
+        entries.extend(self.newest(&home, now_ms).await?);
         let (pulls, issues): (Vec<_>, Vec<_>) =
             entries.into_iter().partition(|entry| entry.pull_request.is_some());
         let issues: Vec<_> = issues.into_iter().filter_map(|entry| self.see_issue(home.id, entry)).collect();
         let pulls: Vec<_> = pulls.into_iter().filter_map(|entry| self.see_pull(home.id, entry)).collect();
         Ok(issues.into_iter().chain(pulls).collect())
+    }
+
+    async fn newest(&self, home: &Home, now_ms: u64) -> Result<Vec<Entry>, GitHubError> {
+        let path = format!("{}/issues", home.path);
+        let sorted = format!("state=all&sort=created&direction=desc&per_page={PAGE}");
+        let listed: Vec<Entry> = self.api.get(&format!("{path}?{sorted}")).await?.unwrap_or_default();
+        let settled_at = page::moment(now_ms.saturating_sub(SETTLE_MS));
+        let settled = listed.iter().find(|entry| entry.created_at <= settled_at).map(|entry| entry.number);
+        let oldest = listed.last().filter(|_| listed.len() >= PAGE).map(|entry| entry.number);
+        let start = settled.or(oldest).unwrap_or_default();
+        let last_listed = listed.first().map_or(start, |entry| entry.number);
+        let mut found = Vec::new();
+        for number in (start + 1..).take_while(|number| *number <= start + PROBE_LIMIT) {
+            match self.api.get::<Entry>(&format!("{path}/{number}")).await {
+                Ok(Some(entry)) if entry.number == number => found.push(entry),
+                Ok(None) if number > last_listed => break,
+                Ok(_) | Err(GitHubError::Refused { status: 410, .. }) => {}
+                Err(problem) => return Err(problem),
+            }
+        }
+        Ok(found)
     }
 
     fn see_issue(&mut self, repo: u64, entry: Entry) -> Option<OrderId> {
@@ -253,7 +277,8 @@ impl Workspace {
             return None;
         }
         let opened_at = entry.created_at;
-        self.known.insert(id, Known { key, spec, closed, opened_at, pull: None, steps: Vec::new() });
+        let (pull, steps, has_read_steps) = (None, Vec::new(), false);
+        self.known.insert(id, Known { key, spec, closed, opened_at, pull, steps, has_read_steps });
         Some(id)
     }
 
@@ -276,24 +301,34 @@ impl Workspace {
     }
 
     async fn read_steps(&mut self) -> Result<(), GitHubError> {
+        let unread = self.known.iter().filter(|(_, known)| !known.has_read_steps);
+        let (closed, open): (Vec<_>, Vec<_>) = unread.partition(|(_, known)| known.closed);
+        let since = closed.iter().map(|(_, known)| known.opened_at.clone()).min();
+        let open: Vec<_> = open.into_iter().map(|(id, _)| *id).collect();
         let home = self.home().await?;
-        let Some(since) = self.known.values().map(|known| &known.opened_at).min() else { return Ok(()) };
-        let sorted = "sort=created&direction=asc&per_page=100";
-        let path = format!("{}/issues/comments?{sorted}&since={since}", home.path);
-        let comments: Vec<Comment> = self.api.list(&path).await?;
-        for known in self.known.values_mut() {
-            known.steps.clear();
+        let mut comments = Vec::new();
+        if let Some(since) = since {
+            let sorted = "sort=created&direction=asc&per_page=100";
+            let path = format!("{}/issues/comments?{sorted}&since={since}", home.path);
+            comments.extend(self.api.list::<Comment>(&path).await?);
+        }
+        for OrderId(number) in open {
+            let path = format!("{}/issues/{number}/comments?per_page=100", home.path);
+            comments.extend(self.api.list::<Comment>(&path).await?);
         }
         for Comment { issue_url, body } in comments {
             let number = issue_url.rsplit('/').next().and_then(|number| number.parse().ok());
             let Some(id) = number.map(OrderId) else { continue };
             let steps = steps(&self.seal, home.id, id, body.as_deref().unwrap_or_default());
-            let Some(known) = self.known.get_mut(&id) else { continue };
+            let Some(known) = self.known.get_mut(&id).filter(|known| !known.has_read_steps) else { continue };
             for step in steps {
                 if known.steps.iter().all(|earlier| earlier.run != step.run) {
                     known.steps.push(step);
                 }
             }
+        }
+        for known in self.known.values_mut() {
+            known.has_read_steps = true;
         }
         Ok(())
     }
@@ -302,8 +337,8 @@ impl Workspace {
         self.known.iter().find(|(_, known)| known.key == *key).map(|(id, _)| *id)
     }
 
-    async fn open_issue(&mut self, key: &OrderKey, spec: &Spec) -> Result<OrderId, GitHubError> {
-        self.catch_up().await?;
+    async fn open_issue(&mut self, key: &OrderKey, spec: &Spec, now_ms: u64) -> Result<OrderId, GitHubError> {
+        self.catch_up(now_ms).await?;
         if let Some(id) = self.numbered(key) {
             return Ok(id);
         }
@@ -325,6 +360,7 @@ impl Workspace {
             opened_at: made.created_at,
             pull: None,
             steps: Vec::new(),
+            has_read_steps: true,
         };
         self.known.insert(id, known);
         Ok(id)

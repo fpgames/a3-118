@@ -343,6 +343,7 @@ async fn long_lists_are_read_to_the_end() {
     }
     drop((server, machine));
     github.set_page(1);
+    github.settle();
     let server = Server::start(&github).await;
     let read = async {
         while server.client().orders().await.unwrap().len() < 3 {

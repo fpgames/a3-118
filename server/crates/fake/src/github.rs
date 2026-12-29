@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     future::pending,
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -23,6 +24,8 @@ pub const TOKEN: &str = "fake-github-token";
 pub const LOGIN: &str = "someone";
 const REPO_ID: u64 = 77;
 const MAIN: &str = "main";
+const LAG: Duration = Duration::from_millis(400);
+const LONG_AGO: &str = "2020-01-01T00:00:00Z";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
@@ -41,6 +44,7 @@ struct Entry {
     closed: bool,
     at: String,
     updated: String,
+    made: Instant,
     pull: Option<Branching>,
 }
 
@@ -51,12 +55,20 @@ struct Branching {
     merged: bool,
 }
 
+#[derive(Clone)]
+struct Comment {
+    issue: u64,
+    body: String,
+    at: String,
+    made: Instant,
+}
+
 type Files = BTreeMap<String, String>;
 
 #[derive(Default)]
 struct Repo {
     entries: Vec<Entry>,
-    comments: Vec<(u64, String, String)>,
+    comments: Vec<Comment>,
     branches: BTreeMap<String, Files>,
     trees: Vec<Files>,
     commits: Vec<(usize, usize)>,
@@ -99,6 +111,7 @@ impl GitHub {
             .route("/repos/someone/game", get(about))
             .route("/repos/someone/game/issues", get(issues).post(open_issue))
             .route("/repos/someone/game/issues/comments", get(all_comments))
+            .route("/repos/someone/game/issues/{number}", get(pull))
             .route("/repos/someone/game/issues/{number}/comments", get(comments).post(comment))
             .route("/repos/someone/game/pulls", get(pulls).post(open_pull))
             .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit_pull))
@@ -158,11 +171,22 @@ impl GitHub {
 
     pub fn comments(&self, issue: u64) -> Vec<String> {
         let repo = self.shared.repo();
-        repo.comments.iter().filter(|(on, ..)| *on == issue).map(|(_, body, _)| body.clone()).collect()
+        repo.comments.iter().filter(|comment| comment.issue == issue).map(|it| it.body.clone()).collect()
     }
 
     pub fn add_comment(&self, issue: u64, body: &str) {
-        self.shared.repo().comments.push((issue, body.to_owned(), now()));
+        self.shared.repo().comments.push(Comment::new(issue, body));
+    }
+
+    pub fn settle(&self) {
+        let mut repo = self.shared.repo();
+        for entry in &mut repo.entries {
+            LONG_AGO.clone_into(&mut entry.at);
+            entry.made -= LAG;
+        }
+        for comment in &mut repo.comments {
+            comment.made -= LAG;
+        }
     }
 
     pub fn add_issue(&self, title: &str, body: &str, author: &str) -> u64 {
@@ -197,7 +221,23 @@ impl GitHub {
     }
 }
 
+impl Comment {
+    fn new(issue: u64, body: &str) -> Self {
+        Self { issue, body: body.to_owned(), at: now(), made: Instant::now() }
+    }
+
+    fn shown(&self) -> Value {
+        let url = format!("/repos/{REPO}/issues/{}", self.issue);
+        json!({ "issue_url": url, "body": self.body, "created_at": self.at, "updated_at": self.at })
+    }
+}
+
 impl Repo {
+    fn listed(&self) -> impl Iterator<Item = Value> {
+        let settled = self.entries.iter().map(|entry| entry.made.elapsed() >= LAG);
+        settled.zip(self.numbered()).filter(|(settled, _)| *settled).map(|(_, shown)| shown)
+    }
+
     fn add(&mut self, title: &str, body: &str, author: &str, pull: Option<Branching>) -> u64 {
         let at = now();
         self.entries.push(Entry {
@@ -207,6 +247,7 @@ impl Repo {
             closed: false,
             updated: at.clone(),
             at,
+            made: Instant::now(),
             pull,
         });
         self.entries.len().try_into().unwrap()
@@ -339,7 +380,10 @@ async fn issues(State(shared): State<Shared>, Query(asked): Asked) -> Response {
         creator.as_deref().is_none_or(|creator| author == Some(creator))
             && text(entry, "updated_at") >= &*since
     };
-    let found = shared.repo().numbered().filter(mine).collect();
+    let mut found: Vec<_> = shared.repo().listed().filter(mine).collect();
+    if asked.get("direction").is_some_and(|direction| direction == "desc") {
+        found.reverse();
+    }
     paged(&shared, "/issues", &asked, found)
 }
 
@@ -349,24 +393,22 @@ async fn open_issue(State(shared): State<Shared>, Json(body): Json<Value>) -> Re
     Ok(Json(made))
 }
 
-fn shown((issue, body, at): &(u64, String, String)) -> Value {
-    json!({ "issue_url": format!("/repos/{REPO}/issues/{issue}"), "body": body, "created_at": at, "updated_at": at })
-}
-
 async fn all_comments(State(shared): State<Shared>, Query(asked): Asked) -> Response {
     let since = asked.get("since").cloned().unwrap_or_default();
-    let found = shared.repo().comments.iter().filter(|(.., at)| *at >= since).map(shown).collect();
+    let listed = |comment: &&Comment| comment.at >= since && comment.made.elapsed() >= LAG;
+    let found = shared.repo().comments.iter().filter(listed).map(Comment::shown).collect();
     paged(&shared, "/issues/comments", &asked, found)
 }
 
 async fn comments(State(shared): State<Shared>, Path(number): Path<u64>, Query(asked): Asked) -> Response {
-    let found = shared.repo().comments.iter().filter(|(on, ..)| *on == number).map(shown).collect();
+    let ours = |comment: &&Comment| comment.issue == number;
+    let found = shared.repo().comments.iter().filter(ours).map(Comment::shown).collect();
     paged(&shared, &format!("/issues/{number}/comments"), &asked, found)
 }
 
 async fn comment(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
-    let made = (number, text(&body, "body").to_owned(), now());
-    let reply = shown(&made);
+    let made = Comment::new(number, text(&body, "body"));
+    let reply = made.shown();
     shared.repo().comments.push(made);
     Ok(Json(reply))
 }

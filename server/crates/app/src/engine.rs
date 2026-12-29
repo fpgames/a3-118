@@ -115,10 +115,7 @@ impl Engine {
         let allowed = match &self.desk {
             None => Err(Trouble::NoWorkspace),
             Some(_) if !spec.expects().is_empty() && self.storage.is_none() => Err(Trouble::NoStorage),
-            Some(desk) => [spec.title(), spec.want(), spec.skip(), spec.done()]
-                .into_iter()
-                .try_for_each(|text| desk.screen.check(text))
-                .map_err(|leak| Trouble::NotPublic(leak.to_string())),
+            Some(_) => Ok(()),
         };
         let placed = allowed.and_then(|()| Ok(self.apply(Event::Placed { key: key.clone(), spec })?));
         if let Err(trouble) = placed {

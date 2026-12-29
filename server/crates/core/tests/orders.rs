@@ -278,8 +278,22 @@ fn closing_or_merging_on_github_counts_and_reopening_goes_on() {
     assert_eq!(shop.order().stage, Stage::Cancelled);
     let actions = shop.does(Event::Found { orders: vec![found(false, Some(PullState::Draft), &[])] });
     assert!(matches!(actions.as_slice(), [Action::Write(Write::Pull { .. })]));
+    shop.does(pull_opened());
+    shop.does(started(3));
     shop.does(Event::Found { orders: vec![found(true, Some(PullState::Merged), &[])] });
     assert_eq!(shop.order().stage, Stage::Merged);
+}
+
+#[test]
+fn a_late_result_from_before_the_order_was_reopened_does_not_count() {
+    let mut shop = Shop::working(&[]);
+    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Draft), &[])] });
+    shop.does(Event::Found { orders: vec![found(false, Some(PullState::Draft), &[])] });
+    shop.does(pull_opened());
+    shop.does(started(2));
+    assert_eq!(shop.does(finished(1, ANSWER)), []);
+    assert_eq!(shop.order().stage, Stage::Working { run: run(2) });
+    assert_eq!(shop.does(finished(2, ANSWER)).len(), 1);
 }
 
 #[derive(Debug, Clone, Copy)]
