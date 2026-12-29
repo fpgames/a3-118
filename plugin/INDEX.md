@@ -22,7 +22,7 @@
 
 ## 装到自己的 Cindy
 
-需要 Cindy 0.1.206 或更新。`npm ci && npm run build`，插件在 `plugin/dist`。让 Cindy 安装这个目录，再到插件详情页填 Server 地址和口令。地址只能是带 HTTPS 的域名。
+需要 Cindy 0.1.206 或更新。`npm ci && npm run build`，插件在 `plugin/dist`。让 Cindy 安装这个目录，再到插件详情页填 Server 地址和口令。地址只能是带 HTTPS 的域名。口令要人自己粘贴，Cindy 不让 Agent 填密码框。
 
 写之前读完[编码规范](../docs/CODE.md)，改完运行 `npm run check:web`。
 
