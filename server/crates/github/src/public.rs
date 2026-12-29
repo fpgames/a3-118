@@ -28,6 +28,12 @@ pub struct Leak {
     found: Option<String>,
 }
 
+impl Leak {
+    pub fn what(&self) -> &'static str {
+        self.what
+    }
+}
+
 impl fmt::Display for Leak {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "要写到 GitHub 上的内容里有{}", self.what)?;

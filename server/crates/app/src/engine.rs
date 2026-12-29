@@ -159,9 +159,10 @@ impl Engine {
         let ordered = self.factory.run(run).is_some_and(|run| run.order.is_some());
         let Some(desk) = self.desk.as_ref().filter(|_| ordered) else { return Ok(()) };
         let mut texts = texts.into_iter();
-        texts
-            .try_for_each(|text| desk.screen.check(text))
-            .map_err(|leak| Trouble::NotPublic(leak.to_string()))
+        texts.try_for_each(|text| desk.screen.check(text)).map_err(|leak| {
+            info!(%run, what = leak.what(), "有不能公开的内容，退回去改");
+            Trouble::NotPublic(leak.to_string())
+        })
     }
 
     fn offer(&mut self, run: &RunId, machine: MachineId, offers: Vec<Offer>) -> Result<Vec<Ticket>, Trouble> {
