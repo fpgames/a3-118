@@ -1,0 +1,193 @@
+import { beforeEach, expect, test } from "vitest";
+import { CindyError } from "../src/cindy/cindy.ts";
+import type { RunResult, Work } from "../src/generated/protocol.ts";
+import type { Delivery, Link, LinkState } from "../src/link/link.ts";
+import { createMachine, type Machine } from "../src/roles/machine.ts";
+import { FakeCindy } from "./fake-cindy.ts";
+
+const ONLINE: LinkState = { kind: "online", server: "a3-118.example.com", machine: "mac" };
+const OFFLINE: LinkState = { kind: "offline", server: "a3-118.example.com", reason: "断网" };
+
+class FakeLink implements Link {
+  readonly coming: Work[] = [];
+  readonly results: [string, RunResult][] = [];
+  readonly waits: number[] = [];
+  current = ONLINE;
+  delivery: Delivery = "taken";
+
+  readonly state = (): LinkState => this.current;
+  readonly answerLimitBytes = (): number => 1_000;
+  readonly next = (waitMs: number): Promise<readonly Work[]> => {
+    this.waits.push(waitMs);
+    return Promise.resolve(this.coming.splice(0));
+  };
+  readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
+    if (this.delivery !== "later") this.results.push([run, result]);
+    return Promise.resolve(this.delivery);
+  };
+}
+
+let cindy: FakeCindy;
+let link: FakeLink;
+let machine: Machine;
+let now: number;
+
+const restart = (): void => {
+  machine = createMachine({ cindy, link, nowMs: () => now });
+};
+const steps = async (count: number): Promise<void> => {
+  for (let step = 0; step < count; step += 1) await machine.step();
+};
+
+beforeEach(() => {
+  cindy = new FakeCindy();
+  link = new FakeLink();
+  now = 0;
+  restart();
+});
+
+test("收到一句话就开会话，答完交回去，然后忘掉", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(2);
+  expect(cindy.sent.get("host-r1")).toMatchObject({ session: "s-1", text: "你好" });
+  expect(link.results).toEqual([]);
+  cindy.finish("r1", "在");
+  await steps(2);
+  expect(link.results).toEqual([["r1", { kind: "answered", session: "s-1", answer: "在" }]]);
+  expect(cindy.saved).toEqual({ runs: {} });
+  expect(link.waits).toEqual([20_000, 2_000, 2_000, 20_000]);
+});
+
+test("接着说的话进原来的会话", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  cindy.finish("r1", "在");
+  await steps(1);
+  link.coming.push({ run: "r2", session: "s-1", text: "我上一句说了什么" });
+  await steps(1);
+  expect(cindy.sent.get("host-r2")?.session).toBe("s-1");
+  expect(cindy.sessions.size).toBe(1);
+});
+
+test("同一件活发来很多遍，只做一遍", async () => {
+  for (let time = 0; time < 3; time += 1) {
+    link.coming.push({ run: "r1", text: "你好" }, { run: "r1", text: "你好" });
+    await steps(1);
+  }
+  expect(cindy.sessions.size).toBe(1);
+  expect(cindy.sent.size).toBe(1);
+});
+
+test("刚说完话就被关掉，重开后接着原来那次，不重说", async () => {
+  cindy.dieAfterSend = true;
+  link.coming.push({ run: "r1", text: "你好" });
+  await expect(machine.step()).rejects.toThrow("关掉");
+  restart();
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  cindy.finish("r1", "在");
+  await steps(1);
+  expect(cindy.sessions.size).toBe(1);
+  expect(cindy.sent.size).toBe(1);
+  expect(link.results).toHaveLength(1);
+});
+
+test("断网时做完的，重开并连上后补交", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  link.current = OFFLINE;
+  cindy.finish("r1", "在");
+  await steps(3);
+  expect(link.results).toEqual([]);
+  restart();
+  link.current = ONLINE;
+  link.delivery = "later";
+  await steps(2);
+  expect(link.results).toEqual([]);
+  link.delivery = "taken";
+  await steps(1);
+  expect(link.results).toHaveLength(1);
+});
+
+test("Server 不认的结果只交一次，不会一直重试", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  cindy.finish("r1", "在");
+  link.delivery = "refused";
+  await steps(3);
+  expect(link.results).toHaveLength(1);
+});
+
+test("Cindy 正忙就再试，试太久才放弃", async () => {
+  const busy = () => new CindyError("TASK_BUSY", "正忙", true);
+  cindy.troubles.push(busy(), busy());
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(3);
+  expect(cindy.sent.size).toBe(1);
+
+  link.coming.push({ run: "r2", text: "你好" });
+  cindy.troubles.push(busy());
+  await steps(1);
+  now = 11 * 60_000;
+  cindy.troubles.push(busy());
+  await steps(1);
+  expect(link.results).toEqual([["r2", { kind: "failed", reason: "正忙" }]]);
+});
+
+test("不允许做的事马上说明原因", async () => {
+  cindy.troubles.push(new CindyError("PERMISSION_DENIED", "没有获得允许", false));
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(2);
+  expect(link.results).toEqual([["r1", { kind: "failed", reason: "没有获得允许" }]]);
+});
+
+test("要接的会话被删了，就说找不到", async () => {
+  link.coming.push({ run: "r1", session: "s-9", text: "你好" });
+  await steps(1);
+  expect(link.results).toEqual([["r1", { kind: "failed", reason: "没有这个会话" }]]);
+});
+
+test("会话出错或被停掉，也要交回去", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  cindy.finish("r1", { kind: "failed", reason: "有人在 Cindy 里停掉了它" });
+  await steps(1);
+  expect(link.results).toEqual([
+    ["r1", { kind: "failed", session: "s-1", reason: "有人在 Cindy 里停掉了它" }],
+  ]);
+});
+
+test("会话的设置中途变了，用新的设置再说一次", async () => {
+  cindy.sessions.set("s-7", { id: "s-7", revision: 1 });
+  cindy.saved = { runs: { r1: { kind: "opened", session: "s-7", revision: 1 } } };
+  cindy.sessions.set("s-7", { id: "s-7", revision: 2 });
+  link.coming.push({ run: "r1", session: "s-7", text: "你好" });
+  await steps(1);
+  expect(cindy.sent.size).toBe(1);
+});
+
+test("一件活出了问题，不耽误后面的", async () => {
+  cindy.saved = { runs: { r1: { kind: "opened", session: "s-9", revision: 1 } } };
+  link.coming.push({ run: "r1", session: "s-9", text: "你好" }, { run: "r2", text: "你好" });
+  await steps(1);
+  expect(cindy.sent.has("host-r2")).toBe(true);
+  expect(link.results).toEqual([["r1", { kind: "failed", session: "s-9", reason: "没有这个会话" }]]);
+});
+
+test("回答太长就截短，并且说明", async () => {
+  link.coming.push({ run: "r1", text: "你好" });
+  await steps(1);
+  cindy.finish("r1", '很长的"回答"\n'.repeat(1_000));
+  await steps(1);
+  const [, result] = link.results[0] ?? [];
+  if (result?.kind !== "answered") throw new Error("应该有回答");
+  expect(new TextEncoder().encode(JSON.stringify(result.answer)).length).toBeLessThanOrEqual(1_000);
+  expect(result.answer).toContain("太长了");
+});
+
+test("本机记录坏了，当作没有，不会卡住", async () => {
+  cindy.saved = { runs: { r1: { kind: "odd" } } };
+  link.coming.push({ run: "r2", text: "你好" });
+  await steps(1);
+  expect(cindy.sent.size).toBe(1);
+});

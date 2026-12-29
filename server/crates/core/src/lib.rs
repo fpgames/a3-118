@@ -5,5 +5,5 @@ pub use factory::{Action, Event, Factory, Outcome, Receipt, Refusal, Run, RunSta
 pub use name::{MachineId, NameError, RunId, SessionId};
 
 pub const TEXT_LIMIT: usize = 30_000;
-pub const ANSWER_LIMIT: usize = 200_000;
+pub const ANSWER_LIMIT: usize = 100_000;
 pub const RUN_LIMIT: usize = 10_000;

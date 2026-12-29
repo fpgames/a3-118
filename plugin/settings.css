@@ -1,0 +1,46 @@
+body {
+  margin: 0;
+  padding: 12px;
+  font-size: 14px;
+}
+form {
+  display: grid;
+  gap: 12px;
+}
+label {
+  display: grid;
+  gap: 4px;
+}
+input,
+button {
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface, transparent);
+  border: 1px solid var(--border-default, #8886);
+  border-radius: 8px;
+}
+button {
+  cursor: pointer;
+}
+form button {
+  justify-self: start;
+}
+#connected:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#server {
+  overflow-wrap: anywhere;
+}
+#status {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none;
+}

@@ -1,0 +1,10 @@
+*.md
+.cindy/
+.claude/
+.agents/
+.github/pull_request_template.md
+artifacts/
+dist/
+generated/
+package-lock.json
+server/target/

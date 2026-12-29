@@ -94,7 +94,7 @@ impl Line {
         let (event, hello) = line.next().await.unwrap();
         assert_eq!(event, "hello");
         assert_eq!(hello.get("protocol"), Some(&json!(1)));
-        assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(200_000)));
+        assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(100_000)));
         line
     }
 
@@ -223,7 +223,7 @@ async fn bad_results_are_refused_with_a_reason() {
         ("run-000000000000", answered("s-1", "在"), StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
         (
             run.as_str(),
-            answered("s-1", &"x".repeat(200_001)),
+            answered("s-1", &"x".repeat(100_001)),
             StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::TooLong,
         ),

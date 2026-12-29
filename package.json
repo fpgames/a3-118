@@ -1,0 +1,32 @@
+{
+  "name": "a3-118",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "plugin",
+    "tools"
+  ],
+  "scripts": {
+    "types": "node tools/types/run.ts --write",
+    "format": "prettier --write . && cargo fmt --all --manifest-path server/Cargo.toml",
+    "build": "npm run build --workspace plugin",
+    "check": "npm run check:text && npm run check:server && npm run check:web",
+    "check:text": "node tools/docs/run.ts && node tools/public/run.ts && node tools/comments/run.ts",
+    "check:web": "prettier --check . && eslint . --max-warnings 0 && tsc --noEmit && vitest run",
+    "check:server": "node tools/types/run.ts && cargo fmt --all --manifest-path server/Cargo.toml --check && cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings && cargo test --manifest-path server/Cargo.toml --workspace --locked"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.79.0",
+    "vitest": "5.1.2"
+  }
+}

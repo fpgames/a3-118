@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 3,
+  "id": "a3-118",
+  "name": "A3-118",
+  "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
+  "version": "0.1.0",
+  "minCindyVersion": "0.1.206",
+  "icon": "assets/icon.png",
+  "entry": "main.js",
+  "launch": "resident",
+  "settingsHtml": "settings.html",
+  "agent": { "tasks": true },
+  "network": {
+    "hosts": [],
+    "connections": [
+      {
+        "key": "server",
+        "label": "工厂 Server",
+        "hint": "地址和口令由管理员给",
+        "inject": { "header": "Authorization", "format": "Bearer {value}" },
+        "maxConnections": 1
+      }
+    ]
+  }
+}
