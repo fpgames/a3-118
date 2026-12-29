@@ -25,7 +25,7 @@
 | 提意见 | `POST /v1/orders/{id}/feedback` |
 | 满意，往下走 | `POST /v1/orders/{id}/approve` |
 | 撤销 | `POST /v1/orders/{id}/cancel` |
-| 管理工作仓库和 PAT、机器、成员，清理会话和原始输出。PAT 只能写入，读不回来 | `/v1/admin/...` |
+| 管理机器、成员，清理会话和原始输出 | `/v1/admin/...` |
 
 ## 工头和机器用的
 
