@@ -1,0 +1,246 @@
+#![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
+
+use std::{pin::Pin, time::Duration};
+
+use a3_app::{Client, World, serve};
+use a3_gateway::{Access, Secret};
+use a3_protocol::{ErrorCode, Failure, Receipt, ResultReply, RunResult, RunState, Say, Work};
+use futures_util::{Stream, StreamExt};
+use reqwest::{Response, StatusCode};
+use serde_json::{Value, from_str, json};
+use tokio::{
+    net::TcpListener,
+    sync::oneshot,
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
+
+const SOON: Duration = Duration::from_secs(5);
+
+fn admin() -> String {
+    "a".repeat(40)
+}
+
+fn mac() -> String {
+    "m".repeat(40)
+}
+
+fn win() -> String {
+    "w".repeat(40)
+}
+
+struct Server {
+    url: String,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<std::io::Result<()>>,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(serve(listener, access, World::real(), async {
+            stopped.await.unwrap();
+        }));
+        Self { url, stop, task }
+    }
+
+    fn client(&self) -> Client {
+        Client::new(&self.url, Secret::parse(&admin()).unwrap()).unwrap()
+    }
+
+    async fn say(&self, machine: &str, text: &str, continues: Option<&str>) -> String {
+        let say = Say {
+            machine: machine.to_owned(),
+            text: text.to_owned(),
+            continues: continues.map(ToOwned::to_owned),
+        };
+        self.client().say(&say).await.unwrap()
+    }
+
+    async fn finish(&self, token: &str, run: &str, body: &Value) -> Response {
+        reqwest::Client::new()
+            .post(format!("{}/v1/runs/{run}/result", self.url))
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn online(&self, machine: &str) -> bool {
+        self.client().machines().await.unwrap().iter().any(|view| view.machine == machine && view.online)
+    }
+}
+
+struct Line {
+    bytes: Pin<Box<dyn Stream<Item = Vec<u8>> + Send>>,
+    text: String,
+}
+
+impl Line {
+    async fn open(server: &Server, token: &str) -> Self {
+        let response = reqwest::Client::new()
+            .get(format!("{}/v1/work", server.url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.bytes_stream().filter_map(async |part| part.ok().map(|part| part.to_vec()));
+        let mut line = Self { bytes: Box::pin(bytes), text: String::new() };
+        let (event, hello) = line.next().await.unwrap();
+        assert_eq!(event, "hello");
+        assert_eq!(hello.get("protocol"), Some(&json!(1)));
+        assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(100_000)));
+        line
+    }
+
+    async fn next(&mut self) -> Option<(String, Value)> {
+        loop {
+            if let Some(end) = self.text.find("\n\n") {
+                let block = self.text.drain(..end + 2).collect::<String>();
+                let field = |name: &str| {
+                    block.lines().find_map(|line| line.strip_prefix(name)).map(|text| text.trim().to_owned())
+                };
+                let found = field("event:").zip(field("data:"));
+                if let Some((event, data)) = found {
+                    return Some((event, from_str(&data).unwrap()));
+                }
+                continue;
+            }
+            let part = timeout(SOON, self.bytes.next()).await.expect("等太久了")?;
+            self.text.push_str(&String::from_utf8(part).unwrap());
+        }
+    }
+
+    async fn work(&mut self) -> Work {
+        let (event, data) = self.next().await.unwrap();
+        assert_eq!(event, "work");
+        serde_json::from_value(data).unwrap()
+    }
+}
+
+fn answered(session: &str, answer: &str) -> Value {
+    json!({ "kind": "answered", "session": session, "answer": answer })
+}
+
+#[tokio::test]
+async fn a_question_goes_out_and_the_answer_comes_back() {
+    let server = Server::start().await;
+    let mut line = Line::open(&server, &mac()).await;
+    let first = server.say("mac", "你好", None).await;
+    assert_eq!(line.work().await, Work { run: first.clone(), session: None, text: "你好".to_owned() });
+    let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;
+    assert_eq!(reply.json::<ResultReply>().await.unwrap().receipt, Receipt::Applied);
+    let view = server.client().wait(&first, SOON).await.unwrap();
+    let RunState::Finished { result, .. } = view.state else { panic!("应该已经有回答") };
+    assert_eq!(result, RunResult::Answered { session: "s-1".to_owned(), answer: "在".to_owned() });
+
+    let second = server.say("mac", "我上一句说了什么", Some(&first)).await;
+    let work = line.work().await;
+    assert_eq!((work.run, work.session.as_deref()), (second, Some("s-1")));
+}
+
+#[tokio::test]
+async fn work_waits_for_the_machine_and_is_sent_again_after_a_break() {
+    let server = Server::start().await;
+    let run = server.say("mac", "你好", None).await;
+    assert_eq!(server.client().show(&run).await.unwrap().state, RunState::Waiting);
+    let mut line = Line::open(&server, &mac()).await;
+    assert_eq!(line.work().await.run, run);
+    assert!(server.online("mac").await);
+    drop(line);
+    timeout(SOON, async {
+        while server.online("mac").await {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("断开后应该显示不在线");
+    let mut line = Line::open(&server, &mac()).await;
+    assert_eq!(line.work().await.run, run);
+    for expected in [Receipt::Applied, Receipt::AlreadyDone] {
+        let reply = server.finish(&mac(), &run, &answered("s-1", "在")).await;
+        assert_eq!(reply.json::<ResultReply>().await.unwrap().receipt, expected);
+    }
+    drop(line);
+    let mut line = Line::open(&server, &mac()).await;
+    let next = server.say("mac", "下一句", None).await;
+    assert_eq!(line.work().await.run, next);
+}
+
+#[tokio::test]
+async fn a_new_connection_takes_over_the_old_one() {
+    let server = Server::start().await;
+    let mut old = Line::open(&server, &mac()).await;
+    let mut new = Line::open(&server, &mac()).await;
+    assert_eq!(old.next().await, None);
+    assert!(server.online("mac").await);
+    let run = server.say("mac", "你好", None).await;
+    assert_eq!(new.work().await.run, run);
+}
+
+#[tokio::test]
+async fn nothing_works_without_the_right_token() {
+    let server = Server::start().await;
+    let run = server.say("mac", "你好", None).await;
+    let http = reqwest::Client::new();
+    let wrong = "x".repeat(40);
+    let machine_only = ["/v1/work".to_owned()];
+    let admin_only = [format!("/v1/runs/{run}"), "/v1/machines".to_owned()];
+    for (paths, tokens) in [(&machine_only[..], [admin(), wrong.clone()]), (&admin_only[..], [mac(), wrong])]
+    {
+        for path in paths {
+            let bare = http.get(format!("{}{path}", server.url)).send().await.unwrap();
+            assert_eq!(bare.status(), StatusCode::UNAUTHORIZED, "{path}");
+            for token in &tokens {
+                let reply =
+                    http.get(format!("{}{path}", server.url)).bearer_auth(token).send().await.unwrap();
+                assert_eq!(reply.status(), StatusCode::UNAUTHORIZED, "{path}");
+                assert_eq!(reply.json::<Failure>().await.unwrap().code, ErrorCode::Unauthorized);
+            }
+        }
+    }
+    let say = json!({ "machine": "mac", "text": "你好" });
+    let reply =
+        http.post(format!("{}/v1/admin/say", server.url)).bearer_auth(mac()).json(&say).send().await.unwrap();
+    assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+    let reply = server.finish(&win(), &run, &answered("s-1", "在")).await;
+    assert_eq!(reply.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn bad_results_are_refused_with_a_reason() {
+    let server = Server::start().await;
+    let run = server.say("mac", "你好", None).await;
+    let cases = [
+        (run.as_str(), json!({ "kind": "made_up" }), StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+        (run.as_str(), answered("not a session", "在"), StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+        ("nonsense", answered("s-1", "在"), StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+        ("run-000000000000", answered("s-1", "在"), StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
+        (
+            run.as_str(),
+            answered("s-1", &"x".repeat(100_001)),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::TooLong,
+        ),
+    ];
+    for (run, body, status, code) in cases {
+        let reply = server.finish(&mac(), run, &body).await;
+        assert_eq!(reply.status(), status);
+        assert_eq!(reply.json::<Failure>().await.unwrap().code, code);
+    }
+    assert_eq!(server.client().show(&run).await.unwrap().state, RunState::Waiting);
+}
+
+#[tokio::test]
+async fn stopping_ends_open_connections() {
+    let server = Server::start().await;
+    let mut line = Line::open(&server, &mac()).await;
+    server.stop.send(()).unwrap();
+    assert_eq!(line.next().await, None);
+    timeout(SOON, server.task).await.expect("应该很快停下").unwrap().unwrap();
+}

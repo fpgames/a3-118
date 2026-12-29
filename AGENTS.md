@@ -1,6 +1,6 @@
 # A3-118
 
-一间 Agent 工厂。Server 用 Rust，插件和 Web 用 TypeScript。现在还没有代码，做到哪一步看[计划](docs/PLAN.md)。
+一间 Agent 工厂。Server 用 Rust，插件和 Web 用 TypeScript。做到哪一步看[计划](docs/PLAN.md)。提交前运行 `npm run check`。
 
 ## 基本原则
 

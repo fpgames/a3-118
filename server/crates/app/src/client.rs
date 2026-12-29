@@ -1,0 +1,82 @@
+use std::time::Duration;
+
+use a3_gateway::Secret;
+use a3_protocol::{Failure, MachineView, RunState, RunView, Say, SayReply};
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::time::{Instant, sleep};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(500);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("连不上 Server：{0}")]
+    Network(#[from] reqwest::Error),
+    #[error("Server 不同意：{0}")]
+    Refused(String),
+    #[error("{0} 等到时间了还没有回答，稍后用 show 再看")]
+    TooSlow(String),
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    server: String,
+    admin: Secret,
+}
+
+impl Client {
+    pub fn new(server: &str, admin: Secret) -> Result<Self, ClientError> {
+        let http = reqwest::Client::builder().timeout(TIMEOUT).build()?;
+        Ok(Self { http, server: server.trim_end_matches('/').to_owned(), admin })
+    }
+
+    pub async fn say(&self, say: &Say) -> Result<String, ClientError> {
+        let SayReply { run } = self.call(self.http.post(self.at("/v1/admin/say")), Some(say)).await?;
+        Ok(run)
+    }
+
+    pub async fn show(&self, run: &str) -> Result<RunView, ClientError> {
+        self.call(self.http.get(self.at(&format!("/v1/runs/{run}"))), None::<&()>).await
+    }
+
+    pub async fn machines(&self) -> Result<Vec<MachineView>, ClientError> {
+        self.call(self.http.get(self.at("/v1/machines")), None::<&()>).await
+    }
+
+    pub async fn wait(&self, run: &str, limit: Duration) -> Result<RunView, ClientError> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let view = self.show(run).await?;
+            if matches!(view.state, RunState::Finished { .. }) {
+                return Ok(view);
+            }
+            if Instant::now() >= deadline {
+                return Err(ClientError::TooSlow(run.to_owned()));
+            }
+            sleep(POLL).await;
+        }
+    }
+
+    fn at(&self, path: &str) -> String {
+        format!("{}{path}", self.server)
+    }
+
+    async fn call<T: DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+        body: Option<&impl Serialize>,
+    ) -> Result<T, ClientError> {
+        let request = request.bearer_auth(self.admin.reveal());
+        let request = if let Some(body) = body { request.json(body) } else { request };
+        let response = request.send().await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response.json().await?);
+        }
+        let message = match response.json::<Failure>().await {
+            Ok(failure) => failure.message,
+            Err(_) => status.to_string(),
+        };
+        Err(ClientError::Refused(message))
+    }
+}
