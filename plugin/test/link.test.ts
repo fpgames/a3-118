@@ -152,12 +152,17 @@ test("交结果：收下、不认、稍后再交，分得清", async () => {
     reply = given;
     expect(await link.submit("r1", result)).toEqual({ kind: expected });
   }
-  reply = {
-    kind: "replied",
-    status: 409,
-    body: JSON.stringify({ code: "missing_files", message: "还没交齐，缺：图片" }),
-  };
-  expect(await link.submit("r1", result)).toEqual({ kind: "incomplete", reason: "还没交齐，缺：图片" });
+  const lacks = [
+    ["missing_files", "files"],
+    ["missing_description", "words"],
+    ["not_public", "words"],
+  ] as const;
+  for (const [code, what] of lacks) {
+    reply = { kind: "replied", status: 409, body: JSON.stringify({ code, message: "补一下" }) };
+    expect(await link.submit("r1", result)).toEqual({ kind: "incomplete", what, reason: "补一下" });
+  }
+  reply = { kind: "replied", status: 409, body: JSON.stringify({ code: "新版才有的", message: "不收" }) };
+  expect(await link.submit("r1", result)).toEqual({ kind: "refused" });
 });
 
 test("报文件和核对：说得清为什么不行", async () => {

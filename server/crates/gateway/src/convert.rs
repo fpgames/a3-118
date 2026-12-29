@@ -1,6 +1,6 @@
 use a3_core::{
-    Ask, File, FileKind, FileName, MachineId, Md5, NameError, Offer, Outcome, Receipt, Run, RunId, RunState,
-    SessionId, Work,
+    Ask, Draft, File, FileKind, FileName, MachineId, Md5, NameError, Offer, Order, OrderId, Outcome, Receipt,
+    Run, RunId, RunState, SessionId, Stage, Step, Verdict, Work,
 };
 use a3_protocol as wire;
 
@@ -23,6 +23,50 @@ pub(crate) fn ask(say: wire::Say) -> Result<Ask, NameError> {
         continues: continues.as_deref().map(RunId::parse).transpose()?,
         expects: expects.into_iter().map(wanted).collect(),
     })
+}
+
+pub(crate) fn draft(placed: wire::PlaceOrder) -> Draft {
+    let wire::PlaceOrder { key: _, title, want, skip, done, expects } = placed;
+    Draft { title, want, skip, done, expects: expects.into_iter().map(wanted).collect() }
+}
+
+pub(crate) fn order(order: Order) -> wire::OrderView {
+    let Order { id: OrderId(number), key, spec, pull, steps, stage } = order;
+    wire::OrderView {
+        number,
+        key: key.to_string(),
+        title: spec.title().to_owned(),
+        want: spec.want().to_owned(),
+        skip: spec.skip().to_owned(),
+        done: spec.done().to_owned(),
+        expects: spec.expects().iter().copied().map(kind).collect(),
+        pull,
+        steps: steps.iter().map(step).collect(),
+        state: match stage {
+            Stage::Opening => wire::OrderState::Opening,
+            Stage::Queued { .. } => wire::OrderState::Queued,
+            Stage::Working { run } => wire::OrderState::Working { run: run.to_string() },
+            Stage::Recording { run } => wire::OrderState::Recording { run: run.to_string() },
+            Stage::Finishing => wire::OrderState::Finishing,
+            Stage::Ready => wire::OrderState::Ready,
+            Stage::Merged => wire::OrderState::Merged,
+            Stage::Cancelled => wire::OrderState::Cancelled,
+            Stage::Stopped { reason } => wire::OrderState::Stopped { reason },
+        },
+    }
+}
+
+fn step(step: &Step) -> wire::StepView {
+    wire::StepView {
+        step: step.id.to_string(),
+        run: step.run.to_string(),
+        verdict: match step.verdict {
+            Verdict::Passed => wire::Verdict::Passed,
+            Verdict::Failed => wire::Verdict::Failed,
+        },
+        at_ms: step.at_ms,
+        files: step.files.iter().map(file).collect(),
+    }
 }
 
 pub(crate) fn offer(offer: &wire::Offer) -> Result<Offer, NameError> {

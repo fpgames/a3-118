@@ -1,6 +1,6 @@
 use std::{convert::Infallible, future::ready, sync::Arc, time::Duration};
 
-use a3_core::{ANSWER_LIMIT, MachineId, RunId};
+use a3_core::{ANSWER_LIMIT, MachineId, OrderId, OrderKey, RunId, Spec};
 use a3_protocol as wire;
 use axum::{
     Json, Router,
@@ -42,6 +42,8 @@ pub fn router(access: Access, requests: Requests) -> Router {
         .route("/v1/runs/{run}/files/stored", post(check))
         .route("/v1/runs/{run}/files/{number}", get(link))
         .route("/v1/runs/{run}", get(show))
+        .route("/v1/orders", get(orders).post(place))
+        .route("/v1/orders/{order}", get(order))
         .route("/v1/machines", get(machines))
         .route("/v1/admin/say", post(say))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -156,6 +158,33 @@ async fn show(
     let id = RunId::parse(&run)?;
     let run = gate.ask(|reply| Request::Show { run: id.clone(), reply }).await?;
     Ok(Json(convert::run(run.ok_or(a3_core::Refusal::UnknownRun(id))?)))
+}
+
+async fn place(
+    _: Admin,
+    State(gate): State<Gate>,
+    body: Body<wire::PlaceOrder>,
+) -> Result<Json<wire::OrderView>, Problem> {
+    let Json(placed) = body?;
+    let key = OrderKey::parse(&placed.key)?;
+    let spec = Spec::parse(convert::draft(placed))?;
+    let order = gate.ask(|reply| Request::Place { key, spec, reply }).await??;
+    Ok(Json(convert::order(order)))
+}
+
+async fn orders(_: Admin, State(gate): State<Gate>) -> Result<Json<Vec<wire::OrderView>>, Problem> {
+    let orders = gate.ask(|reply| Request::Orders { reply }).await?;
+    Ok(Json(orders.into_iter().map(convert::order).collect()))
+}
+
+async fn order(
+    _: Admin,
+    State(gate): State<Gate>,
+    Path(number): Path<u64>,
+) -> Result<Json<wire::OrderView>, Problem> {
+    let id = OrderId(number);
+    let order = gate.ask(|reply| Request::Order { order: id, reply }).await?;
+    Ok(Json(convert::order(order.ok_or(a3_core::Refusal::UnknownOrder(id))?)))
 }
 
 async fn machines(_: Admin, State(gate): State<Gate>) -> Result<Json<Vec<wire::MachineView>>, Problem> {

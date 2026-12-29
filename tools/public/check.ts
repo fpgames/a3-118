@@ -15,7 +15,8 @@ const RULES: readonly Rule[] = [
   { what: "模型服务密钥", pattern: /\bsk-[A-Za-z0-9_-]{20,}/gu },
   {
     what: "写死的口令",
-    pattern: /\bA3_(?:ADMIN_TOKEN|MACHINES|FILES_KEY_SECRET)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu,
+    pattern:
+      /\bA3_(?:ADMIN_TOKEN|MACHINES|FILES_KEY_SECRET|GITHUB_TOKEN|GITHUB_SIGN_KEY)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu,
   },
   { what: "本机路径", pattern: /(?:\b[A-Za-z]:[\\/](?![\\/])[\w.-]+|\/(?:Users|home)\/[\w.-]+)/gu },
   {

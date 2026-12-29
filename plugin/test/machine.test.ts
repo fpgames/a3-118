@@ -212,7 +212,7 @@ test("没交齐就在同一个会话里催，补上了才算完", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
   await steps(1);
   cindy.finish("r1", "好了");
-  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
+  link.delivery = { kind: "incomplete", what: "files", reason: "还没交齐，缺：图片" };
   await steps(1);
   expect(cindy.sent.get("host-r1-remind-1")).toMatchObject({ session: "s-1" });
   expect(cindy.sent.get("host-r1-remind-1")?.text).toContain("缺：图片");
@@ -228,7 +228,7 @@ test("没交齐就在同一个会话里催，补上了才算完", async () => {
 
 test("催两次还没交齐，就如实说没做成", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
-  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
+  link.delivery = { kind: "incomplete", what: "files", reason: "还没交齐，缺：图片" };
   await steps(1);
   for (const run of ["r1", "r1-remind-1", "r1-remind-2"]) {
     cindy.finish(run, "好了");
@@ -237,4 +237,16 @@ test("催两次还没交齐，就如实说没做成", async () => {
   expect(cindy.sent.size).toBe(3);
   const reason = "催了 2 次，还没交齐，缺：图片";
   expect(link.results).toEqual([["r1", { kind: "failed", session: "s-1", reason }]]);
+});
+
+test("说明写得不对，只请它把回复重写一遍", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯" });
+  await steps(1);
+  cindy.finish("r1", "好了");
+  link.delivery = { kind: "incomplete", what: "words", reason: "没有写 PR 说明" };
+  await steps(1);
+  const text = cindy.sent.get("host-r1-remind-1")?.text ?? "";
+  expect(text).toContain("没有写 PR 说明");
+  expect(text).toContain("完整地再写一遍");
+  expect(text).not.toContain("hand_in");
 });

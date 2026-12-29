@@ -1,0 +1,502 @@
+use std::{
+    collections::BTreeMap,
+    future::pending,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::{net::TcpListener, sync::Notify};
+
+pub const REPO: &str = "someone/game";
+pub const TOKEN: &str = "fake-github-token";
+pub const LOGIN: &str = "someone";
+const REPO_ID: u64 = 77;
+const MAIN: &str = "main";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    LostRequest,
+    LostReply,
+    Limited,
+    HangBefore,
+    HangAfter,
+}
+
+#[derive(Clone)]
+struct Entry {
+    title: String,
+    body: String,
+    author: String,
+    closed: bool,
+    at: String,
+    updated: String,
+    pull: Option<Branching>,
+}
+
+#[derive(Clone)]
+struct Branching {
+    head: String,
+    draft: bool,
+    merged: bool,
+}
+
+type Files = BTreeMap<String, String>;
+
+#[derive(Default)]
+struct Repo {
+    entries: Vec<Entry>,
+    comments: Vec<(u64, String, String)>,
+    branches: BTreeMap<String, Files>,
+    trees: Vec<Files>,
+    commits: Vec<(usize, usize)>,
+    faults: BTreeMap<usize, Fault>,
+    writes: Vec<String>,
+    page: usize,
+    down: bool,
+}
+
+#[derive(Clone, Default)]
+struct Shared {
+    repo: Arc<Mutex<Repo>>,
+    hung: Arc<Notify>,
+    url: String,
+}
+
+pub struct GitHub {
+    pub url: String,
+    shared: Shared,
+}
+
+type Reply = Result<Json<Value>, Response>;
+
+impl Shared {
+    fn repo(&self) -> MutexGuard<'_, Repo> {
+        self.repo.lock().unwrap()
+    }
+}
+
+impl GitHub {
+    pub async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let main = BTreeMap::from([(MAIN.to_owned(), Files::new())]);
+        let repo = Repo { branches: main, page: 100, ..Repo::default() };
+        let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
+        let routes = Router::new()
+            .route("/user", get(async || Json(json!({ "login": LOGIN }))))
+            .route("/graphql", post(ready))
+            .route("/repos/someone/game", get(about))
+            .route("/repos/someone/game/issues", get(issues).post(open_issue))
+            .route("/repos/someone/game/issues/comments", get(all_comments))
+            .route("/repos/someone/game/issues/{number}/comments", get(comments).post(comment))
+            .route("/repos/someone/game/pulls", get(pulls).post(open_pull))
+            .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit_pull))
+            .route("/repos/someone/game/git/ref/heads/{*branch}", get(branch))
+            .route("/repos/someone/game/git/refs", post(open_branch))
+            .route("/repos/someone/game/git/commits/{sha}", get(commit))
+            .route("/repos/someone/game/git/commits", post(add_commit))
+            .route("/repos/someone/game/git/trees", post(add_tree))
+            .route("/repos/someone/game/contents", get(root))
+            .route("/repos/someone/game/contents/{*path}", get(content).put(save))
+            .layer(middleware::from_fn_with_state(shared.clone(), guard))
+            .with_state(shared.clone());
+        tokio::spawn(async { axum::serve(listener, routes).await });
+        Self { url, shared }
+    }
+
+    pub fn fail(&self, write: usize, fault: Fault) {
+        self.shared.repo().faults.insert(write, fault);
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.shared.repo().down = down;
+    }
+
+    pub fn set_page(&self, page: usize) {
+        self.shared.repo().page = page;
+    }
+
+    pub async fn hung(&self) {
+        self.shared.hung.notified().await;
+    }
+
+    pub fn writes(&self) -> Vec<String> {
+        self.shared.repo().writes.clone()
+    }
+
+    pub fn put_file(&self, path: &str, text: &str) {
+        let mut repo = self.shared.repo();
+        repo.branches.get_mut(MAIN).unwrap().insert(path.to_owned(), text.to_owned());
+    }
+
+    pub fn file(&self, branch: &str, path: &str) -> Option<String> {
+        self.shared.repo().branches.get(branch)?.get(path).cloned()
+    }
+
+    pub fn branches(&self) -> Vec<String> {
+        self.shared.repo().branches.keys().cloned().collect()
+    }
+
+    pub fn issues(&self) -> Vec<Value> {
+        self.shared.repo().numbered().filter(|entry| entry.get("pull_request").is_none()).collect()
+    }
+
+    pub fn pulls(&self) -> Vec<Value> {
+        self.shared.repo().numbered().filter(|entry| entry.get("pull_request").is_some()).collect()
+    }
+
+    pub fn comments(&self, issue: u64) -> Vec<String> {
+        let repo = self.shared.repo();
+        repo.comments.iter().filter(|(on, ..)| *on == issue).map(|(_, body, _)| body.clone()).collect()
+    }
+
+    pub fn add_comment(&self, issue: u64, body: &str) {
+        self.shared.repo().comments.push((issue, body.to_owned(), now()));
+    }
+
+    pub fn add_issue(&self, title: &str, body: &str, author: &str) -> u64 {
+        self.shared.repo().add(title, body, author, None)
+    }
+
+    pub fn set_body(&self, number: u64, body: &str) {
+        self.shared.repo().change(number, |entry| body.clone_into(&mut entry.body));
+    }
+
+    pub fn close(&self, number: u64) {
+        self.shared.repo().change(number, |entry| entry.closed = true);
+    }
+
+    pub fn reopen(&self, number: u64) {
+        self.shared.repo().change(number, |entry| entry.closed = false);
+    }
+
+    pub fn merge(&self, number: u64) {
+        let mut repo = self.shared.repo();
+        repo.change(number, |entry| {
+            entry.closed = true;
+            let pull = entry.pull.as_mut().unwrap();
+            assert!(!pull.draft, "草稿不能合并");
+            pull.merged = true;
+        });
+        let body = repo.entries.get(index(number)).unwrap().body.clone();
+        let closed = body.lines().find_map(|line| line.strip_prefix("Closes #")?.trim().parse().ok());
+        if let Some(issue) = closed {
+            repo.change(issue, |entry| entry.closed = true);
+        }
+    }
+}
+
+impl Repo {
+    fn add(&mut self, title: &str, body: &str, author: &str, pull: Option<Branching>) -> u64 {
+        let at = now();
+        self.entries.push(Entry {
+            title: title.to_owned(),
+            body: body.to_owned(),
+            author: author.to_owned(),
+            closed: false,
+            updated: at.clone(),
+            at,
+            pull,
+        });
+        self.entries.len().try_into().unwrap()
+    }
+
+    fn change(&mut self, number: u64, change: impl FnOnce(&mut Entry)) {
+        let entry = self.entries.get_mut(index(number)).unwrap();
+        change(entry);
+        entry.updated = now();
+    }
+
+    fn numbered(&self) -> impl Iterator<Item = Value> {
+        (1_u64..).zip(&self.entries).map(|(number, entry)| {
+            let mut shown = json!({
+                "number": number,
+                "node_id": format!("node-{number}"),
+                "title": entry.title,
+                "body": entry.body,
+                "user": { "login": entry.author },
+                "state": if entry.closed { "closed" } else { "open" },
+                "created_at": entry.at,
+                "updated_at": entry.updated,
+            });
+            if let (Some(pull), Some(fields)) = (&entry.pull, shown.as_object_mut()) {
+                let merged = pull.merged.then(|| entry.updated.clone());
+                fields.insert("draft".into(), pull.draft.into());
+                fields.insert("merged_at".into(), merged.clone().into());
+                fields.insert("pull_request".into(), json!({ "merged_at": merged }));
+                fields.insert("head".into(), pull.head.clone().into());
+            }
+            shown
+        })
+    }
+
+    fn sha(&self, branch: &str) -> Option<String> {
+        self.branches.contains_key(branch).then(|| format!("tip-{branch}"))
+    }
+}
+
+fn index(number: u64) -> usize {
+    usize::try_from(number).unwrap() - 1
+}
+
+fn now() -> String {
+    OffsetDateTime::now_utc().replace_nanosecond(0).unwrap().format(&Rfc3339).unwrap()
+}
+
+fn text<'a>(body: &'a Value, name: &str) -> &'a str {
+    body.get(name).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn refuse(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "message": message }))).into_response()
+}
+
+fn missing() -> Response {
+    refuse(StatusCode::NOT_FOUND, "Not Found")
+}
+
+async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next) -> Response {
+    let allowed =
+        request.headers().get(AUTHORIZATION).is_some_and(|value| value == &format!("Bearer {TOKEN}"));
+    if !allowed {
+        return refuse(StatusCode::UNAUTHORIZED, "Bad credentials");
+    }
+    let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
+    let fault = {
+        let mut repo = shared.repo();
+        if repo.down {
+            return lost();
+        }
+        if request.method() == Method::GET {
+            None
+        } else {
+            let write = format!("{} {}", request.method(), request.uri().path());
+            repo.writes.push(write.replace("/repos/someone/game", ""));
+            let count = repo.writes.len();
+            repo.faults.remove(&count)
+        }
+    };
+    match fault {
+        None => next.run(request).await,
+        Some(Fault::LostRequest) => lost(),
+        Some(Fault::LostReply) => {
+            drop(next.run(request).await);
+            lost()
+        }
+        Some(Fault::Limited) => {
+            let reply = refuse(StatusCode::FORBIDDEN, "You have exceeded a secondary rate limit");
+            ([("retry-after", "0")], reply).into_response()
+        }
+        Some(Fault::HangBefore) => {
+            shared.hung.notify_one();
+            pending().await
+        }
+        Some(Fault::HangAfter) => {
+            drop(next.run(request).await);
+            shared.hung.notify_one();
+            pending().await
+        }
+    }
+}
+
+type Asked = Query<BTreeMap<String, String>>;
+
+fn paged(shared: &Shared, path: &str, asked: &BTreeMap<String, String>, all: Vec<Value>) -> Response {
+    let size = shared.repo().page;
+    let page: usize = asked.get("page").map_or(1, |page| page.parse().unwrap());
+    let more = all.len() > page * size;
+    let shown: Vec<_> = all.into_iter().skip((page - 1) * size).take(size).collect();
+    let mut headers = HeaderMap::new();
+    if more {
+        let kept = asked.iter().filter(|(name, _)| *name != "page");
+        let query = kept.map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("&");
+        let next = format!("<{}/repos/{REPO}{path}?{query}&page={}>; rel=\"next\"", shared.url, page + 1);
+        headers.insert("link", next.parse().unwrap());
+    }
+    (headers, Json(shown)).into_response()
+}
+
+async fn about() -> Json<Value> {
+    Json(json!({ "id": REPO_ID, "full_name": REPO, "default_branch": MAIN }))
+}
+
+async fn issues(State(shared): State<Shared>, Query(asked): Asked) -> Response {
+    let since = asked.get("since").cloned().unwrap_or_default();
+    let creator = asked.get("creator").cloned();
+    let mine = |entry: &Value| {
+        let author = entry.pointer("/user/login").and_then(Value::as_str);
+        creator.as_deref().is_none_or(|creator| author == Some(creator))
+            && text(entry, "updated_at") >= &*since
+    };
+    let found = shared.repo().numbered().filter(mine).collect();
+    paged(&shared, "/issues", &asked, found)
+}
+
+async fn open_issue(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let number = shared.repo().add(text(&body, "title"), text(&body, "body"), LOGIN, None);
+    let made = shared.repo().numbered().nth(index(number)).unwrap();
+    Ok(Json(made))
+}
+
+fn shown((issue, body, at): &(u64, String, String)) -> Value {
+    json!({ "issue_url": format!("/repos/{REPO}/issues/{issue}"), "body": body, "created_at": at, "updated_at": at })
+}
+
+async fn all_comments(State(shared): State<Shared>, Query(asked): Asked) -> Response {
+    let since = asked.get("since").cloned().unwrap_or_default();
+    let found = shared.repo().comments.iter().filter(|(.., at)| *at >= since).map(shown).collect();
+    paged(&shared, "/issues/comments", &asked, found)
+}
+
+async fn comments(State(shared): State<Shared>, Path(number): Path<u64>, Query(asked): Asked) -> Response {
+    let found = shared.repo().comments.iter().filter(|(on, ..)| *on == number).map(shown).collect();
+    paged(&shared, &format!("/issues/{number}/comments"), &asked, found)
+}
+
+async fn comment(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
+    let made = (number, text(&body, "body").to_owned(), now());
+    let reply = shown(&made);
+    shared.repo().comments.push(made);
+    Ok(Json(reply))
+}
+
+async fn pulls(State(shared): State<Shared>, Query(asked): Asked) -> Response {
+    let head = asked.get("head").and_then(|head| head.split_once(':')).map(|(_, head)| head.to_owned());
+    let matching = |entry: &Value| {
+        entry.get("pull_request").is_some() && head.as_deref().is_none_or(|head| text(entry, "head") == head)
+    };
+    let found = shared.repo().numbered().filter(matching).collect();
+    paged(&shared, "/pulls", &asked, found)
+}
+
+async fn open_pull(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    let head = text(&body, "head").to_owned();
+    let taken = repo
+        .entries
+        .iter()
+        .any(|entry| !entry.closed && entry.pull.as_ref().is_some_and(|pull| pull.head == head));
+    if taken || !repo.branches.contains_key(&head) {
+        return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "Validation Failed"));
+    }
+    let draft = body.get("draft").and_then(Value::as_bool).unwrap_or_default();
+    let pull = Branching { head, draft, merged: false };
+    let number = repo.add(text(&body, "title"), text(&body, "body"), LOGIN, Some(pull));
+    let made = repo.numbered().nth(index(number)).unwrap();
+    Ok(Json(made))
+}
+
+async fn pull(State(shared): State<Shared>, Path(number): Path<u64>) -> Reply {
+    shared.repo().numbered().nth(index(number)).map(Json).ok_or_else(missing)
+}
+
+async fn edit_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    repo.change(number, |entry| text(&body, "body").clone_into(&mut entry.body));
+    repo.numbered().nth(index(number)).map(Json).ok_or_else(missing)
+}
+
+async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let id = body.pointer("/variables/id").and_then(Value::as_str).unwrap_or_default();
+    let number = id.strip_prefix("node-").and_then(|number| number.parse().ok()).ok_or_else(missing)?;
+    shared.repo().change(number, |entry| entry.pull.as_mut().unwrap().draft = false);
+    Ok(Json(json!({ "data": { "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } } } })))
+}
+
+async fn branch(State(shared): State<Shared>, Path(branch): Path<String>) -> Reply {
+    let sha = shared.repo().sha(&branch).ok_or_else(missing)?;
+    Ok(Json(json!({ "object": { "sha": sha } })))
+}
+
+async fn commit(State(shared): State<Shared>, Path(sha): Path<String>) -> Reply {
+    let mut repo = shared.repo();
+    let branch = sha.strip_prefix("tip-").ok_or_else(missing)?;
+    let files = repo.branches.get(branch).cloned().ok_or_else(missing)?;
+    repo.trees.push(files);
+    Ok(Json(json!({ "tree": { "sha": format!("tree-{}", repo.trees.len() - 1) } })))
+}
+
+async fn add_tree(State(shared): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+    let mut repo = shared.repo();
+    let items = body.get("tree").and_then(Value::as_array).into_iter().flatten();
+    let files = items.map(|item| (text(item, "path").to_owned(), text(item, "content").to_owned()));
+    repo.trees.push(files.collect());
+    Json(json!({ "sha": format!("tree-{}", repo.trees.len() - 1) }))
+}
+
+async fn add_commit(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    let tree = text(&body, "tree").strip_prefix("tree-").and_then(|tree| tree.parse().ok());
+    let parents = body.get("parents").and_then(Value::as_array).map_or(0, Vec::len);
+    repo.commits.push((tree.ok_or_else(missing)?, parents));
+    Ok(Json(json!({ "sha": format!("commit-{}", repo.commits.len() - 1) })))
+}
+
+async fn open_branch(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    let name = text(&body, "ref").strip_prefix("refs/heads/").ok_or_else(missing)?.to_owned();
+    if repo.branches.contains_key(&name) {
+        return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "Reference already exists"));
+    }
+    let commit = text(&body, "sha").strip_prefix("commit-").and_then(|commit| commit.parse::<usize>().ok());
+    let (tree, _) = commit.and_then(|commit| repo.commits.get(commit).copied()).ok_or_else(missing)?;
+    let files = repo.trees.get(tree).cloned().ok_or_else(missing)?;
+    repo.branches.insert(name, files);
+    Ok(Json(json!({})))
+}
+
+async fn root(state: State<Shared>, asked: Asked, headers: HeaderMap) -> Response {
+    content(state, Path(String::new()), asked, headers).await
+}
+
+async fn content(
+    State(shared): State<Shared>,
+    Path(path): Path<String>,
+    Query(asked): Asked,
+    headers: HeaderMap,
+) -> Response {
+    let repo = shared.repo();
+    let Some(files) = repo.branches.get(asked.get("ref").map_or(MAIN, String::as_str)) else {
+        return missing();
+    };
+    if let Some(found) = files.get(&path) {
+        let raw = headers.get("accept").is_some_and(|value| value.to_str().unwrap().contains("raw"));
+        let packed = BASE64_STANDARD.encode(found);
+        let shown = json!({ "sha": format!("blob-{}", found.len()), "content": format!("{packed}\n") });
+        return if raw { found.clone().into_response() } else { Json(shown).into_response() };
+    }
+    let folder = if path.is_empty() { String::new() } else { format!("{path}/") };
+    let inside = files.keys().filter_map(|name| {
+        let rest = name.strip_prefix(&folder)?;
+        let first = rest.split('/').next()?;
+        Some((first.to_owned(), json!({ "name": first, "path": format!("{folder}{first}") })))
+    });
+    let items: BTreeMap<_, _> = inside.collect();
+    if items.is_empty() && !path.is_empty() {
+        return missing();
+    }
+    Json(items.into_values().collect::<Vec<_>>()).into_response()
+}
+
+async fn save(State(shared): State<Shared>, Path(path): Path<String>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    let files = repo.branches.get_mut(text(&body, "branch")).ok_or_else(missing)?;
+    let current = files.get(&path).map(|found| format!("blob-{}", found.len()));
+    if current.as_deref() != body.get("sha").and_then(Value::as_str) {
+        return Err(refuse(StatusCode::CONFLICT, "does not match"));
+    }
+    let bytes = BASE64_STANDARD.decode(text(&body, "content")).unwrap();
+    files.insert(path, String::from_utf8(bytes).unwrap());
+    Ok(Json(json!({})))
+}

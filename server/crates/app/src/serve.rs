@@ -3,6 +3,7 @@ use std::io;
 use a3_core::Factory;
 use a3_files::Storage;
 use a3_gateway::{Access, router};
+use a3_github::Workspace;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -17,13 +18,14 @@ const WAITING_REQUESTS: usize = 256;
 pub async fn serve(
     listener: TcpListener,
     access: Access,
-    mut world: World,
+    world: World,
     storage: Option<Storage>,
+    workspace: Option<Workspace>,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (requests, incoming) = mpsc::channel(WAITING_REQUESTS);
     let probed = probe(storage.clone(), (world.now_ms)());
-    let engine = Engine::new(Factory::new(access.machines().cloned()), world, storage);
+    let engine = Engine::new(Factory::new(access.machines().cloned()), world, storage, workspace);
     let (stopping, stopped) = watch::channel(false);
     let http = axum::serve(listener, router(access, requests)).with_graceful_shutdown(until(stopped.clone()));
     let signal = async {

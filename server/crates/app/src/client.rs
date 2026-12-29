@@ -1,11 +1,12 @@
 use std::time::Duration;
 
 use a3_gateway::Secret;
-use a3_protocol::{Failure, FileLink, MachineView, RunState, RunView, Say, SayReply};
+use a3_protocol::{Failure, FileLink, MachineView, OrderView, PlaceOrder, RunState, RunView, Say, SayReply};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+const PLACE_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +34,18 @@ impl Client {
     pub async fn say(&self, say: &Say) -> Result<String, ClientError> {
         let SayReply { run } = self.call(self.http.post(self.at("/v1/admin/say")), Some(say)).await?;
         Ok(run)
+    }
+
+    pub async fn place(&self, order: &PlaceOrder) -> Result<OrderView, ClientError> {
+        self.call(self.http.post(self.at("/v1/orders")).timeout(PLACE_TIMEOUT), Some(order)).await
+    }
+
+    pub async fn orders(&self) -> Result<Vec<OrderView>, ClientError> {
+        self.call(self.http.get(self.at("/v1/orders")), None::<&()>).await
+    }
+
+    pub async fn order(&self, number: u64) -> Result<OrderView, ClientError> {
+        self.call(self.http.get(self.at(&format!("/v1/orders/{number}"))), None::<&()>).await
     }
 
     pub async fn show(&self, run: &str) -> Result<RunView, ClientError> {

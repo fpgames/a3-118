@@ -8,6 +8,10 @@ pub enum NameError {
     Run,
     #[error("会话编号的格式不对")]
     Session,
+    #[error("下单编号的格式不对")]
+    Order,
+    #[error("步骤名只能用小写字母、数字和连字符，最多 32 个字")]
+    Step,
     #[error("文件名不能带文件夹、引号和换行，不能以点开头，最多 200 字节")]
     File,
     #[error("md5 要写成 32 位十六进制")]
@@ -38,15 +42,21 @@ macro_rules! name {
     };
 }
 
-name!(MachineId, Machine, |text| {
+fn is_short_name(text: &str) -> bool {
     (1..=32).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-});
-name!(RunId, Run, |text| {
-    text.strip_prefix("run-").is_some_and(|rest| {
+}
+
+fn is_random_after(prefix: &str, text: &str) -> bool {
+    text.strip_prefix(prefix).is_some_and(|rest| {
         rest.len() == 12 && rest.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
     })
-});
+}
+
+name!(MachineId, Machine, is_short_name);
+name!(StepId, Step, is_short_name);
+name!(RunId, Run, |text| is_random_after("run-", text));
+name!(OrderKey, Order, |text| is_random_after("order-", text));
 name!(SessionId, Session, |text| {
     (1..=128).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.'))
@@ -54,7 +64,7 @@ name!(SessionId, Session, |text| {
 
 #[cfg(test)]
 mod tests {
-    use super::{MachineId, RunId, SessionId};
+    use super::{MachineId, OrderKey, RunId, SessionId};
 
     #[test]
     fn names_only_accept_their_own_shape() {
@@ -68,6 +78,8 @@ mod tests {
         for bad in ["7f3k9qabcdef", "run-7f3k9q", "run-7F3K9QABCDEF", "run-7f3k9qabcde/"] {
             assert!(RunId::parse(bad).is_err(), "{bad}");
         }
+        assert!(OrderKey::parse("order-7f3k9qabcdef").is_ok());
+        assert!(OrderKey::parse("run-7f3k9qabcdef").is_err());
         assert!(SessionId::parse("1e2f-44_a:b.c").is_ok());
         for bad in ["", "a b", "a\nb", &"a".repeat(129)] {
             assert!(SessionId::parse(bad).is_err(), "{bad}");

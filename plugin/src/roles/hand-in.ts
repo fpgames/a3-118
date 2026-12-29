@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Offer, type FileKind, type HandedIn, type Ticket, type Work } from "../generated/protocol.ts";
-import type { Link } from "../link/link.ts";
+import type { Lack, Link } from "../link/link.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   image: "图片",
@@ -32,8 +32,13 @@ export function briefing({ run, expects }: Work): string {
   return `\n\n---\n\n这件活必须交：${names(expects)}。每样至少一个，做完后这样交：\n${howTo(run)}`;
 }
 
-export function reminder(run: string, reason: string): string {
-  return `${reason}。请补上，做法是：\n${howTo(run)}`;
+export function reminder(run: string, { what, reason }: Lack): string {
+  switch (what) {
+    case "files":
+      return `${reason}。请补上，做法是：\n${howTo(run)}`;
+    case "words":
+      return `${reason}。改好以后，把最后一条回复完整地再写一遍。`;
+  }
 }
 
 function command({ upload }: Ticket): string {

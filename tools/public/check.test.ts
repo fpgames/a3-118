@@ -14,6 +14,7 @@ test.each([
   ["云服务密钥", join("LT", "AI5t", "A1b2".repeat(5))],
   ["写死的口令", join("A3_FILES_KEY_SECRET", "=", "b".repeat(30))],
   ["写死的口令", join("A3_ADMIN_TOKEN", "=", "b".repeat(32))],
+  ["写死的口令", join("A3_GITHUB_SIGN_KEY", "=", "b".repeat(32))],
   ["写死的口令", join("A3_MACHINES", "=mac=", "b".repeat(32))],
   ["本机路径", join("C:", "\\Users\\someone")],
   ["本机路径", join("D:", "/work/thing")],

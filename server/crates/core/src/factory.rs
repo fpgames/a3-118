@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ANSWER_LIMIT, FILES_PER_RUN, File, FileKind, FileName, MachineId, Offer, RUN_LIMIT, RunId, SessionId,
-    TEXT_LIMIT,
+    ANSWER_LIMIT, DESCRIPTION_LIMIT, FILES_PER_RUN, File, FileKind, FileName, Found, MachineId, ORDER_LIMIT,
+    Offer, Order, OrderId, OrderKey, RUN_LIMIT, RunId, SessionId, Spec, Stage, Step, StepId, TEXT_LIMIT,
+    Verdict, Write, description, order::brief, orders::Orders,
 };
+
+const ONLY_STEP: &str = "work";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -22,6 +25,7 @@ pub enum RunState {
 pub struct Run {
     pub id: RunId,
     pub machine: MachineId,
+    pub order: Option<OrderId>,
     pub text: String,
     pub session: Option<SessionId>,
     pub expects: BTreeSet<FileKind>,
@@ -68,11 +72,21 @@ pub enum Event {
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Finished { run: RunId, machine: MachineId, outcome: Outcome, at_ms: u64 },
+    Placed { key: OrderKey, spec: Spec },
+    Opened { key: OrderKey, order: OrderId },
+    PullOpened { order: OrderId, pull: u64, template: String },
+    Started { order: OrderId, run: RunId, at_ms: u64 },
+    Recorded { order: OrderId, run: RunId },
+    Readied { order: OrderId },
+    WriteFailed { write: Write, reason: String },
+    Found { orders: Vec<Found> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Send { machine: MachineId, work: Work },
+    Start { order: OrderId },
+    Write(Write),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +127,16 @@ pub enum Refusal {
     UnknownFile(u32),
     #[error("还没交齐，缺：{}", list(.0))]
     MissingFiles(Vec<FileKind>),
+    #[error(
+        "最后一条回复里要有一份 PR 说明，写在 <pull> 和 </pull> 之间，不能是空的，最多 {DESCRIPTION_LIMIT} 字节"
+    )]
+    NoDescription,
+    #[error("没有这张订单：{0}")]
+    UnknownOrder(OrderId),
+    #[error("{0} 已经用在另一张内容不同的订单上")]
+    RepeatedOrder(OrderKey),
+    #[error("订单已满，最多 {ORDER_LIMIT} 张")]
+    TooManyOrders,
 }
 
 #[derive(Debug)]
@@ -120,7 +144,8 @@ pub struct Factory {
     machines: BTreeSet<MachineId>,
     online: BTreeSet<MachineId>,
     runs: BTreeMap<RunId, Run>,
-    order: Vec<RunId>,
+    sequence: Vec<RunId>,
+    orders: Orders,
 }
 
 impl Factory {
@@ -129,7 +154,8 @@ impl Factory {
             machines: machines.into_iter().collect(),
             online: BTreeSet::new(),
             runs: BTreeMap::new(),
-            order: Vec::new(),
+            sequence: Vec::new(),
+            orders: Orders::default(),
         }
     }
 
@@ -138,7 +164,22 @@ impl Factory {
     }
 
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
-        self.order.iter().filter_map(|id| self.runs.get(id))
+        self.sequence.iter().filter_map(|id| self.runs.get(id))
+    }
+
+    pub fn order(&self, id: OrderId) -> Option<&Order> {
+        self.orders.get(id)
+    }
+
+    pub fn orders(&self) -> impl Iterator<Item = &Order> {
+        self.orders.all()
+    }
+
+    pub fn file(&self, run: &RunId, number: u32) -> Option<&File> {
+        let current = self.runs.get(run).into_iter().flat_map(|run| &run.files);
+        let recorded = self.orders().flat_map(|order| &order.steps).filter(|step| step.run == *run);
+        let mut files = current.chain(recorded.flat_map(|step| &step.files));
+        files.find(|file| file.number == number && file.stored)
     }
 
     pub fn machines(&self) -> impl Iterator<Item = (&MachineId, bool)> {
@@ -152,10 +193,18 @@ impl Factory {
                 self.online.remove(&machine);
                 Ok((Receipt::Applied, Vec::new()))
             }
-            Event::Asked { run, ask, at_ms } => self.ask(run, ask, at_ms),
+            Event::Asked { run, ask, at_ms } => self.ask(run, None, ask, at_ms),
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Finished { run, machine, outcome, at_ms } => self.finish(&run, &machine, outcome, at_ms),
+            Event::Placed { key, spec } => self.orders.place(key, spec),
+            Event::Opened { key, order } => Ok(self.orders.opened(key, order)),
+            Event::PullOpened { order, pull, template } => self.orders.pull_opened(order, pull, template),
+            Event::Started { order, run, at_ms } => self.start(order, run, at_ms),
+            Event::Recorded { order, run } => self.orders.recorded(order, &run),
+            Event::Readied { order } => self.orders.readied(order),
+            Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason),
+            Event::Found { orders } => Ok(self.orders.found(orders)),
         }
     }
 
@@ -164,7 +213,7 @@ impl Factory {
             return Err(Refusal::UnknownMachine(machine));
         }
         let mut actions = Vec::new();
-        for id in &self.order {
+        for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && !matches!(run.state, RunState::Finished { .. }) {
                 run.state = RunState::Sent;
@@ -172,10 +221,36 @@ impl Factory {
             }
         }
         self.online.insert(machine);
+        actions.extend(self.orders.queued().map(|order| Action::Start { order }));
         Ok((Receipt::Applied, actions))
     }
 
-    fn ask(&mut self, id: RunId, ask: Ask, at_ms: u64) -> Result<(Receipt, Vec<Action>), Refusal> {
+    fn start(&mut self, id: OrderId, run: RunId, at_ms: u64) -> Result<(Receipt, Vec<Action>), Refusal> {
+        let order = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?;
+        let Stage::Queued { template } = &order.stage else { return Ok((Receipt::AlreadyDone, Vec::new())) };
+        let Some(machine) = self.idlest() else { return Ok((Receipt::Applied, Vec::new())) };
+        let (text, expects) = (brief(id, &order.spec, template), order.spec.expects().clone());
+        let ask = Ask { machine, text, continues: None, expects };
+        let done = self.ask(run.clone(), Some(id), ask, at_ms)?;
+        self.orders.working(id, run)?;
+        Ok(done)
+    }
+
+    fn idlest(&self) -> Option<MachineId> {
+        let busy = |machine: &MachineId| {
+            let unfinished = |run: &&Run| !matches!(run.state, RunState::Finished { .. });
+            self.runs.values().filter(|run| run.machine == *machine).filter(unfinished).count()
+        };
+        self.online.iter().min_by_key(|machine| busy(machine)).cloned()
+    }
+
+    fn ask(
+        &mut self,
+        id: RunId,
+        order: Option<OrderId>,
+        ask: Ask,
+        at_ms: u64,
+    ) -> Result<(Receipt, Vec<Action>), Refusal> {
         let Ask { machine, text, continues, expects } = ask;
         if text.trim().is_empty() || text.len() > TEXT_LIMIT {
             return Err(Refusal::BadText);
@@ -195,6 +270,7 @@ impl Factory {
         let run = Run {
             id: id.clone(),
             machine: machine.clone(),
+            order,
             text,
             session,
             expects,
@@ -204,7 +280,7 @@ impl Factory {
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.runs.insert(id.clone(), run);
-        self.order.push(id);
+        self.sequence.push(id);
         Ok((Receipt::Applied, actions))
     }
 
@@ -298,14 +374,30 @@ impl Factory {
         if length > ANSWER_LIMIT {
             return Err(Refusal::AnswerTooLong);
         }
-        if matches!(outcome, Outcome::Answered { .. }) {
-            let missing = run.missing();
-            if !missing.is_empty() {
-                return Err(Refusal::MissingFiles(missing));
+        let (verdict, text) = match &outcome {
+            Outcome::Answered { answer, .. } => {
+                let missing = run.missing();
+                if !missing.is_empty() {
+                    return Err(Refusal::MissingFiles(missing));
+                }
+                let text = description(answer);
+                if run.order.is_some() && text.is_none() {
+                    return Err(Refusal::NoDescription);
+                }
+                (Verdict::Passed, text.map(ToOwned::to_owned))
             }
-        }
+            Outcome::Failed { .. } => (Verdict::Failed, None),
+        };
         run.state = RunState::Finished { at_ms, outcome };
-        Ok((Receipt::Applied, Vec::new()))
+        let Some(order) = run.order else { return Ok((Receipt::Applied, Vec::new())) };
+        let step = Step {
+            id: StepId::parse(ONLY_STEP).expect("写在代码里的步骤名合规"),
+            run: run.id.clone(),
+            verdict,
+            files: run.latest().filter(|file| file.stored).cloned().collect(),
+            at_ms,
+        };
+        Ok((Receipt::Applied, self.orders.finished(order, step, text)))
     }
 }
 

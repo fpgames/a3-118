@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Cindy } from "../cindy/cindy.ts";
 import {
-  Failure,
   HandedIn,
   Hello,
   PROTOCOL,
@@ -19,8 +18,13 @@ export type LinkState =
   | { readonly kind: "online"; readonly server: string; readonly machine: string }
   | { readonly kind: "offline"; readonly server: string; readonly reason: string };
 
+export interface Lack {
+  readonly what: "files" | "words";
+  readonly reason: string;
+}
+
 export type Delivery =
-  { readonly kind: "taken" | "refused" | "later" } | { readonly kind: "incomplete"; readonly reason: string };
+  { readonly kind: "taken" | "refused" | "later" } | ({ readonly kind: "incomplete" } & Lack);
 
 export type Answer<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
@@ -55,6 +59,13 @@ const FIRST_RETRY_MS = 1_000;
 const LONGEST_RETRY_MS = 30_000;
 const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
+
+const Complaint = z.object({ code: z.string(), message: z.string() });
+const LACKS: ReadonlyMap<string, Lack["what"]> = new Map([
+  ["missing_files", "files"],
+  ["missing_description", "words"],
+  ["not_public", "words"],
+]);
 
 class LinkDown extends Error {}
 
@@ -136,7 +147,7 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
     const reply = await cindy.post(`https://${state.server}/v1/runs/${path}`, JSON.stringify(body));
     if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
-    const failure = Failure.safeParse(json(reply.body));
+    const failure = Complaint.safeParse(json(reply.body));
     return { ok: false, reason: failure.success ? failure.data.message : `Server 回了 ${reply.status}` };
   };
 
@@ -180,9 +191,9 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
       }
       if (reply.status < 400 || reply.status >= 500 || [401, 408, 429].includes(reply.status))
         return { kind: "later" };
-      const failure = Failure.safeParse(json(reply.body));
-      if (failure.success && failure.data.code === "missing_files")
-        return { kind: "incomplete", reason: failure.data.message };
+      const failure = Complaint.safeParse(json(reply.body));
+      const what = failure.success ? LACKS.get(failure.data.code) : undefined;
+      if (failure.success && what) return { kind: "incomplete", what, reason: failure.data.message };
       console.warn(`${run} 的结果没有被收下：${failure.success ? failure.data.message : reply.status}`);
       return { kind: failure.success ? "refused" : "later" };
     },

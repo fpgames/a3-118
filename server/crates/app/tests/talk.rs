@@ -41,7 +41,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(serve(listener, access, World::real(), None, async {
+        let task = tokio::spawn(serve(listener, access, World::real(), None, None, async {
             stopped.await.unwrap();
         }));
         Self { url, stop, task }
