@@ -76,6 +76,10 @@ test("同一件活发来很多遍，只做一遍", async () => {
   }
   expect(cindy.sessions.size).toBe(1);
   expect(cindy.sent.size).toBe(1);
+  expect(link.results).toEqual([]);
+  cindy.finish("r1", "在");
+  await steps(1);
+  expect(link.results).toEqual([["r1", { kind: "answered", session: "s-1", answer: "在" }]]);
 });
 
 test("刚说完话就被关掉，重开后接着原来那次，不重说", async () => {
