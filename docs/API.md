@@ -17,6 +17,7 @@
 | 加一条或改一条流水线，生成一个 PR | `PUT /v1/projects/{id}/pipelines/{name}` | 成员 |
 | 订单列表，可以按人、项目、状态筛选 | `GET /v1/orders` | 成员 |
 | 一张订单的全部内容和每一版结果 | `GET /v1/orders/{id}` | 成员 |
+| 取一份证据，比如截图、录屏、日志 | `GET /v1/orders/{id}/evidence/{evidenceId}` | 成员 |
 | 机器在做什么 | `GET /v1/machines` | 成员 |
 | 实时进度 | `GET /v1/events` | 成员 |
 | 先检查订单写没写全，不真的下单 | `POST /v1/orders/check` | 成员 |
