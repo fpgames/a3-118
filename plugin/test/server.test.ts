@@ -208,12 +208,11 @@ test.skipIf(NOT_BUILT)("会话做出文件，直接传到存储，少一样会�
     const reply = await useTool(link, "hand_in", { run, files: [{ name, bytes: body.length, md5 }] });
     if (!reply.ok) throw new Error(reply.message);
     const command = Commands.parse(reply.result).files[0]?.upload ?? "";
-    const headers = [...command.matchAll(/-H "([^:]+): ([^"]+)"/gu)].map(([, key = "", value = ""]) => [
-      key,
-      value,
-    ]);
+    const headers = new Headers();
+    for (const [, key = "", value = ""] of command.matchAll(/-H "([^:]+): ([^"]+)"/gu))
+      headers.set(key, value);
     const url = /"(http[^"]+)"$/u.exec(command)?.[1] ?? "";
-    return (await fetch(url, { method: "PUT", headers: Object.fromEntries(headers), body })).status;
+    return (await fetch(url, { method: "PUT", headers, body })).status;
   };
   expect(await handIn("正面 1.png", "一张图")).toBe(200);
   const half = await useTool(link, "hand_in_done", { run });
