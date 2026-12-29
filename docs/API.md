@@ -16,7 +16,7 @@
 | 一张订单和它的每一版 | `GET /v1/orders/{id}` |
 | 一张订单的执行记录 | `GET /v1/orders/{id}/records` |
 | 用执行编号查机器、会话和原始输出 | `GET /v1/runs/{id}` |
-| 取一份证据 | `GET /v1/evidence/{id}` |
+| 看一份产物，得到一个临时链接 | `GET /v1/files/{id}` |
 | 每台机器在做什么 | `GET /v1/machines` |
 | 实时进度 | `GET /v1/events` |
 | 检查规格，并找出相关的老订单，不下单 | `POST /v1/orders/check` |
@@ -25,7 +25,7 @@
 | 提意见 | `POST /v1/orders/{id}/feedback` |
 | 满意，往下走 | `POST /v1/orders/{id}/approve` |
 | 撤销 | `POST /v1/orders/{id}/cancel` |
-| 管理工作仓库和 PAT、机器、成员，清理会话和原始输出。PAT 只能写入，读不回来 | `/v1/admin/...` |
+| 管理工作仓库和 PAT、产物存储、机器、成员，清理会话和原始输出。PAT 和存储的密钥只能写入，读不回来 | `/v1/admin/...` |
 
 ## 工头和机器用的
 
@@ -35,7 +35,8 @@
 | 机器用接入码加入，交自检结果 | `POST /v1/machines/join` |
 | 等派给自己的活 | `GET /v1/work` |
 | 报告还在做 | `POST /v1/runs/{id}/alive` |
-| 交结果和证据 | `POST /v1/runs/{id}/result` |
+| 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
+| 交结果 | `POST /v1/runs/{id}/result` |
 
 ## 规矩
 
