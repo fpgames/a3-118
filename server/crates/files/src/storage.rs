@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{error::Error, time::Duration};
 
 use a3_core::{File, FileName, RunId};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -17,8 +17,8 @@ const CHECK_S: u64 = 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("连不上产物存储")]
-    Network,
+    #[error("连不上产物存储：{0}")]
+    Network(String),
     #[error("产物存储不同意，回了 {0}")]
     Refused(u16),
 }
@@ -41,10 +41,26 @@ pub struct Storage {
     http: reqwest::Client,
 }
 
+impl From<reqwest::Error> for StorageError {
+    fn from(error: reqwest::Error) -> Self {
+        let error = error.without_url();
+        let mut reason = error.to_string();
+        let mut cause = error.source();
+        while let Some(inner) = cause {
+            reason = format!("{reason}，{inner}");
+            cause = inner.source();
+        }
+        Self::Network(reason)
+    }
+}
+
 impl Storage {
     pub fn new(config: Config) -> Result<Self, StorageError> {
-        let http = reqwest::Client::builder().timeout(TIMEOUT).build().map_err(|_| StorageError::Network)?;
-        Ok(Self { config, http })
+        Ok(Self { config, http: reqwest::Client::builder().timeout(TIMEOUT).build()? })
+    }
+
+    pub async fn probe(&self, now_ms: u64) -> Result<(), StorageError> {
+        self.size(&format!("{}probe", self.config.prefix), now_ms).await.map(|_| ())
     }
 
     pub fn upload(&self, run: &RunId, file: &File, now_ms: u64) -> Upload {
@@ -69,14 +85,18 @@ impl Storage {
     }
 
     pub async fn arrived(&self, run: &RunId, file: &File, now_ms: u64) -> Result<bool, StorageError> {
-        let url = self.sign("HEAD", &self.key(run, file), Vec::new(), Vec::new(), now_ms, CHECK_S);
-        let reply = self.http.head(url).send().await.map_err(|_| StorageError::Network)?;
+        Ok(self.size(&self.key(run, file), now_ms).await? == Some(file.offer.bytes))
+    }
+
+    async fn size(&self, key: &str, now_ms: u64) -> Result<Option<u64>, StorageError> {
+        let url = self.sign("HEAD", key, Vec::new(), Vec::new(), now_ms, CHECK_S);
+        let reply = self.http.head(url).send().await?;
         match reply.status() {
             StatusCode::OK => {
                 let length = reply.headers().get(CONTENT_LENGTH).and_then(|length| length.to_str().ok());
-                Ok(length.and_then(|length| length.parse().ok()) == Some(file.offer.bytes))
+                Ok(length.and_then(|length| length.parse().ok()))
             }
-            StatusCode::NOT_FOUND => Ok(false),
+            StatusCode::NOT_FOUND => Ok(None),
             other => Err(StorageError::Refused(other.as_u16())),
         }
     }
@@ -130,5 +150,42 @@ fn content_type(name: &FileName) -> &'static str {
         "txt" | "csv" | "html" => "text/plain; charset=utf-8",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::{io::AsyncReadExt, net::TcpListener, time::timeout};
+
+    use super::{Storage, StorageError};
+    use crate::{Config, Settings};
+
+    const TLS_HANDSHAKE: u8 = 0x16;
+
+    #[tokio::test]
+    async fn the_storage_is_reached_over_https_and_problems_do_not_leak_the_link() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let settings = Settings {
+            kind: "s3".to_owned(),
+            endpoint: format!("https://{}", listener.local_addr().unwrap()),
+            region: "auto".to_owned(),
+            bucket: "my-factory".to_owned(),
+            prefix: "a3-118".to_owned(),
+            key_id: "id".to_owned(),
+            key_secret: "secret".to_owned(),
+            link_minutes: 15,
+        };
+        let storage = Storage::new(Config::parse(settings).unwrap()).unwrap();
+        let first = async {
+            let (mut line, _) = listener.accept().await.unwrap();
+            line.read_u8().await.unwrap()
+        };
+        let both = async { tokio::join!(first, storage.probe(1_700_000_000_000)) };
+        let (first, probed) = timeout(Duration::from_secs(5), both).await.expect("没有发起 HTTPS 连接");
+        assert_eq!(first, TLS_HANDSHAKE);
+        let Err(StorageError::Network(reason)) = probed else { panic!("应该连不上") };
+        assert!(!reason.contains("Signature") && !reason.contains("my-factory"), "{reason}");
     }
 }

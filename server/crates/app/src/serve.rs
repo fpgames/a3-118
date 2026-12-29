@@ -8,6 +8,8 @@ use tokio::{
     sync::{mpsc, watch},
 };
 
+use tracing::{error, info};
+
 use crate::{Engine, World};
 
 const WAITING_REQUESTS: usize = 256;
@@ -15,11 +17,12 @@ const WAITING_REQUESTS: usize = 256;
 pub async fn serve(
     listener: TcpListener,
     access: Access,
-    world: World,
+    mut world: World,
     storage: Option<Storage>,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (requests, incoming) = mpsc::channel(WAITING_REQUESTS);
+    let probed = probe(storage.clone(), (world.now_ms)());
     let engine = Engine::new(Factory::new(access.machines().cloned()), world, storage);
     let (stopping, stopped) = watch::channel(false);
     let http = axum::serve(listener, router(access, requests)).with_graceful_shutdown(until(stopped.clone()));
@@ -27,8 +30,17 @@ pub async fn serve(
         stop.await;
         stopping.send_replace(true);
     };
-    let ((), (), served) = tokio::join!(signal, engine.run(incoming, until(stopped)), http.into_future());
+    let ((), (), (), served) =
+        tokio::join!(probed, signal, engine.run(incoming, until(stopped)), http.into_future());
     served
+}
+
+async fn probe(storage: Option<Storage>, now_ms: u64) {
+    let Some(storage) = storage else { return };
+    match storage.probe(now_ms).await {
+        Ok(()) => info!("产物存储能用"),
+        Err(problem) => error!("要交文件的活会失败。{problem}"),
+    }
 }
 
 async fn until(mut stopped: watch::Receiver<bool>) {
