@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 a3-core.workspace = true
+a3-files.workspace = true
 a3-gateway.workspace = true
 a3-protocol.workspace = true
 axum.workspace = true

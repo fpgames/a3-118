@@ -45,11 +45,12 @@
 | `protocol` | 和插件、Web 往来的类型，生成 TypeScript 那份 | 谁都不用 |
 | `store` | 唯一能碰数据库的地方 | `core` |
 | `github` | 唯一能碰 GitHub 的地方，写出去之前检查有没有不能公开的 | `core` |
+| `files` | 唯一能碰对象存储的地方。签临时链接、核对传上来的文件，不经手内容 | `core` |
 | `gateway` | HTTP、事件流、认出是谁。把 `protocol` 的内容变成事件 | `core`、`protocol` |
 | `app` | 主循环，把上面几个装起来 | 全部 |
 | `fake` | 假的机器、GitHub 和时钟，只给测试用 | `core` |
 
-`store`、`github`、`gateway` 互相不认识，要配合就通过主循环。
+`store`、`github`、`files`、`gateway` 互相不认识，要配合就通过主循环。
 
 ## 一步的状态
 

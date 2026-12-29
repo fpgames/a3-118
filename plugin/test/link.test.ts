@@ -135,10 +135,10 @@ test("版本对不上或内容读不懂，说明要更新", async () => {
 
 test("交结果：收下、不认、稍后再交，分得清", async () => {
   const result = { kind: "failed", reason: "没做成" } as const;
-  expect(await link.submit("r1", result)).toBe("later");
+  expect(await link.submit("r1", result)).toEqual({ kind: "later" });
   coming.push(HELLO);
   await link.next(0);
-  expect(await link.submit("r1", result)).toBe("taken");
+  expect(await link.submit("r1", result)).toEqual({ kind: "taken" });
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/result ${JSON.stringify(result)}`);
   const refusal = JSON.stringify({ code: "unknown_run", message: "没有这个执行编号" });
   const cases = [
@@ -150,6 +150,33 @@ test("交结果：收下、不认、稍后再交，分得清", async () => {
   ] as const;
   for (const [given, expected] of cases) {
     reply = given;
-    expect(await link.submit("r1", result)).toBe(expected);
+    expect(await link.submit("r1", result)).toEqual({ kind: expected });
   }
+  reply = {
+    kind: "replied",
+    status: 409,
+    body: JSON.stringify({ code: "missing_files", message: "还没交齐，缺：图片" }),
+  };
+  expect(await link.submit("r1", result)).toEqual({ kind: "incomplete", reason: "还没交齐，缺：图片" });
+});
+
+test("报文件和核对：说得清为什么不行", async () => {
+  const files = [{ name: "a.png", bytes: 1, md5: "0".repeat(32) }];
+  expect(await link.offer("r1", files)).toMatchObject({ ok: false });
+  coming.push(HELLO);
+  await link.next(0);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ files: [{ number: 1, name: "a.png" }] }) };
+  expect(await link.offer("r1", files)).toEqual({
+    ok: true,
+    value: { files: [{ number: 1, name: "a.png" }] },
+  });
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/files ${JSON.stringify({ files })}`);
+  reply = {
+    kind: "replied",
+    status: 502,
+    body: JSON.stringify({ code: "storage_failed", message: "连不上产物存储" }),
+  };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: "连不上产物存储" });
+  reply = { kind: "replied", status: 504, body: "<html>" };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 504" });
 });

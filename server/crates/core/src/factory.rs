@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{ANSWER_LIMIT, MachineId, RUN_LIMIT, RunId, SessionId, TEXT_LIMIT};
+use crate::{
+    ANSWER_LIMIT, FILES_PER_RUN, File, FileKind, FileName, MachineId, Offer, RUN_LIMIT, RunId, SessionId,
+    TEXT_LIMIT,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -21,8 +24,24 @@ pub struct Run {
     pub machine: MachineId,
     pub text: String,
     pub session: Option<SessionId>,
+    pub expects: BTreeSet<FileKind>,
+    pub files: Vec<File>,
     pub asked_at_ms: u64,
     pub state: RunState,
+}
+
+impl Run {
+    pub fn latest(&self) -> impl Iterator<Item = &File> {
+        let newest: BTreeMap<&FileName, u32> =
+            self.files.iter().map(|file| (&file.offer.name, file.number)).collect();
+        self.files.iter().filter(move |file| newest.get(&file.offer.name) == Some(&file.number))
+    }
+
+    pub fn missing(&self) -> Vec<FileKind> {
+        let handed_in: BTreeSet<_> =
+            self.latest().filter(|file| file.stored).map(|file| file.offer.name.kind()).collect();
+        self.expects.difference(&handed_in).copied().collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +49,24 @@ pub struct Work {
     pub run: RunId,
     pub session: Option<SessionId>,
     pub text: String,
+    pub expects: BTreeSet<FileKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub machine: MachineId,
+    pub text: String,
+    pub continues: Option<RunId>,
+    pub expects: BTreeSet<FileKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Connected { machine: MachineId },
     Disconnected { machine: MachineId },
-    Asked { run: RunId, machine: MachineId, text: String, continues: Option<RunId>, at_ms: u64 },
+    Asked { run: RunId, ask: Ask, at_ms: u64 },
+    Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
+    Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Finished { run: RunId, machine: MachineId, outcome: Outcome, at_ms: u64 },
 }
 
@@ -71,6 +101,18 @@ pub enum Refusal {
     AnswerTooLong,
     #[error("记录已满，最多 {RUN_LIMIT} 条")]
     Full,
+    #[error("{0} 已经做完了，不能再交文件")]
+    AlreadyFinished(RunId),
+    #[error("一次报了两个同名的文件：{0}")]
+    RepeatedFile(FileName),
+    #[error("{0} 是空的，或者超过 5 GB")]
+    BadSize(FileName),
+    #[error("文件太多，一次执行最多 {FILES_PER_RUN} 个")]
+    TooManyFiles,
+    #[error("没有编号是 {0} 的文件")]
+    UnknownFile(u32),
+    #[error("还没交齐，缺：{}", list(.0))]
+    MissingFiles(Vec<FileKind>),
 }
 
 #[derive(Debug)]
@@ -110,9 +152,9 @@ impl Factory {
                 self.online.remove(&machine);
                 Ok((Receipt::Applied, Vec::new()))
             }
-            Event::Asked { run, machine, text, continues, at_ms } => {
-                self.ask(run, machine, text, continues, at_ms)
-            }
+            Event::Asked { run, ask, at_ms } => self.ask(run, ask, at_ms),
+            Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
+            Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Finished { run, machine, outcome, at_ms } => self.finish(&run, &machine, outcome, at_ms),
         }
     }
@@ -133,14 +175,8 @@ impl Factory {
         Ok((Receipt::Applied, actions))
     }
 
-    fn ask(
-        &mut self,
-        id: RunId,
-        machine: MachineId,
-        text: String,
-        continues: Option<RunId>,
-        at_ms: u64,
-    ) -> Result<(Receipt, Vec<Action>), Refusal> {
+    fn ask(&mut self, id: RunId, ask: Ask, at_ms: u64) -> Result<(Receipt, Vec<Action>), Refusal> {
+        let Ask { machine, text, continues, expects } = ask;
         if text.trim().is_empty() || text.len() > TEXT_LIMIT {
             return Err(Refusal::BadText);
         }
@@ -156,7 +192,16 @@ impl Factory {
         let session = continues.map(|earlier| self.session_of(earlier, &machine)).transpose()?;
         let online = self.online.contains(&machine);
         let state = if online { RunState::Sent } else { RunState::Waiting };
-        let run = Run { id: id.clone(), machine: machine.clone(), text, session, asked_at_ms: at_ms, state };
+        let run = Run {
+            id: id.clone(),
+            machine: machine.clone(),
+            text,
+            session,
+            expects,
+            files: Vec::new(),
+            asked_at_ms: at_ms,
+            state,
+        };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.runs.insert(id.clone(), run);
         self.order.push(id);
@@ -174,6 +219,62 @@ impl Factory {
             RunState::Waiting | RunState::Sent => None,
         };
         session.ok_or(Refusal::NothingToContinue(earlier))
+    }
+
+    fn open_run(&mut self, id: &RunId, machine: &MachineId) -> Result<&mut Run, Refusal> {
+        let Some(run) = self.runs.get_mut(id) else { return Err(Refusal::UnknownRun(id.clone())) };
+        if &run.machine != machine {
+            return Err(Refusal::NotYours(id.clone()));
+        }
+        match run.state {
+            RunState::Waiting | RunState::Sent => Ok(run),
+            RunState::Finished { .. } => Err(Refusal::AlreadyFinished(id.clone())),
+        }
+    }
+
+    fn offer(
+        &mut self,
+        id: &RunId,
+        machine: &MachineId,
+        offers: Vec<Offer>,
+    ) -> Result<(Receipt, Vec<Action>), Refusal> {
+        let run = self.open_run(id, machine)?;
+        let mut names = BTreeSet::new();
+        for offer in &offers {
+            if !offer.is_sized() {
+                return Err(Refusal::BadSize(offer.name.clone()));
+            }
+            if !names.insert(&offer.name) {
+                return Err(Refusal::RepeatedFile(offer.name.clone()));
+            }
+        }
+        let fresh: Vec<_> =
+            offers.into_iter().filter(|offer| !run.latest().any(|file| &file.offer == offer)).collect();
+        if run.files.len() + fresh.len() > FILES_PER_RUN {
+            return Err(Refusal::TooManyFiles);
+        }
+        for (number, offer) in (1..).skip(run.files.len()).zip(fresh) {
+            run.files.push(File { number, offer, stored: false });
+        }
+        Ok((Receipt::Applied, Vec::new()))
+    }
+
+    fn store(
+        &mut self,
+        id: &RunId,
+        machine: &MachineId,
+        numbers: &[u32],
+    ) -> Result<(Receipt, Vec<Action>), Refusal> {
+        let run = self.open_run(id, machine)?;
+        if let Some(unknown) =
+            numbers.iter().find(|number| !run.files.iter().any(|file| file.number == **number))
+        {
+            return Err(Refusal::UnknownFile(*unknown));
+        }
+        for file in run.files.iter_mut().filter(|file| numbers.contains(&file.number)) {
+            file.stored = true;
+        }
+        Ok((Receipt::Applied, Vec::new()))
     }
 
     fn finish(
@@ -197,11 +298,26 @@ impl Factory {
         if length > ANSWER_LIMIT {
             return Err(Refusal::AnswerTooLong);
         }
+        if matches!(outcome, Outcome::Answered { .. }) {
+            let missing = run.missing();
+            if !missing.is_empty() {
+                return Err(Refusal::MissingFiles(missing));
+            }
+        }
         run.state = RunState::Finished { at_ms, outcome };
         Ok((Receipt::Applied, Vec::new()))
     }
 }
 
 fn work(run: &Run) -> Work {
-    Work { run: run.id.clone(), session: run.session.clone(), text: run.text.clone() }
+    Work {
+        run: run.id.clone(),
+        session: run.session.clone(),
+        text: run.text.clone(),
+        expects: run.expects.clone(),
+    }
+}
+
+fn list(kinds: &[FileKind]) -> String {
+    kinds.iter().map(ToString::to_string).collect::<Vec<_>>().join("、")
 }

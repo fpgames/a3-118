@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use a3_core::{
-    ANSWER_LIMIT, Action, Event, Factory, MachineId, Outcome, Receipt, Refusal, RunId, RunState, SessionId,
-    TEXT_LIMIT,
+    ANSWER_LIMIT, Action, Ask, Event, FILE_LIMIT_BYTES, FILES_PER_RUN, Factory, FileKind, FileName,
+    MachineId, Md5, Offer, Outcome, Receipt, Refusal, RunId, RunState, SessionId, TEXT_LIMIT,
 };
 use proptest::prelude::*;
 
@@ -21,13 +23,30 @@ fn factory() -> Factory {
 }
 
 fn asked(number: usize, on: &str, continues: Option<usize>) -> Event {
-    Event::Asked {
-        run: run(number),
+    expecting(number, on, continues, &[])
+}
+
+fn expecting(number: usize, on: &str, continues: Option<usize>, expects: &[FileKind]) -> Event {
+    let ask = Ask {
         machine: machine(on),
         text: format!("第 {number} 句"),
         continues: continues.map(run),
-        at_ms: 1,
-    }
+        expects: expects.iter().copied().collect(),
+    };
+    Event::Asked { run: run(number), ask, at_ms: 1 }
+}
+
+fn file(name: &str, version: u8) -> Offer {
+    let md5 = Md5::parse(&format!("{version:032x}")).expect("测试里的校验值都合规");
+    Offer { name: FileName::parse(name).expect("测试里的文件名都合规"), bytes: 10, md5 }
+}
+
+fn offered(number: usize, on: &str, offers: Vec<Offer>) -> Event {
+    Event::Offered { run: run(number), machine: machine(on), offers }
+}
+
+fn stored(number: usize, on: &str, numbers: &[u32]) -> Event {
+    Event::Stored { run: run(number), machine: machine(on), numbers: numbers.to_vec() }
 }
 
 fn answered(number: usize, on: &str, in_session: &str) -> Event {
@@ -114,9 +133,7 @@ fn bad_requests_change_nothing() {
     let mut factory = factory();
     let ask = |text: String, on: &str| Event::Asked {
         run: run(1),
-        machine: machine(on),
-        text,
-        continues: None,
+        ask: Ask { machine: machine(on), text, continues: None, expects: BTreeSet::new() },
         at_ms: 1,
     };
     assert_eq!(factory.apply(ask("  ".to_owned(), "mac")), Err(Refusal::BadText));
@@ -135,6 +152,74 @@ fn bad_requests_change_nothing() {
     assert_eq!(factory.run(&run(1)).unwrap().state, RunState::Waiting);
 }
 
+#[test]
+fn work_is_done_only_when_everything_is_handed_in() {
+    let mut factory = factory();
+    let wanted = [FileKind::Image, FileKind::Model];
+    factory.apply(expecting(1, "mac", None, &wanted)).unwrap();
+    let missing = |kinds: &[FileKind]| Err(Refusal::MissingFiles(kinds.to_vec()));
+    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&wanted));
+    factory.apply(offered(1, "mac", vec![file("a.png", 1), file("b.glb", 1)])).unwrap();
+    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&wanted));
+    factory.apply(stored(1, "mac", &[1])).unwrap();
+    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&[FileKind::Model]));
+    factory.apply(stored(1, "mac", &[2])).unwrap();
+    assert_eq!(factory.apply(answered(1, "mac", "s1")).unwrap().0, Receipt::Applied);
+}
+
+#[test]
+fn giving_up_is_allowed_without_files() {
+    let mut factory = factory();
+    factory.apply(expecting(1, "mac", None, &[FileKind::Image])).unwrap();
+    let outcome = Outcome::Failed { session: None, reason: "做不了".to_owned() };
+    let failed = Event::Finished { run: run(1), machine: machine("mac"), outcome, at_ms: 2 };
+    assert_eq!(factory.apply(failed).unwrap().0, Receipt::Applied);
+}
+
+#[test]
+fn the_same_file_is_kept_once_and_a_changed_one_is_a_new_version() {
+    let mut factory = factory();
+    factory.apply(expecting(1, "mac", None, &[FileKind::Image])).unwrap();
+    for _ in 0..3 {
+        factory.apply(offered(1, "mac", vec![file("a.png", 1)])).unwrap();
+    }
+    factory.apply(stored(1, "mac", &[1])).unwrap();
+    factory.apply(offered(1, "mac", vec![file("a.png", 2)])).unwrap();
+    let numbers = |factory: &Factory| -> Vec<(u32, bool)> {
+        factory.run(&run(1)).unwrap().files.iter().map(|file| (file.number, file.stored)).collect()
+    };
+    assert_eq!(numbers(&factory), [(1, true), (2, false)]);
+    let latest: Vec<_> = factory.run(&run(1)).unwrap().latest().map(|file| file.number).collect();
+    assert_eq!(latest, [2]);
+    let missing = Err(Refusal::MissingFiles(vec![FileKind::Image]));
+    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing);
+}
+
+#[test]
+fn files_are_refused_with_a_reason_and_change_nothing() {
+    let mut factory = factory();
+    factory.apply(asked(1, "mac", None)).unwrap();
+    let sized = |bytes| Offer { bytes, ..file("a.png", 1) };
+    let name = file("a.png", 1).name;
+    let many = (0..=FILES_PER_RUN).map(|number| file(&format!("{number}.png"), 1)).collect();
+    let cases = [
+        (offered(1, "win", vec![file("a.png", 1)]), Refusal::NotYours(run(1))),
+        (offered(2, "mac", vec![file("a.png", 1)]), Refusal::UnknownRun(run(2))),
+        (offered(1, "mac", vec![sized(0)]), Refusal::BadSize(name.clone())),
+        (offered(1, "mac", vec![sized(FILE_LIMIT_BYTES + 1)]), Refusal::BadSize(name.clone())),
+        (offered(1, "mac", vec![file("a.png", 1), file("a.png", 2)]), Refusal::RepeatedFile(name)),
+        (offered(1, "mac", many), Refusal::TooManyFiles),
+        (stored(1, "mac", &[1]), Refusal::UnknownFile(1)),
+    ];
+    for (event, refusal) in cases {
+        assert_eq!(factory.apply(event), Err(refusal));
+    }
+    assert_eq!(factory.run(&run(1)).unwrap().files, []);
+    factory.apply(answered(1, "mac", "s1")).unwrap();
+    let late = factory.apply(offered(1, "mac", vec![file("a.png", 1)]));
+    assert_eq!(late, Err(Refusal::AlreadyFinished(run(1))));
+}
+
 fn any_event() -> impl Strategy<Value = Event> {
     let name = prop_oneof![Just("mac"), Just("win")];
     prop_oneof![
@@ -142,6 +227,16 @@ fn any_event() -> impl Strategy<Value = Event> {
         name.clone().prop_map(|on| Event::Disconnected { machine: machine(on) }),
         (0..12_usize, name.clone(), proptest::option::of(0..12_usize))
             .prop_map(|(number, on, continues)| asked(number, on, continues)),
+        (0..12_usize, name.clone()).prop_map(|(number, on)| expecting(
+            number,
+            on,
+            None,
+            &[FileKind::Image, FileKind::Video]
+        )),
+        (0..12_usize, name.clone(), prop_oneof![Just("a.png"), Just("b.mp4")], 0..3_u8)
+            .prop_map(|(number, on, name, version)| offered(number, on, vec![file(name, version)])),
+        (0..12_usize, name.clone(), proptest::collection::vec(1..5_u32, 1..3))
+            .prop_map(|(number, on, numbers)| stored(number, on, &numbers)),
         (0..12_usize, name, 0..4_usize).prop_map(|(number, on, chosen)| answered(
             number,
             on,
@@ -159,7 +254,11 @@ proptest! {
             let online: Vec<_> = factory.machines().filter(|(_, on)| *on).map(|(name, _)| name.clone()).collect();
             let connecting = match &event {
                 Event::Connected { machine } => Some(machine.clone()),
-                Event::Disconnected { .. } | Event::Asked { .. } | Event::Finished { .. } => None,
+                Event::Disconnected { .. }
+                | Event::Asked { .. }
+                | Event::Offered { .. }
+                | Event::Stored { .. }
+                | Event::Finished { .. } => None,
             };
             let result = factory.apply(event);
             for old in &before {
@@ -168,6 +267,14 @@ proptest! {
                 prop_assert_eq!(&new.session, &old.session);
                 if matches!(old.state, RunState::Finished { .. }) {
                     prop_assert_eq!(new, old);
+                }
+                for (kept, file) in new.files.iter().zip(&old.files) {
+                    prop_assert_eq!((kept.number, &kept.offer), (file.number, &file.offer));
+                    prop_assert!(kept.stored || !file.stored);
+                }
+                prop_assert!(new.files.len() >= old.files.len());
+                if matches!(new.state, RunState::Finished { outcome: Outcome::Answered { .. }, .. }) {
+                    prop_assert_eq!(new.missing(), []);
                 }
             }
             let Ok((_, actions)) = result else {

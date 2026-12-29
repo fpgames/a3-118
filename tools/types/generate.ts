@@ -8,6 +8,8 @@ const KNOWN = new Set([
   "properties",
   "required",
   "oneOf",
+  "anyOf",
+  "items",
   "format",
   "minimum",
   "description",
@@ -47,6 +49,12 @@ function write(schema: Schema, where: string, use: (name: string) => void): stri
     use(name);
     return name;
   }
+  if (Array.isArray(schema["anyOf"])) {
+    const choices = schema["anyOf"].map((choice) => object(choice, where));
+    const [only, ...others] = choices.filter((choice) => choice["type"] !== "null");
+    if (!only || others.length > 0) throw new Error(`${where} 的类型太复杂`);
+    return `${write(only, where, use)}.nullable()`;
+  }
   if (Array.isArray(schema["oneOf"])) {
     const options = schema["oneOf"].map((option, index) =>
       write(object(option, where), `${where} 第 ${index + 1} 种`, use),
@@ -69,6 +77,8 @@ function write(schema: Schema, where: string, use: (name: string) => void): stri
       return "z.boolean()";
     case "integer":
       return "z.int().nonnegative()";
+    case "array":
+      return `z.array(${write(object(schema["items"], `${where} 的每一项`), `${where} 的每一项`, use)})`;
     case "object":
       return writeObject(schema, where, use);
     default:

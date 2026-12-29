@@ -38,6 +38,9 @@ pub fn router(access: Access, requests: Requests) -> Router {
         .route("/healthz", get(async || "ok"))
         .route("/v1/work", get(listen))
         .route("/v1/runs/{run}/result", post(finish))
+        .route("/v1/runs/{run}/files", post(offer))
+        .route("/v1/runs/{run}/files/stored", post(check))
+        .route("/v1/runs/{run}/files/{number}", get(link))
         .route("/v1/runs/{run}", get(show))
         .route("/v1/machines", get(machines))
         .route("/v1/admin/say", post(say))
@@ -106,11 +109,43 @@ async fn say(
     State(gate): State<Gate>,
     body: Body<wire::Say>,
 ) -> Result<Json<wire::SayReply>, Problem> {
-    let Json(wire::Say { machine, text, continues }) = body?;
-    let machine = MachineId::parse(&machine)?;
-    let continues = continues.as_deref().map(RunId::parse).transpose()?;
-    let run = gate.ask(|reply| Request::Ask { machine, text, continues, reply }).await??;
+    let Json(say) = body?;
+    let ask = convert::ask(say)?;
+    let run = gate.ask(|reply| Request::Ask { ask, reply }).await??;
     Ok(Json(wire::SayReply { run: run.to_string() }))
+}
+
+async fn offer(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+    body: Body<wire::Offers>,
+) -> Result<Json<wire::Tickets>, Problem> {
+    let run = RunId::parse(&run)?;
+    let Json(wire::Offers { files }) = body?;
+    let offers = files.iter().map(convert::offer).collect::<Result<_, _>>()?;
+    let tickets = gate.ask(|reply| Request::Offer { run, machine, offers, reply }).await??;
+    Ok(Json(convert::tickets(tickets)))
+}
+
+async fn check(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+) -> Result<Json<wire::HandedIn>, Problem> {
+    let run = RunId::parse(&run)?;
+    let handed_in = gate.ask(|reply| Request::Check { run, machine, reply }).await??;
+    Ok(Json(convert::handed_in(handed_in)))
+}
+
+async fn link(
+    _: Admin,
+    State(gate): State<Gate>,
+    Path((run, number)): Path<(String, u32)>,
+) -> Result<Json<wire::FileLink>, Problem> {
+    let run = RunId::parse(&run)?;
+    let link = gate.ask(|reply| Request::Link { run, number, reply }).await??;
+    Ok(Json(convert::link(link)))
 }
 
 async fn show(

@@ -4,7 +4,7 @@
 
 普通请求用 HTTP 和 JSON，实时进度用一条持续的事件流。这里定能做什么和要守的规矩，字段以 [`server/crates/protocol`](../server/crates/protocol/src/lib.rs) 为准。
 
-现在能用的有五个：`GET /v1/work`、`POST /v1/runs/{id}/result`、`GET /v1/runs/{id}`、`GET /v1/machines`，还有命令行用的 `POST /v1/admin/say`，对一台机器说一句话。
+现在能用的有八个：`GET /v1/work`、`GET /v1/machines`、`/v1/runs/{id}` 下面的五个，还有命令行用的 `POST /v1/admin/say`，对一台机器说一句话。
 
 ## 界面用的
 
@@ -16,7 +16,7 @@
 | 一张订单和它的每一版 | `GET /v1/orders/{id}` |
 | 一张订单的执行记录 | `GET /v1/orders/{id}/records` |
 | 用执行编号查机器、会话和原始输出 | `GET /v1/runs/{id}` |
-| 取一份证据 | `GET /v1/evidence/{id}` |
+| 看一份产物，得到一个临时链接 | `GET /v1/runs/{id}/files/{number}` |
 | 每台机器在做什么 | `GET /v1/machines` |
 | 实时进度 | `GET /v1/events` |
 | 检查规格，并找出相关的老订单，不下单 | `POST /v1/orders/check` |
@@ -35,7 +35,9 @@
 | 机器用接入码加入，交自检结果 | `POST /v1/machines/join` |
 | 等派给自己的活 | `GET /v1/work` |
 | 报告还在做 | `POST /v1/runs/{id}/alive` |
-| 交结果和证据 | `POST /v1/runs/{id}/result` |
+| 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
+| 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
+| 交结果 | `POST /v1/runs/{id}/result` |
 
 ## 规矩
 

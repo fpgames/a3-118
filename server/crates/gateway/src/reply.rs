@@ -7,6 +7,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+use crate::Trouble;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Problem {
     #[error("口令不对")]
@@ -19,6 +21,8 @@ pub(crate) enum Problem {
     Body(#[from] JsonRejection),
     #[error(transparent)]
     Refused(#[from] Refusal),
+    #[error(transparent)]
+    Trouble(#[from] Trouble),
 }
 
 impl Problem {
@@ -30,7 +34,9 @@ impl Problem {
                 (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong)
             }
             Self::Name(_) | Self::Body(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
-            Self::Refused(refusal) => match refusal {
+            Self::Trouble(Trouble::NoStorage) => (StatusCode::CONFLICT, ErrorCode::NoStorage),
+            Self::Trouble(Trouble::Storage(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::StorageFailed),
+            Self::Refused(refusal) | Self::Trouble(Trouble::Refused(refusal)) => match refusal {
                 Refusal::UnknownMachine(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
                 Refusal::UnknownRun(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
                 Refusal::RepeatedRun(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedRun),
@@ -40,6 +46,12 @@ impl Problem {
                 Refusal::BadText => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::AnswerTooLong => (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong),
                 Refusal::Full => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::Full),
+                Refusal::AlreadyFinished(_) => (StatusCode::CONFLICT, ErrorCode::AlreadyFinished),
+                Refusal::RepeatedFile(_) | Refusal::BadSize(_) | Refusal::TooManyFiles => {
+                    (StatusCode::BAD_REQUEST, ErrorCode::BadFile)
+                }
+                Refusal::UnknownFile(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownFile),
+                Refusal::MissingFiles(_) => (StatusCode::CONFLICT, ErrorCode::MissingFiles),
             },
         }
     }

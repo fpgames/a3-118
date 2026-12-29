@@ -6,6 +6,7 @@ RUN cargo build --release --locked --bin a3-118
 
 FROM debian:trixie-slim
 USER 65534:65534
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /src/target/release/a3-118 /usr/local/bin/a3-118
 ENV A3_LISTEN=0.0.0.0:8118
 EXPOSE 8118

@@ -3,12 +3,19 @@ import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
 import type { RunResult, Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
+import { briefing, reminder } from "./hand-in.ts";
 
 const Note = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opened"), session: z.string(), revision: z.number() }),
-  z.object({ kind: z.literal("asked"), session: z.string(), hostRun: z.string() }),
+  z.object({
+    kind: z.literal("asked"),
+    session: z.string(),
+    hostRun: z.string(),
+    reminders: z.number().default(0),
+  }),
 ]);
 type Note = z.infer<typeof Note>;
+type Asked = Extract<Note, { kind: "asked" }>;
 const Notebook = z.object({ runs: z.record(z.string(), Note) });
 
 interface Waiting {
@@ -33,6 +40,7 @@ const BUSY_WAIT_MS = 2_000;
 const IDLE_WAIT_MS = 20_000;
 const GIVE_UP_MS = 10 * 60_000;
 const RUN_LIMIT = 200;
+const REMINDER_LIMIT = 2;
 
 export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
@@ -61,8 +69,11 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     await remember(new Map(kept));
   };
 
-  const deliver = async (run: string, result: RunResult): Promise<void> => {
-    if ((await link.submit(run, result)) !== "later") await forget(run);
+  const deliver = async (run: string, result: RunResult): Promise<string | undefined> => {
+    const delivery = await link.submit(run, result);
+    if (delivery.kind === "incomplete") return delivery.reason;
+    if (delivery.kind !== "later") await forget(run);
+    return undefined;
   };
 
   const giveBack = async (run: string, session: string | undefined, reason: string): Promise<void> => {
@@ -93,7 +104,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   const ask = async ({ work, sinceMs }: Waiting): Promise<void> => {
-    const { run, text } = work;
+    const { run } = work;
+    const text = work.text + briefing(work);
     const note = (await recall()).get(run);
     if (note?.kind === "asked") {
       waiting.delete(run);
@@ -106,7 +118,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     try {
       const session = note ? { id: note.session, revision: note.revision } : await openSession(work);
       const hostRun = await send(session, run, text);
-      await write(run, { kind: "asked", session: session.id, hostRun });
+      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0 });
       waiting.delete(run);
     } catch (error) {
       if (!(error instanceof CindyError)) throw error;
@@ -115,7 +127,19 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     }
   };
 
-  const collect = async (run: string, session: string, hostRun: string): Promise<void> => {
+  const remind = async (run: string, note: Asked, reason: string): Promise<void> => {
+    if (note.reminders >= REMINDER_LIMIT) {
+      await giveBack(run, note.session, `催了 ${note.reminders} 次，${reason}`);
+      return;
+    }
+    const reminders = note.reminders + 1;
+    const session = await cindy.getSession(note.session);
+    const hostRun = await cindy.send(session, `${run}-remind-${reminders}`, reminder(run, reason));
+    await write(run, { kind: "asked", session: session.id, hostRun, reminders });
+  };
+
+  const collect = async (run: string, note: Asked): Promise<void> => {
+    const { session, hostRun } = note;
     try {
       const state = await cindy.getRun(hostRun);
       switch (state.kind) {
@@ -126,7 +150,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
           return;
         case "answered": {
           const answer = fit(await cindy.readMessage(session, state.message), link.answerLimitBytes());
-          await deliver(run, { kind: "answered", session, answer });
+          const missing = await deliver(run, { kind: "answered", session, answer });
+          if (missing !== undefined) await remind(run, note, missing);
           return;
         }
       }
@@ -146,7 +171,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       if (link.state().kind !== "online") return;
       for (const one of [...waiting.values()]) await ask(one);
       for (const [run, note] of await recall()) {
-        if (note.kind === "asked") await collect(run, note.session, note.hostRun);
+        if (note.kind === "asked") await collect(run, note);
       }
     },
   };

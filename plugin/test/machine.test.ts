@@ -13,7 +13,7 @@ class FakeLink implements Link {
   readonly results: [string, RunResult][] = [];
   readonly waits: number[] = [];
   current = ONLINE;
-  delivery: Delivery = "taken";
+  delivery: Delivery = { kind: "taken" };
 
   readonly state = (): LinkState => this.current;
   readonly answerLimitBytes = (): number => 1_000;
@@ -22,9 +22,13 @@ class FakeLink implements Link {
     return Promise.resolve(this.coming.splice(0));
   };
   readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
-    if (this.delivery !== "later") this.results.push([run, result]);
-    return Promise.resolve(this.delivery);
+    if (this.delivery.kind === "taken" || this.delivery.kind === "refused" || result.kind === "failed")
+      this.results.push([run, result]);
+    const failed = result.kind === "failed" && this.delivery.kind === "incomplete";
+    return Promise.resolve(failed ? { kind: "taken" } : this.delivery);
   };
+  readonly offer = (): Promise<never> => Promise.reject(new Error("这里用不到"));
+  readonly check = (): Promise<never> => Promise.reject(new Error("这里用不到"));
 }
 
 let cindy: FakeCindy;
@@ -105,10 +109,10 @@ test("断网时做完的，重开并连上后补交", async () => {
   expect(link.results).toEqual([]);
   restart();
   link.current = ONLINE;
-  link.delivery = "later";
+  link.delivery = { kind: "later" };
   await steps(2);
   expect(link.results).toEqual([]);
-  link.delivery = "taken";
+  link.delivery = { kind: "taken" };
   await steps(1);
   expect(link.results).toHaveLength(1);
 });
@@ -117,7 +121,7 @@ test("Server 不认的结果只交一次，不会一直重试", async () => {
   link.coming.push({ run: "r1", text: "你好" });
   await steps(1);
   cindy.finish("r1", "在");
-  link.delivery = "refused";
+  link.delivery = { kind: "refused" };
   await steps(3);
   expect(link.results).toHaveLength(1);
 });
@@ -194,4 +198,43 @@ test("本机记录坏了，当作没有，不会卡住", async () => {
   link.coming.push({ run: "r2", text: "你好" });
   await steps(1);
   expect(cindy.sent.size).toBe(1);
+});
+
+test("要交文件的活，把做法一起告诉会话", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image", "model"] });
+  await steps(1);
+  const text = cindy.sent.get("host-r1")?.text ?? "";
+  expect(text.startsWith("做一盏灯\n")).toBe(true);
+  for (const part of ["图片、模型", "hand_in", "run 填 r1"]) expect(text).toContain(part);
+});
+
+test("没交齐就在同一个会话里催，补上了才算完", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
+  await steps(1);
+  cindy.finish("r1", "好了");
+  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
+  await steps(1);
+  expect(cindy.sent.get("host-r1-remind-1")).toMatchObject({ session: "s-1" });
+  expect(cindy.sent.get("host-r1-remind-1")?.text).toContain("缺：图片");
+  await steps(2);
+  expect(cindy.sent.size).toBe(2);
+  restart();
+  cindy.finish("r1-remind-1", "补上了");
+  link.delivery = { kind: "taken" };
+  await steps(1);
+  expect(link.results).toEqual([["r1", { kind: "answered", session: "s-1", answer: "补上了" }]]);
+  expect(cindy.sessions.size).toBe(1);
+});
+
+test("催两次还没交齐，就如实说没做成", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
+  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
+  await steps(1);
+  for (const run of ["r1", "r1-remind-1", "r1-remind-2"]) {
+    cindy.finish(run, "好了");
+    await steps(1);
+  }
+  expect(cindy.sent.size).toBe(3);
+  const reason = "催了 2 次，还没交齐，缺：图片";
+  expect(link.results).toEqual([["r1", { kind: "failed", session: "s-1", reason }]]);
 });
