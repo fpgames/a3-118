@@ -73,6 +73,10 @@ impl Access {
         self.machines.iter().map(|(name, _)| name)
     }
 
+    pub fn secrets(&self) -> impl Iterator<Item = &str> {
+        self.machines.iter().map(|(_, secret)| secret).chain([&self.admin]).map(Secret::reveal)
+    }
+
     pub(crate) fn is_admin(&self, headers: &HeaderMap) -> bool {
         bearer(headers).is_some_and(|given| self.admin.matches(given))
     }

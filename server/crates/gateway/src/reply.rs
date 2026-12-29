@@ -1,4 +1,4 @@
-use a3_core::{NameError, Refusal};
+use a3_core::{NameError, Refusal, SpecError};
 use a3_protocol::{ErrorCode, Failure};
 use axum::{
     Json,
@@ -18,6 +18,8 @@ pub(crate) enum Problem {
     #[error(transparent)]
     Name(#[from] NameError),
     #[error(transparent)]
+    Spec(#[from] SpecError),
+    #[error(transparent)]
     Body(#[from] JsonRejection),
     #[error(transparent)]
     Refused(#[from] Refusal),
@@ -33,9 +35,12 @@ impl Problem {
             Self::Body(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
                 (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong)
             }
-            Self::Name(_) | Self::Body(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            Self::Name(_) | Self::Spec(_) | Self::Body(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
             Self::Trouble(Trouble::NoStorage) => (StatusCode::CONFLICT, ErrorCode::NoStorage),
             Self::Trouble(Trouble::Storage(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::StorageFailed),
+            Self::Trouble(Trouble::NoWorkspace) => (StatusCode::CONFLICT, ErrorCode::NoWorkspace),
+            Self::Trouble(Trouble::GitHub(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::GithubFailed),
+            Self::Trouble(Trouble::NotPublic(_)) => (StatusCode::CONFLICT, ErrorCode::NotPublic),
             Self::Refused(refusal) | Self::Trouble(Trouble::Refused(refusal)) => match refusal {
                 Refusal::UnknownMachine(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
                 Refusal::UnknownRun(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
@@ -45,13 +50,16 @@ impl Problem {
                 Refusal::SessionElsewhere(_) => (StatusCode::CONFLICT, ErrorCode::SessionElsewhere),
                 Refusal::BadText => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::AnswerTooLong => (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong),
-                Refusal::Full => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::Full),
+                Refusal::Full | Refusal::TooManyOrders => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::Full),
                 Refusal::AlreadyFinished(_) => (StatusCode::CONFLICT, ErrorCode::AlreadyFinished),
                 Refusal::RepeatedFile(_) | Refusal::BadSize(_) | Refusal::TooManyFiles => {
                     (StatusCode::BAD_REQUEST, ErrorCode::BadFile)
                 }
                 Refusal::UnknownFile(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownFile),
                 Refusal::MissingFiles(_) => (StatusCode::CONFLICT, ErrorCode::MissingFiles),
+                Refusal::NoDescription => (StatusCode::CONFLICT, ErrorCode::MissingDescription),
+                Refusal::UnknownOrder(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownOrder),
+                Refusal::RepeatedOrder(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedOrder),
             },
         }
     }

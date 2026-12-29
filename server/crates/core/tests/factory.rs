@@ -61,7 +61,8 @@ fn answered(number: usize, on: &str, in_session: &str) -> Event {
 fn sent(actions: &[Action]) -> Vec<(String, String, Option<String>)> {
     actions
         .iter()
-        .map(|Action::Send { machine, work }| {
+        .map(|action| {
+            let Action::Send { machine, work } = action else { panic!("只该派活，却要 {action:?}") };
             let session = work.session.as_ref().map(|session| session.as_str().to_owned());
             (machine.as_str().to_owned(), work.run.as_str().to_owned(), session)
         })
@@ -252,14 +253,8 @@ proptest! {
         for event in events {
             let before: Vec<_> = factory.runs().cloned().collect();
             let online: Vec<_> = factory.machines().filter(|(_, on)| *on).map(|(name, _)| name.clone()).collect();
-            let connecting = match &event {
-                Event::Connected { machine } => Some(machine.clone()),
-                Event::Disconnected { .. }
-                | Event::Asked { .. }
-                | Event::Offered { .. }
-                | Event::Stored { .. }
-                | Event::Finished { .. } => None,
-            };
+            let connecting =
+                if let Event::Connected { machine } = &event { Some(machine.clone()) } else { None };
             let result = factory.apply(event);
             for old in &before {
                 let new = factory.run(&old.id).unwrap();
@@ -281,7 +276,8 @@ proptest! {
                 prop_assert_eq!(factory.runs().cloned().collect::<Vec<_>>(), before);
                 continue;
             };
-            for Action::Send { machine, work } in &actions {
+            for action in &actions {
+                let Action::Send { machine, work } = action else { panic!("只该派活，却要 {action:?}") };
                 let owner = factory.run(&work.run).unwrap();
                 prop_assert_eq!(&owner.machine, machine);
                 let finished = matches!(owner.state, RunState::Finished { .. });

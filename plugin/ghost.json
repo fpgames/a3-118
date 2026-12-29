@@ -4,7 +4,7 @@
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
   "whenToUse": "工厂派来的活写着必须交图片、视频、模型或文档，要交成品时",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",

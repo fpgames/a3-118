@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
 import type { RunResult, Work } from "../generated/protocol.ts";
-import type { Link } from "../link/link.ts";
+import type { Lack, Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
 import { briefing, reminder } from "./hand-in.ts";
 
@@ -69,9 +69,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     await remember(new Map(kept));
   };
 
-  const deliver = async (run: string, result: RunResult): Promise<string | undefined> => {
+  const deliver = async (run: string, result: RunResult): Promise<Lack | undefined> => {
     const delivery = await link.submit(run, result);
-    if (delivery.kind === "incomplete") return delivery.reason;
+    if (delivery.kind === "incomplete") return delivery;
     if (delivery.kind !== "later") await forget(run);
     return undefined;
   };
@@ -127,14 +127,14 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     }
   };
 
-  const remind = async (run: string, note: Asked, reason: string): Promise<void> => {
+  const remind = async (run: string, note: Asked, lack: Lack): Promise<void> => {
     if (note.reminders >= REMINDER_LIMIT) {
-      await giveBack(run, note.session, `催了 ${note.reminders} 次，${reason}`);
+      await giveBack(run, note.session, `催了 ${note.reminders} 次，${lack.reason}`);
       return;
     }
     const reminders = note.reminders + 1;
     const session = await cindy.getSession(note.session);
-    const hostRun = await cindy.send(session, `${run}-remind-${reminders}`, reminder(run, reason));
+    const hostRun = await cindy.send(session, `${run}-remind-${reminders}`, reminder(run, lack));
     await write(run, { kind: "asked", session: session.id, hostRun, reminders });
   };
 
@@ -150,8 +150,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
           return;
         case "answered": {
           const answer = fit(await cindy.readMessage(session, state.message), link.answerLimitBytes());
-          const missing = await deliver(run, { kind: "answered", session, answer });
-          if (missing !== undefined) await remind(run, note, missing);
+          const lack = await deliver(run, { kind: "answered", session, answer });
+          if (lack) await remind(run, note, lack);
           return;
         }
       }

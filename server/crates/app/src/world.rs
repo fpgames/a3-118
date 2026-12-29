@@ -1,19 +1,30 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use a3_core::RunId;
+use a3_core::{OrderKey, RunId};
+
+use crate::Pace;
 
 const LETTERS: u32 = 36;
 const FAIR_BYTES: u8 = 252;
-const RUN_LETTERS: usize = 12;
+const RANDOM_LETTERS: usize = 12;
+const PACE: Pace = Pace {
+    refresh: Duration::from_secs(60),
+    first_wait: Duration::from_secs(1),
+    longest_wait: Duration::from_secs(300),
+};
 
 pub struct World {
-    pub now_ms: Box<dyn FnMut() -> u64 + Send>,
+    pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub new_run: Box<dyn FnMut() -> RunId + Send>,
+    pub pace: Pace,
 }
 
 impl World {
     pub fn real() -> Self {
-        Self { now_ms: Box::new(now_ms), new_run: Box::new(new_run) }
+        Self { now_ms: Arc::new(now_ms), new_run: Box::new(new_run), pace: PACE }
     }
 }
 
@@ -23,8 +34,16 @@ fn now_ms() -> u64 {
 }
 
 fn new_run() -> RunId {
-    let mut name = "run-".to_owned();
-    let full = name.len() + RUN_LETTERS;
+    RunId::parse(&random_after("run-")).expect("只用了合规的字符")
+}
+
+pub fn new_order_key() -> OrderKey {
+    OrderKey::parse(&random_after("order-")).expect("只用了合规的字符")
+}
+
+fn random_after(prefix: &str) -> String {
+    let mut name = prefix.to_owned();
+    let full = name.len() + RANDOM_LETTERS;
     while name.len() < full {
         let mut byte = [0_u8; 1];
         getrandom::fill(&mut byte).expect("系统给不出随机数，没法继续");
@@ -33,7 +52,7 @@ fn new_run() -> RunId {
             name.extend(char::from_digit(u32::from(byte) % LETTERS, LETTERS));
         }
     }
-    RunId::parse(&name).expect("上面只用了合规的字符")
+    name
 }
 
 #[cfg(test)]

@@ -20,6 +20,12 @@ export const ErrorCode = z.enum([
   "missing_files",
   "no_storage",
   "storage_failed",
+  "missing_description",
+  "not_public",
+  "unknown_order",
+  "repeated_order",
+  "no_workspace",
+  "github_failed",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -63,6 +69,55 @@ export type Offer = z.infer<typeof Offer>;
 
 export const Offers = z.object({ files: z.array(Offer) });
 export type Offers = z.infer<typeof Offers>;
+
+export const OrderState = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("opening") }),
+  z.object({ kind: z.literal("queued") }),
+  z.object({ kind: z.literal("working"), run: z.string() }),
+  z.object({ kind: z.literal("recording"), run: z.string() }),
+  z.object({ kind: z.literal("finishing") }),
+  z.object({ kind: z.literal("ready") }),
+  z.object({ kind: z.literal("merged") }),
+  z.object({ kind: z.literal("cancelled") }),
+  z.object({ kind: z.literal("stopped"), reason: z.string() }),
+]);
+export type OrderState = z.infer<typeof OrderState>;
+
+export const Verdict = z.enum(["passed", "failed"]);
+export type Verdict = z.infer<typeof Verdict>;
+
+export const StepView = z.object({
+  at_ms: z.int().nonnegative(),
+  files: z.array(FileView).optional(),
+  run: z.string(),
+  step: z.string(),
+  verdict: Verdict,
+});
+export type StepView = z.infer<typeof StepView>;
+
+export const OrderView = z.object({
+  done: z.string(),
+  expects: z.array(FileKind).optional(),
+  key: z.string(),
+  number: z.int().nonnegative(),
+  pull: z.int().nonnegative().nullable().optional(),
+  skip: z.string(),
+  state: OrderState,
+  steps: z.array(StepView).optional(),
+  title: z.string(),
+  want: z.string(),
+});
+export type OrderView = z.infer<typeof OrderView>;
+
+export const PlaceOrder = z.object({
+  done: z.string(),
+  expects: z.array(FileKind).optional(),
+  key: z.string(),
+  skip: z.string(),
+  title: z.string(),
+  want: z.string(),
+});
+export type PlaceOrder = z.infer<typeof PlaceOrder>;
 
 export const Receipt = z.enum(["applied", "already_done"]);
 export type Receipt = z.infer<typeof Receipt>;

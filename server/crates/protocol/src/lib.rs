@@ -159,6 +159,65 @@ pub struct RunView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlaceOrder {
+    pub key: String,
+    pub title: String,
+    pub want: String,
+    pub skip: String,
+    pub done: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expects: Vec<FileKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OrderState {
+    Opening,
+    Queued,
+    Working { run: String },
+    Recording { run: String },
+    Finishing,
+    Ready,
+    Merged,
+    Cancelled,
+    Stopped { reason: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Passed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StepView {
+    pub step: String,
+    pub run: String,
+    pub verdict: Verdict,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OrderView {
+    pub number: u64,
+    pub key: String,
+    pub title: String,
+    pub want: String,
+    pub skip: String,
+    pub done: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expects: Vec<FileKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<StepView>,
+    pub state: OrderState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineView {
     pub machine: String,
     pub online: bool,
@@ -184,6 +243,12 @@ pub enum ErrorCode {
     MissingFiles,
     NoStorage,
     StorageFailed,
+    MissingDescription,
+    NotPublic,
+    UnknownOrder,
+    RepeatedOrder,
+    NoWorkspace,
+    GithubFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -207,4 +272,6 @@ pub struct Protocol {
     pub tickets: Tickets,
     pub handed_in: HandedIn,
     pub file_link: FileLink,
+    pub place_order: PlaceOrder,
+    pub order_view: OrderView,
 }

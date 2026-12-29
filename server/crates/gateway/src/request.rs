@@ -1,4 +1,7 @@
-use a3_core::{Ask, FileKind, FileName, MachineId, Offer, Outcome, Receipt, Refusal, Run, RunId, Work};
+use a3_core::{
+    Ask, FileKind, FileName, MachineId, Offer, Order, OrderId, OrderKey, Outcome, Receipt, Refusal, Run,
+    RunId, Spec, Work,
+};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug)]
@@ -15,6 +18,12 @@ pub enum Trouble {
     NoStorage,
     #[error("{0}")]
     Storage(String),
+    #[error("Server 没有配工作仓库，不能下单")]
+    NoWorkspace,
+    #[error("{0}")]
+    GitHub(String),
+    #[error("{0}")]
+    NotPublic(String),
 }
 
 #[derive(Debug)]
@@ -68,7 +77,7 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         outcome: Outcome,
-        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+        reply: oneshot::Sender<Result<Receipt, Trouble>>,
     },
     Listen {
         machine: MachineId,
@@ -77,6 +86,18 @@ pub enum Request {
     Show {
         run: RunId,
         reply: oneshot::Sender<Option<Run>>,
+    },
+    Place {
+        key: OrderKey,
+        spec: Spec,
+        reply: oneshot::Sender<Result<Order, Trouble>>,
+    },
+    Orders {
+        reply: oneshot::Sender<Vec<Order>>,
+    },
+    Order {
+        order: OrderId,
+        reply: oneshot::Sender<Option<Order>>,
     },
     Machines {
         reply: oneshot::Sender<Vec<(MachineId, bool)>>,

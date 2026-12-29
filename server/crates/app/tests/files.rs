@@ -73,7 +73,7 @@ impl Factory {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
-        tokio::spawn(serve(listener, access, World::real(), storage, std::future::pending()));
+        tokio::spawn(serve(listener, access, World::real(), storage, None, std::future::pending()));
         Self { url, shelf }
     }
 
