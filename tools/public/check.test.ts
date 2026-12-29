@@ -10,6 +10,9 @@ test.each([
   ["GitHub 密钥", join("github", "_pat_", "a".repeat(30))],
   ["私钥", join("-----BEGIN RSA ", "PRIVATE KEY-----")],
   ["模型服务密钥", join("sk", "-", "a".repeat(40))],
+  ["云服务密钥", join("AK", "IA", "A1".repeat(8))],
+  ["云服务密钥", join("LT", "AI5t", "A1b2".repeat(5))],
+  ["写死的口令", join("A3_FILES_KEY_SECRET", "=", "b".repeat(30))],
   ["写死的口令", join("A3_ADMIN_TOKEN", "=", "b".repeat(32))],
   ["写死的口令", join("A3_MACHINES", "=mac=", "b".repeat(32))],
   ["本机路径", join("C:", "\\Users\\someone")],
@@ -19,6 +22,10 @@ test.each([
   ["内网域名", join("git.", "internal")],
 ])("拦下%s", (what, text) => {
   expect(check(`第一行\n写着 ${text} 的`)).toEqual([`a.md:2 有${what}`]);
+});
+
+test("云服务官方文档里的示例密钥可以写", () => {
+  expect(check(join("AK", "IAIOSFODNN7EXAMPLE"))).toEqual([]);
 });
 
 test("例子和本机地址可以写", () => {

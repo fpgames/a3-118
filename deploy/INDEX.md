@@ -8,6 +8,7 @@
 |---|---|
 | [Dockerfile](Dockerfile) | 打 Server 的镜像 |
 | [compose.yaml](compose.yaml) | 在主机上跑起来的例子 |
+| [.env.example](.env.example) | 要填的环境变量。复制成 `.env` 再填，`.env` 不提交 |
 | [nginx.conf](nginx.conf) | 前面用 nginx 接 HTTPS 时的例子。事件流要关掉缓冲 |
 
 ~~~sh

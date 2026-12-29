@@ -21,6 +21,77 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expects: Vec<FileKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Image,
+    Video,
+    Model,
+    Document,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Offer {
+    pub name: String,
+    pub bytes: u64,
+    pub md5: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Offers {
+    pub files: Vec<Offer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Header {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Upload {
+    pub url: String,
+    pub headers: Vec<Header>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Ticket {
+    pub number: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<Upload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Tickets {
+    pub files: Vec<Ticket>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HandedIn {
+    pub absent: Vec<String>,
+    pub missing: Vec<FileKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileView {
+    pub number: u32,
+    pub name: String,
+    pub kind: FileKind,
+    pub bytes: u64,
+    pub md5: String,
+    pub stored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileLink {
+    pub url: String,
+    pub expires_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -55,6 +126,8 @@ pub struct Say {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expects: Vec<FileKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -77,6 +150,10 @@ pub struct RunView {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expects: Vec<FileKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileView>,
     pub asked_at_ms: u64,
     pub state: RunState,
 }
@@ -101,6 +178,12 @@ pub enum ErrorCode {
     TooLong,
     Full,
     Stopping,
+    AlreadyFinished,
+    BadFile,
+    UnknownFile,
+    MissingFiles,
+    NoStorage,
+    StorageFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -120,4 +203,8 @@ pub struct Protocol {
     pub run_view: RunView,
     pub machine_view: MachineView,
     pub failure: Failure,
+    pub offers: Offers,
+    pub tickets: Tickets,
+    pub handed_in: HandedIn,
+    pub file_link: FileLink,
 }

@@ -3,13 +3,17 @@
   "id": "a3-118",
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
-  "version": "0.1.0",
-  "minCindyVersion": "0.1.206",
+  "whenToUse": "工厂派来的活写着必须交图片、视频、模型或文档，要交成品时",
+  "version": "0.2.0",
+  "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",
   "launch": "resident",
   "settingsHtml": "settings.html",
-  "agent": { "tasks": true },
+  "showTaskPreferences": false,
+  "agent": {
+    "tasks": true
+  },
   "network": {
     "hosts": [],
     "connections": [
@@ -17,9 +21,68 @@
         "key": "server",
         "label": "工厂 Server",
         "hint": "地址和口令由管理员给",
-        "inject": { "header": "Authorization", "format": "Bearer {value}" },
+        "inject": {
+          "header": "Authorization",
+          "format": "Bearer {value}"
+        },
         "maxConnections": 1
       }
     ]
-  }
+  },
+  "tools": [
+    {
+      "name": "hand_in",
+      "description": "报上这次要交的文件，拿到每个文件的临时上传链接。只把文件名、字节数和 md5 发给用户自己填的工厂 Server，不读取文件内容。只在工厂派来的活里用。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "文件名，不带文件夹"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "description": "字节数"
+                },
+                "md5": {
+                  "type": "string",
+                  "description": "md5，32 位十六进制"
+                }
+              },
+              "required": ["name", "bytes", "md5"]
+            }
+          }
+        },
+        "required": ["run", "files"]
+      }
+    },
+    {
+      "name": "hand_in_done",
+      "description": "文件都传完后调用，请用户自己填的工厂 Server 核对有没有收到、有没有交齐。只在工厂派来的活里用。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          }
+        },
+        "required": ["run"]
+      }
+    }
+  ]
 }

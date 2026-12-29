@@ -16,6 +16,11 @@ export interface RawCindy {
   };
 }
 
+export interface RawHost extends RawCindy {
+  readonly onHostMessage: (hear: (message: unknown) => void) => void;
+  readonly send: Call;
+}
+
 export type SameOrigin = (
   path: string,
   init?: { method: string; body: string },
@@ -107,7 +112,7 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     createSession: async (requestKey, title) => {
       const task = await ask(
         raw.tasks.create,
-        { requestKey, title, isolatedWorkspace: true },
+        { requestKey, title, isolatedWorkspace: true, permissionMode: "auto" },
         Task,
         "开会话",
       );

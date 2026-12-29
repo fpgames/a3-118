@@ -5,5 +5,5 @@ mod request;
 mod routes;
 
 pub use access::{Access, AccessError, Secret};
-pub use request::{Listening, Request, Requests};
+pub use request::{HandedIn, Link, Listening, Request, Requests, Ticket, Trouble, Upload};
 pub use routes::router;

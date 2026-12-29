@@ -41,7 +41,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(serve(listener, access, World::real(), async {
+        let task = tokio::spawn(serve(listener, access, World::real(), None, async {
             stopped.await.unwrap();
         }));
         Self { url, stop, task }
@@ -56,6 +56,7 @@ impl Server {
             machine: machine.to_owned(),
             text: text.to_owned(),
             continues: continues.map(ToOwned::to_owned),
+            expects: Vec::new(),
         };
         self.client().say(&say).await.unwrap()
     }
@@ -132,7 +133,10 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
     let server = Server::start().await;
     let mut line = Line::open(&server, &mac()).await;
     let first = server.say("mac", "你好", None).await;
-    assert_eq!(line.work().await, Work { run: first.clone(), session: None, text: "你好".to_owned() });
+    assert_eq!(
+        line.work().await,
+        Work { run: first.clone(), session: None, text: "你好".to_owned(), expects: Vec::new() }
+    );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;
     assert_eq!(reply.json::<ResultReply>().await.unwrap().receipt, Receipt::Applied);
     let view = server.client().wait(&first, SOON).await.unwrap();

@@ -8,6 +8,10 @@ pub enum NameError {
     Run,
     #[error("会话编号的格式不对")]
     Session,
+    #[error("文件名不能带文件夹、引号和换行，不能以点开头，最多 200 字节")]
+    File,
+    #[error("md5 要写成 32 位十六进制")]
+    Md5,
 }
 
 macro_rules! name {

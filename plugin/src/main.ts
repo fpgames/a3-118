@@ -1,12 +1,19 @@
 import { z } from "zod";
 import { CHANNEL, Message } from "./channel.ts";
-import { realCindy, type RawCindy } from "./cindy/real.ts";
+import { realCindy, type RawHost } from "./cindy/real.ts";
 import { createLink, type LinkState } from "./link/link.ts";
+import { useTool } from "./roles/hand-in.ts";
 import { createMachine } from "./roles/machine.ts";
 
-declare const cindy: RawCindy;
+declare const cindy: RawHost;
 
 const RECOVER_MS = 5_000;
+const ToolCall = z.object({
+  type: z.literal("tool-call"),
+  callId: z.string(),
+  tool: z.string(),
+  args: z.unknown(),
+});
 
 z.config({ jitless: true });
 
@@ -25,6 +32,19 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
   const message = Message.safeParse(data);
   if (message.success && message.data.type === "ask") tell(link.state());
 };
+
+async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
+  const reply = await useTool(link, tool, args).catch((error: unknown) => {
+    console.error(`${tool} 出错了`, error);
+    return { ok: false, message: "插件出错了，再试一次" };
+  });
+  await cindy.send({ type: "tool-result", callId, ...reply });
+}
+
+cindy.onHostMessage((message) => {
+  const call = ToolCall.safeParse(message);
+  if (call.success) void answer(call.data).catch(console.error);
+});
 
 async function work(): Promise<never> {
   for (;;) {

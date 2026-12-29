@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use a3_gateway::Secret;
-use a3_protocol::{Failure, MachineView, RunState, RunView, Say, SayReply};
+use a3_protocol::{Failure, FileLink, MachineView, RunState, RunView, Say, SayReply};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep};
 
@@ -37,6 +37,10 @@ impl Client {
 
     pub async fn show(&self, run: &str) -> Result<RunView, ClientError> {
         self.call(self.http.get(self.at(&format!("/v1/runs/{run}"))), None::<&()>).await
+    }
+
+    pub async fn link(&self, run: &str, number: u32) -> Result<FileLink, ClientError> {
+        self.call(self.http.get(self.at(&format!("/v1/runs/{run}/files/{number}"))), None::<&()>).await
     }
 
     pub async fn machines(&self) -> Result<Vec<MachineView>, ClientError> {

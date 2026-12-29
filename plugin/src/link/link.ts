@@ -1,6 +1,16 @@
 import { z } from "zod";
 import type { Cindy } from "../cindy/cindy.ts";
-import { Failure, Hello, PROTOCOL, ResultReply, Work, type RunResult } from "../generated/protocol.ts";
+import {
+  Failure,
+  HandedIn,
+  Hello,
+  PROTOCOL,
+  ResultReply,
+  Tickets,
+  Work,
+  type Offer,
+  type RunResult,
+} from "../generated/protocol.ts";
 import { parseEvents, type ServerEvent } from "./sse.ts";
 
 export type LinkState =
@@ -9,13 +19,19 @@ export type LinkState =
   | { readonly kind: "online"; readonly server: string; readonly machine: string }
   | { readonly kind: "offline"; readonly server: string; readonly reason: string };
 
-export type Delivery = "taken" | "refused" | "later";
+export type Delivery =
+  { readonly kind: "taken" | "refused" | "later" } | { readonly kind: "incomplete"; readonly reason: string };
+
+export type Answer<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
 
 export interface Link {
   readonly state: () => LinkState;
   readonly answerLimitBytes: () => number;
   readonly next: (waitMs: number) => Promise<readonly Work[]>;
   readonly submit: (run: string, result: RunResult) => Promise<Delivery>;
+  readonly offer: (run: string, files: readonly Offer[]) => Promise<Answer<Tickets>>;
+  readonly check: (run: string) => Promise<Answer<HandedIn>>;
 }
 
 export interface LinkNeeds {
@@ -111,6 +127,19 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
     return works;
   };
 
+  const ask = async <T extends z.ZodType>(
+    path: string,
+    body: unknown,
+    shape: T,
+  ): Promise<Answer<z.infer<T>>> => {
+    if (state.kind !== "online") return { ok: false, reason: "现在连不上 Server，过一会儿再试" };
+    const reply = await cindy.post(`https://${state.server}/v1/runs/${path}`, JSON.stringify(body));
+    if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
+    if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
+    const failure = Failure.safeParse(json(reply.body));
+    return { ok: false, reason: failure.success ? failure.data.message : `Server 回了 ${reply.status}` };
+  };
+
   return {
     state: () => state,
     answerLimitBytes: () => answerLimitBytes,
@@ -139,21 +168,26 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
       }
     },
     submit: async (run, result) => {
-      if (state.kind !== "online") return "later";
+      if (state.kind !== "online") return { kind: "later" };
       const reply = await cindy.post(
         `https://${state.server}/v1/runs/${encodeURIComponent(run)}/result`,
         JSON.stringify(result),
       );
-      if (reply.kind === "unreachable") return "later";
+      if (reply.kind === "unreachable") return { kind: "later" };
       if (reply.status === 200) {
         read(ResultReply, reply.body);
-        return "taken";
+        return { kind: "taken" };
       }
-      if (reply.status < 400 || reply.status >= 500 || [401, 408, 429].includes(reply.status)) return "later";
+      if (reply.status < 400 || reply.status >= 500 || [401, 408, 429].includes(reply.status))
+        return { kind: "later" };
       const failure = Failure.safeParse(json(reply.body));
+      if (failure.success && failure.data.code === "missing_files")
+        return { kind: "incomplete", reason: failure.data.message };
       console.warn(`${run} 的结果没有被收下：${failure.success ? failure.data.message : reply.status}`);
-      return failure.success ? "refused" : "later";
+      return { kind: failure.success ? "refused" : "later" };
     },
+    offer: (run, files) => ask(`${encodeURIComponent(run)}/files`, { files }, Tickets),
+    check: (run) => ask(`${encodeURIComponent(run)}/files/stored`, {}, HandedIn),
   };
 }
 

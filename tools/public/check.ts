@@ -11,9 +11,12 @@ const HARMLESS_ADDRESS = /^(?:127\.0\.0\.1|0\.0\.0\.0|192\.0\.2\.\d+|198\.51\.10
 const RULES: readonly Rule[] = [
   { what: "GitHub 密钥", pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/gu },
   { what: "私钥", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/gu },
-  { what: "云服务密钥", pattern: /\b(?:AKIA|ASIA|LTAI|AKID)[A-Za-z0-9]{12,}/gu },
+  { what: "云服务密钥", pattern: /\b(?:AKIA|ASIA|LTAI|AKID)(?![A-Za-z0-9]*EXAMPLE\b)[A-Za-z0-9]{12,}/gu },
   { what: "模型服务密钥", pattern: /\bsk-[A-Za-z0-9_-]{20,}/gu },
-  { what: "写死的口令", pattern: /\bA3_(?:ADMIN_TOKEN|MACHINES)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu },
+  {
+    what: "写死的口令",
+    pattern: /\bA3_(?:ADMIN_TOKEN|MACHINES|FILES_KEY_SECRET)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu,
+  },
   { what: "本机路径", pattern: /(?:\b[A-Za-z]:[\\/](?![\\/])[\w.-]+|\/(?:Users|home)\/[\w.-]+)/gu },
   {
     what: "真实的 IP 地址",

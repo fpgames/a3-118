@@ -4,7 +4,7 @@
 
 普通请求用 HTTP 和 JSON，实时进度用一条持续的事件流。这里定能做什么和要守的规矩，字段以 [`server/crates/protocol`](../server/crates/protocol/src/lib.rs) 为准。
 
-现在能用的有五个：`GET /v1/work`、`POST /v1/runs/{id}/result`、`GET /v1/runs/{id}`、`GET /v1/machines`，还有命令行用的 `POST /v1/admin/say`，对一台机器说一句话。
+现在能用的有八个：`GET /v1/work`、`GET /v1/machines`、`/v1/runs/{id}` 下面的五个，还有命令行用的 `POST /v1/admin/say`，对一台机器说一句话。
 
 ## 界面用的
 
