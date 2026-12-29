@@ -92,19 +92,20 @@ impl Line {
         let bytes = response.bytes_stream().filter_map(async |part| part.ok().map(|part| part.to_vec()));
         let mut line = Self { bytes: Box::pin(bytes), text: String::new() };
         let (event, hello) = line.next().await.unwrap();
-        assert_eq!((event.as_str(), &hello["protocol"]), ("hello", &json!(1)));
-        assert_eq!(hello["answer_limit_bytes"], json!(200_000));
+        assert_eq!(event, "hello");
+        assert_eq!(hello.get("protocol"), Some(&json!(1)));
+        assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(200_000)));
         line
     }
 
     async fn next(&mut self) -> Option<(String, Value)> {
         loop {
-            if let Some((block, rest)) = self.text.split_once("\n\n") {
+            if let Some(end) = self.text.find("\n\n") {
+                let block = self.text.drain(..end + 2).collect::<String>();
                 let field = |name: &str| {
                     block.lines().find_map(|line| line.strip_prefix(name)).map(|text| text.trim().to_owned())
                 };
                 let found = field("event:").zip(field("data:"));
-                self.text = rest.to_owned();
                 if let Some((event, data)) = found {
                     return Some((event, from_str(&data).unwrap()));
                 }
