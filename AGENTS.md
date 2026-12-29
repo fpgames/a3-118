@@ -1,35 +1,31 @@
 # A3-118
 
-一间 Agent 工厂。现在是设计阶段，还没有代码。
+一间 Agent 工厂。Server 用 Rust，插件和 Web 用 TypeScript。现在还没有代码，做到哪一步看[计划](docs/PLAN.md)。
 
 ## 基本原则
 
 - Code is truth. No comments in code.
 - First principles. 每条设计都要能从[第一性原理](docs/PHILOSOPHY.md#第一性原理)推出来，推不出来的先不做。
+- Shift left. 能让编译器和检查拦下的，不留到测试。能在测试拦下的，不留给用户。
 - 换个项目会不会不一样？会，就写进流水线。不会，才归工厂。
-- 工作仓库，也就是工厂替它干活的那个项目，是唯一的事实依据。订单和进度都要能从那里读回来。
-- 工厂写进工作仓库的都当作会公开，不能公开的只写执行编号，内容留在 Server。
+- 本仓库是公开的。工作仓库的项目名、机器名、成员、地址和密钥都不写进来，例子用编的。
 
 ## 项目地图
 
-- [docs/PHILOSOPHY.md](docs/PHILOSOPHY.md) 产品是什么，拿不准时怎么取舍
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 由哪几部分组成，工厂保证什么
-- [docs/DESIGN.md](docs/DESIGN.md) 一张订单从头到尾怎么走
-- [docs/CONFIG.md](docs/CONFIG.md) 流水线和机器怎么配
-- [docs/API.md](docs/API.md) Server 的接口
-- [docs/PLAN.md](docs/PLAN.md) 先做什么，做到哪一步
+先读最相关的一页索引，再追到具体文件。入口变了就更新索引。
 
-`server/`、`web/`、`plugin/`、`pipelines/` 还没建。建的时候在这里加上入口。
+- [docs/](docs/ARCHITECTURE.md) 产品是什么：架构，还有[产品哲学](docs/PHILOSOPHY.md)、[设计](docs/DESIGN.md)、[配置](docs/CONFIG.md)、[接口](docs/API.md)和[计划](docs/PLAN.md)
+- [docs/PROGRAM.md](docs/PROGRAM.md) 程序怎么搭：模块、依赖、数据怎么流。[docs/CODE.md](docs/CODE.md) 代码怎么写：Rust、TypeScript 和数据库
+- [server/](server/INDEX.md) 收订单、派机器、守住四个保证、读写 GitHub
+- [plugin/](plugin/INDEX.md) 装在每台 Cindy 上，收活、开会话、交结果
+- [web/](web/INDEX.md) 界面，插件里和浏览器里共用
+- [pipelines/](pipelines/INDEX.md) 自带的流水线和它用的 Skill
+- [deploy/](deploy/INDEX.md) Docker 镜像、部署和更新
+- [tools/](tools/INDEX.md) 检查和生成工具
+- `artifacts/` 临时产物，不提交
 
-## 怎么干活
+## 工作入口
 
-1. 开工先看计划，一次只做一步。
-2. 每一步先调研、出方案，确认后再动手。
-3. 做完按计划里的标准验收，在同一个 PR 里更新状态。没测的写没测。
-4. 只通过 PR 合入 `main`。
-5. 文档写短。同一件事只写在一处，别处用链接。文字和图不一致时以文字为准。
-6. 临时产物放 `artifacts/`，不提交。
-
-## 本仓库是公开的
-
-这里只放工厂自己的代码，谁都能看到。工作仓库的项目名、机器名、成员、地址和密钥都不能写进来，例子用编的。
+- 做功能、修问题、改接口或配置，读 [dev](.agents/skills/dev/SKILL.md)。
+- 定测什么、改用例、下结论，读 [test](.agents/skills/test/SKILL.md)。
+- 开工、提交、处理 PR 前，读 [pr](.agents/skills/pr/SKILL.md)。只通过 PR 合入 `main`。
