@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
@@ -46,6 +47,21 @@ function Wordmark() {
     <span class="logo">
       A3<i>-</i>118
     </span>
+  );
+}
+
+function HomeLink({ children }: { readonly children: ComponentChildren }) {
+  return (
+    <a
+      class="home"
+      href="/"
+      onClick={(event) => {
+        event.preventDefault();
+        go("/");
+      }}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -101,17 +117,17 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
   return (
     <div class="wrap">
       <header class="top">
-        <a
-          class="home"
-          href="/"
-          onClick={(event) => {
-            event.preventDefault();
-            go("/");
-          }}
-        >
-          <img src="/icon.png" alt="" />
-          <Wordmark />
-        </a>
+        <div class="brand">
+          <HomeLink>
+            <img src="/icon.png" alt="回首页" />
+          </HomeLink>
+          <div>
+            <HomeLink>
+              <Wordmark />
+            </HomeLink>
+            <RepoLink url={view.shop.repo_url} />
+          </div>
+        </div>
         {current && (
           <Picker
             choices={choices(all, orders)}
@@ -121,7 +137,6 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
             }}
           />
         )}
-        <RepoLink url={view.shop.repo_url} />
         <span class="who">
           <span class={`lamp ${view.live ? "" : "off"}`} title={view.live ? "实时" : "断开了，正在重连"} />
           {view.me.login}

@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Choice } from "../model/order.ts";
-import { Plate, Slant } from "./plate.tsx";
-import { tabPlate } from "./shape.ts";
 
 const MOVES: Readonly<Record<string, (at: number, last: number) => number>> = {
   ArrowDown: (at, last) => Math.min(at + 1, last),
@@ -76,15 +74,12 @@ export function Picker({ choices, chosen, choose }: PickerProps) {
           setOpen(!open);
         }}
       >
-        <Plate
-          paints={[{ shape: tabPlate, fill: "var(--glass-panel)", line: "var(--picked-edge)", width: 1.6 }]}
-        >
-          <Slant>{name}</Slant>
-          <svg class="down" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2 5l6 6 6-6" />
-          </svg>
-        </Plate>
+        <small>流水线</small>
+        <b>{name}</b>
         {waiting > 0 && <em>{waiting}</em>}
+        <svg class="down" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M3 5.5l5 5 5-5" />
+        </svg>
       </button>
       {open && (
         <div class="options" role="listbox" aria-label="流水线" ref={list}>
@@ -100,9 +95,7 @@ export function Picker({ choices, chosen, choose }: PickerProps) {
               }}
             >
               <span>
-                <b>
-                  <Slant>{one.name}</Slant>
-                </b>
+                <b>{one.name}</b>
                 {one.when !== "" && <small>{one.when}</small>}
                 <small class="route">{one.route}</small>
               </span>

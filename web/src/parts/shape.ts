@@ -1,17 +1,6 @@
 export type Point = readonly [number, number];
 export type Shape = (width: number, height: number) => readonly Point[];
 
-export const tabPlate: Shape = (w, h) => [
-  [0, 0],
-  [0.46 * w, 0],
-  [0.46 * w + 10, 5],
-  [w, 0],
-  [w, h],
-  [0.62 * w, h],
-  [0.62 * w - 10, h - 5],
-  [0, h],
-];
-
 export const buttonPlate: Shape = (w, h) => [
   [0.005 * w, 0.0375 * h],
   [0.475 * w, 0.0875 * h],
