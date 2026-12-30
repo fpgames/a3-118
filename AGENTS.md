@@ -19,7 +19,7 @@
 - [server/](server/INDEX.md) 收订单、派机器、守住四个保证、读写 GitHub
 - [plugin/](plugin/INDEX.md) 装在每台 Cindy 上，收活、开会话、交结果
 - [web/](web/INDEX.md) 界面，插件里和浏览器里共用
-- [pipelines/](pipelines/INDEX.md) 自带的流水线和它用的 Skill
+- [pipelines/](pipelines/INDEX.md) 流水线的例子
 - [deploy/](deploy/INDEX.md) Docker 镜像、部署和更新
 - [tools/](tools/INDEX.md) 检查和生成工具
 - `artifacts/` 临时产物，不提交

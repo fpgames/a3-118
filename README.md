@@ -30,9 +30,9 @@ An agent factory: place an order, get it built on a standard pipeline, and keep 
 | [`server/`](server/INDEX.md) | 收订单、派机器，把过程写进 GitHub。Rust | 第 1 步 |
 | [`plugin/`](plugin/INDEX.md) | Cindy 插件，用户、工头和机器装同一个。TypeScript | 第 1 步 |
 | [`tools/`](tools/INDEX.md) | 检查和生成工具 | 第 1 步 |
-| [`pipelines/`](pipelines/INDEX.md) | 自带的流水线和它用的 Skill | 第 6 步 |
+| [`pipelines/`](pipelines/INDEX.md) | 流水线的例子 | 第 4 步 |
 | [`deploy/`](deploy/INDEX.md) | Docker 部署和更新 | 第 9 步 |
-| [`web/`](web/INDEX.md) | 界面，插件和浏览器共用。TypeScript | 第 5 步 |
+| [`web/`](web/INDEX.md) | 界面，插件和浏览器共用。TypeScript | 第 4 步 |
 
 每一步做什么、做到什么算完，见[计划](docs/PLAN.md)。
 
