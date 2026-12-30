@@ -162,6 +162,67 @@ async fn what_came_with_the_main_branch_is_not_blamed_on_the_order() {
 }
 
 #[tokio::test]
+async fn a_folder_the_project_already_has_can_be_changed() {
+    let yard = Yard::new();
+    yard.git(&["checkout", "-q", "-b", "other", "origin/main"]);
+    yard.write("in/words.txt", "一\n");
+    yard.commit("项目自己的 in 文件夹");
+    yard.git(&["push", "-q", "origin", "HEAD:main"]);
+    yard.git(&["checkout", "-q", "work"]);
+    yard.git(&["merge", "-q", "--no-edit", "other"]);
+    yard.write("in/words.txt", "二\n");
+    yard.commit("改项目自己的");
+    assert_eq!(yard.push().await.unwrap().files, 1);
+}
+
+#[tokio::test]
+async fn what_is_slipped_into_a_merge_is_seen() {
+    let yard = Yard::new();
+    yard.git(&["checkout", "-q", "-b", "other", "origin/main"]);
+    yard.write("b.txt", "主线\n");
+    yard.commit("别人在主线上改的");
+    yard.git(&["push", "-q", "origin", "HEAD:main"]);
+    yard.git(&["checkout", "-q", "work"]);
+    yard.git(&["merge", "-q", "--no-commit", "--no-ff", "other"]);
+    yard.write("c.txt", &format!("{}a.txt\n", home("Users")));
+    yard.commit("合进来");
+    assert!(yard.refused().await.contains("c.txt 第 1 行有本机路径"));
+}
+
+#[tokio::test]
+async fn nothing_is_left_behind_after_a_push() {
+    let yard = Yard::new();
+    yard.write("a.txt", "一\n");
+    yard.commit("一");
+    yard.push().await.unwrap();
+    let depot = yard.root.join("depot");
+    assert_eq!(git(&depot, &["for-each-ref", "--format=%(refname)"]), "refs/a3-118/main");
+    let left: Vec<_> = fs::read_dir(&depot).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert!(!left.iter().any(|path| path.extension().is_some_and(|end| end == "bundle")), "{left:?}");
+}
+
+#[tokio::test]
+async fn far_too_many_commits_are_sent_back() {
+    let yard = Yard::new();
+    let base = yard.git(&["rev-parse", "HEAD"]);
+    let mut stream = String::new();
+    for count in 1..=201 {
+        let from = if count == 1 { format!("from {base}\n") } else { String::new() };
+        let who = "committer someone <someone@example.com> 1700000000 +0000";
+        let file = format!("M 100644 inline a.txt\ndata 4\n{count:03}\n");
+        stream.push_str(&format!("commit refs/heads/many\n{who}\ndata 1\nx\n{from}{file}\n"));
+    }
+    let list = yard.root.join("many");
+    fs::write(&list, stream).unwrap();
+    let desk = yard.root.join("desk");
+    let input = fs::File::open(list).unwrap();
+    let done = Command::new("git").current_dir(desk).args(["fast-import", "--quiet"]).stdin(input).status();
+    assert!(done.unwrap().success());
+    yard.git(&["reset", "-q", "--hard", "many"]);
+    assert!(yard.refused().await.contains("最多 200 个"));
+}
+
+#[tokio::test]
 async fn secrets_and_private_places_never_leave() {
     let yard = Yard::new();
     let token = format!("ghp_{}", "a".repeat(30));

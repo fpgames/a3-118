@@ -804,7 +804,7 @@ impl Factory {
             return Err(Refusal::NotYours(id.clone()));
         }
         let order = run.order.ok_or(Refusal::NothingToDeliver)?;
-        if !run.state.is_open() || !self.orders.is_doing(order, id) {
+        if !run.state.is_open() {
             return Err(Refusal::AlreadyFinished(id.clone()));
         }
         if !run.expects.contains(&FileKind::Code) {

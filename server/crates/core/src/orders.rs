@@ -218,11 +218,6 @@ impl Orders {
         Receipt::Applied
     }
 
-    pub fn is_doing(&self, id: OrderId, run: &RunId) -> bool {
-        let stage = self.known.get(&id).map(|order| &order.stage);
-        matches!(stage, Some(Stage::Working { run: current, .. }) if current == run)
-    }
-
     pub fn pushed(&mut self, id: OrderId, run: &RunId, commits: u32, files: u32, now_ms: u64) {
         let Ok(order) = self.find(id) else { return };
         let Stage::Working { step, run: current, .. } = &order.stage else { return };
