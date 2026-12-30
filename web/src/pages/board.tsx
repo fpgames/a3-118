@@ -52,9 +52,11 @@ export function Board({ pipeline, orders }: BoardProps) {
               <span class="count">{lane.orders.length}</span>
               <small>{lane.about}</small>
             </header>
-            {lane.orders.map((order) => (
-              <Card key={order.number} order={order} nowMs={nowMs} />
-            ))}
+            <div class="cards">
+              {lane.orders.map((order) => (
+                <Card key={order.number} order={order} nowMs={nowMs} />
+              ))}
+            </div>
           </section>
         ))}
       </div>

@@ -4,7 +4,7 @@ import type { AttemptView, EventView, FileView, OrderView } from "../generated/p
 import { fileUrl, moment, mood, returns, size, status, tell, verdict, worthTelling } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { go, useNow } from "../parts/hooks.ts";
-import { Plate, Slant } from "../parts/plate.tsx";
+import { Plate, Slant, useSize } from "../parts/plate.tsx";
 import { segmentPlate } from "../parts/shape.ts";
 import { Ask, type Question } from "./ask.tsx";
 import { Flow } from "./flow.tsx";
@@ -17,6 +17,7 @@ const LABELS = {
   done: "var(--success)",
   gone: "var(--white)",
 };
+const ROOMY = 1_000;
 const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
 
 interface DetailProps {
@@ -226,27 +227,40 @@ function Handed({ attempt }: { readonly attempt: AttemptView }) {
   const rest = files.filter((file) => !seen.includes(file));
   const [chosen, setChosen] = useState(seen[0]?.number);
   const main = seen.find((file) => file.number === chosen);
+  const [ref, room] = useSize<HTMLDivElement>();
+  const roomy = (room?.width ?? 0) >= ROOMY;
+  const compared = roomy && seen.length > 1;
+  const split = roomy && seen.length === 1 && checks.length + rest.length > 0;
   return (
-    <div class="body">
+    <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
-      {main && <Look key={main.number} run={run} file={main} />}
-      {seen.length > 1 && (
-        <div class="slots">
-          {seen.map((file) => (
-            <button
-              key={file.number}
-              type="button"
-              class={file.number === chosen ? "on" : ""}
-              title={file.name}
-              onClick={() => {
-                setChosen(file.number);
-              }}
-            >
-              {file.kind === "image" ? <img src={fileUrl(run, file)} alt={file.name} /> : <span>视频</span>}
-            </button>
-          ))}
-        </div>
-      )}
+      <div>
+        {compared && (
+          <div class="gallery">
+            {seen.map((file) => (
+              <Look key={file.number} run={run} file={file} />
+            ))}
+          </div>
+        )}
+        {main && !compared && <Look key={main.number} run={run} file={main} />}
+        {seen.length > 1 && !compared && (
+          <div class="slots">
+            {seen.map((file) => (
+              <button
+                key={file.number}
+                type="button"
+                class={file.number === chosen ? "on" : ""}
+                title={file.name}
+                onClick={() => {
+                  setChosen(file.number);
+                }}
+              >
+                {file.kind === "image" ? <img src={fileUrl(run, file)} alt={file.name} /> : <span>视频</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <div class={checks.length > 0 && rest.length > 0 ? "two" : ""}>
         {checks.length > 0 && (
           <section>
