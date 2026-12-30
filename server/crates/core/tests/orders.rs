@@ -214,6 +214,7 @@ fn an_order_walks_every_step_and_one_main_session_does_it_all() {
     shop.passes("main");
     let second = shop.sent.last().unwrap().clone();
     assert_eq!((second.session, second.team), (Some(session("main")), true));
+    assert!(second.text.contains("第一句说结果"));
     assert!(
         second.text.contains("worker_permission_mode 一定写 auto")
             && second.text.contains("「do」第 1 次，通过：好了")
