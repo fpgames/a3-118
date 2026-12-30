@@ -434,7 +434,7 @@ impl Factory {
         let main = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?.main.clone();
         let Some((step, text)) = self.orders.brief(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
         let StepKind::Session { team, output, .. } = &step.kind else {
-            return Ok((Receipt::AlreadyDone, Vec::new()));
+            unreachable!("{id} 排到了给人看的节点，读配置和退回时都该拦下");
         };
         let (team, expects) = (*team, output.clone());
         let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
