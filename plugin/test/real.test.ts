@@ -253,7 +253,9 @@ test("看得出主会话还是协同在等人，等的是什么", async () => {
     call: (_server, _tool, args) => {
       const one = String(args["session_id"]);
       looked.push(one);
-      const answer = { ok: true, phase: phases.get(one), current_action_summary: summaries.get(one) };
+      const phase = phases.get(one);
+      const summary = { current_action_summary: summaries.get(one) };
+      const answer = { ok: true, phase, active: phase !== "idle", ...summary };
       return Promise.resolve({ content: [{ type: "text", text: JSON.stringify(answer) }] });
     },
   };
@@ -274,6 +276,9 @@ test("看得出主会话还是协同在等人，等的是什么", async () => {
   summaries.set("t1", "等待别的什么");
   region.name = "global";
   expect(await cindy.prompt("t1")).toEqual({ session: "t1", what: "other", app: "cindy" });
+  expect(await cindy.isBusy("t1")).toBe(true);
+  phases.set("t1", "idle");
+  expect(await cindy.isBusy("t1")).toBe(false);
 });
 
 test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {

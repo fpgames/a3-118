@@ -95,6 +95,7 @@ export interface Cindy {
   readonly setModel: (session: Session, model: Model) => Promise<Session>;
   readonly runtimeOf: (session: string) => Promise<Runtime>;
   readonly workers: (session: string) => Promise<readonly Worker[]>;
+  readonly isBusy: (session: string) => Promise<boolean>;
   readonly prompt: (session: string) => Promise<Prompt | undefined>;
   readonly getSession: (id: string) => Promise<Session>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;

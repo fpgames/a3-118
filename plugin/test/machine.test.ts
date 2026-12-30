@@ -76,14 +76,8 @@ let link: FakeLink;
 let machine: Machine;
 let now: number;
 
-let naps: (() => void)[] = [];
-const sleep = (ms: number): Promise<void> => {
-  now += ms;
-  naps.shift()?.();
-  return Promise.resolve();
-};
 const restart = (): void => {
-  machine = createMachine({ cindy, link, nowMs: () => now, sleep });
+  machine = createMachine({ cindy, link, nowMs: () => now });
 };
 const steps = async (count: number): Promise<void> => {
   for (let step = 0; step < count; step += 1) await machine.step();
@@ -628,25 +622,65 @@ test("会话或者协同弹出卡片，就告诉工厂在等人，一直等到�
   cindy.held = undefined;
   await later(10_000);
   expect(link.prompts.at(-1)).toEqual(["r1", undefined]);
+  expect([...cindy.sent.keys()].at(-1)).toContain("r1-call-1");
+  cindy.finish("r1-call-1", "做完了，又忘了交");
   await later(1_000);
+  await later(1_000);
+  expect([...cindy.sent.keys()].at(-1)).toContain("r1-call-1");
+  await later(10 * 60_000);
+  await later(10 * 60_000);
   await later(10 * 60_000);
   expect([...cindy.sent.keys()].some((key) => key.includes("remind"))).toBe(true);
 });
 
-test("会话想交做不了时，先替它等人点", async () => {
+test("有卡片在等人时不让交做不了，卡片没了再提醒一次，之后才让交", async () => {
   link.coming.push({ run: "r1", text: "做", delivers: true });
   await steps(1);
   expect(await machine.wait("r1")).toBe("nobody");
   expect(await machine.wait("没有的")).toBe("nobody");
   cindy.held = { what: "approval", session: "s-1", app: "cindy" };
-  const began = now;
   expect(await machine.wait("r1")).toBe("still");
-  expect(now - began).toBe(270_000);
-  const answer = (): void => {
-    cindy.held = undefined;
-  };
-  naps = [() => undefined, answer];
-  const again = now;
+  expect(await machine.wait("r1")).toBe("still");
+  cindy.held = undefined;
   expect(await machine.wait("r1")).toBe("gone");
-  expect(now - again).toBe(20_000);
+  expect(await machine.wait("r1")).toBe("nobody");
+});
+
+test("没等到人就收工的会话，叫它把卡片重新弹出来，叫很多次才停", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  const approval: Prompt = { what: "approval", session: "s-1", app: "cindy" };
+  for (let calls = 1; calls <= 21; calls += 1) {
+    cindy.held = approval;
+    now += 10_000;
+    await steps(1);
+    cindy.held = undefined;
+    cindy.finish(calls === 1 ? "r1" : `r1-call-${calls - 1}`, "命令没返回，先停下了");
+    now += 10_000;
+    await steps(1);
+  }
+  const called = [...cindy.sent.keys()].filter((key) => key.includes("-call-"));
+  expect(called).toHaveLength(20);
+  expect(cindy.sent.get("host-r1-call-1")?.text).toContain("再跑一次");
+  expect(link.results).toMatchObject([["r1", { kind: "failed", session: "s-1" }]]);
+  expect(JSON.stringify(link.results)).toContain("没有人点");
+});
+
+test("接着做的会话还在忙就等一等，一直忙就换一个新的", async () => {
+  const known = await cindy.createSession("旧的", "工厂 #12");
+  cindy.busy = true;
+  link.coming.push({ run: "r2", text: "接着做", session: known.id, delivers: true });
+  await steps(1);
+  now += 4 * 60_000;
+  await steps(1);
+  expect(link.attached).toEqual([]);
+  now += 60_000;
+  await steps(1);
+  expect(link.attached).toHaveLength(1);
+  expect(link.attached[0]).not.toContain(known.id);
+
+  cindy.busy = false;
+  link.coming.push({ run: "r3", text: "接着做", session: known.id, delivers: true });
+  await steps(1);
+  expect(link.attached.at(-1)).toBe(`r3 ${known.id}`);
 });

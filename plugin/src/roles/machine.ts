@@ -3,7 +3,7 @@ import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
 import { Model, type Prompt, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
-import { briefing, lacking, nudge } from "./hand-in.ts";
+import { briefing, lacking, nudge, resume } from "./hand-in.ts";
 import * as models from "./models.ts";
 import { Home, createProject } from "./project.ts";
 
@@ -18,6 +18,7 @@ const Note = z.discriminatedUnion("kind", [
     team: z.boolean().default(false),
     model: Model.optional(),
     quietSinceMs: z.number().optional(),
+    calls: z.number().default(0),
   }),
 ]);
 type Note = z.infer<typeof Note>;
@@ -27,6 +28,12 @@ const Notebook = z.object({ runs: z.record(z.string(), Note), home: Home.optiona
 interface Waiting {
   readonly work: Work;
   readonly sinceMs: number;
+}
+
+interface Seen {
+  readonly prompt: Prompt | undefined;
+  readonly atMs: number;
+  readonly heldAtMs: number | undefined;
 }
 
 export interface MachineNeeds {
@@ -43,6 +50,7 @@ export interface MachineNeeds {
     | "runtimeOf"
     | "workers"
     | "prompt"
+    | "isBusy"
     | "send"
     | "getRun"
     | "cancel"
@@ -52,7 +60,6 @@ export interface MachineNeeds {
   >;
   readonly link: Link;
   readonly nowMs: () => number;
-  readonly sleep: (ms: number) => Promise<void>;
 }
 
 export type Waited = "nobody" | "still" | "gone";
@@ -74,16 +81,21 @@ const GIVE_UP_MS = 10 * 60_000;
 const QUIET_MS = 10 * 60_000;
 const BROKEN_MS = 60_000;
 const LOOK_EVERY_MS = 10_000;
-const WAIT_MS = 270_000;
+const JUST_MS = 30_000;
+const BUSY_MS = 5 * 60_000;
+const CALL_LIMIT = 20;
+const UNANSWERED =
+  "会话停下来等人点确认，叫了很多次都没有人点，先停下。去 Cindy 里看它要做什么，再点重试，会重新问一次";
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
 
-export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Machine {
+export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
-  const seen = new Map<string, { readonly prompt: Prompt | undefined; readonly atMs: number }>();
+  const seen = new Map<string, Seen>();
+  const refused = new Set<string>();
   const project = createProject({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
   let home: Home | undefined;
@@ -111,6 +123,7 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
     for (const run of runs) {
       waiting.delete(run);
       seen.delete(run);
+      refused.delete(run);
     }
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
@@ -158,13 +171,20 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
     if (tell) await link.prepared(tell);
   };
 
-  const openSession = async ({ run, session, team, model, branch }: Work): Promise<Session> => {
+  const fresh = async ({ run, branch }: Work, model: Model | undefined): Promise<Session> => {
+    const directory = project.directory();
+    const place = directory && branch ? { project: directory, branch } : undefined;
+    const title = branch ? `工厂 #${branch.split("/").at(-1) ?? ""}` : `工厂 ${run}`;
+    return open(run, await cindy.createSession(`${run}-open`, title, model, place));
+  };
+
+  const openSession = async ({ work, sinceMs }: Waiting): Promise<Session> => {
+    const { run, session, team, model } = work;
     const own = team ? undefined : (model ?? undefined);
-    if (typeof session !== "string") {
-      const directory = project.directory();
-      const place = directory && branch ? { project: directory, branch } : undefined;
-      const title = branch ? `工厂 #${branch.split("/").at(-1) ?? ""}` : `工厂 ${run}`;
-      return open(run, await cindy.createSession(`${run}-open`, title, own, place));
+    if (typeof session !== "string") return fresh(work, own);
+    if (await cindy.isBusy(session)) {
+      if (nowMs() - sinceMs < BUSY_MS) throw new CindyError("STILL_BUSY", "会话还没停下来", true);
+      return fresh(work, own);
     }
     const known = await cindy.getSession(session);
     return open(run, own === undefined ? known : await cindy.setModel(known, own));
@@ -183,7 +203,8 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
     }
   };
 
-  const ask = async ({ work, sinceMs }: Waiting): Promise<void> => {
+  const ask = async (one: Waiting): Promise<void> => {
+    const { work, sinceMs } = one;
     const { run, delivers, team } = work;
     const model = work.model ?? undefined;
     const text = work.text + briefing(work);
@@ -202,11 +223,11 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
         await unfit(run, lack);
         return;
       }
-      const session = note ? { id: note.session, revision: note.revision } : await openSession(work);
+      const session = note ? { id: note.session, revision: note.revision } : await openSession(one);
       if (!(await link.attach(run, session.id))) return;
       const hostRun = await send(session, run, text);
       const about = { delivers, team, ...(model === undefined ? {} : { model }) };
-      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0, ...about });
+      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0, calls: 0, ...about });
       waiting.delete(run);
     } catch (error) {
       if (!(error instanceof CindyError)) throw error;
@@ -229,11 +250,24 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
     await write(run, { ...note, session: session.id, hostRun, reminders, quietSinceMs: undefined });
   };
 
+  const callBack = async (run: string, note: Asked): Promise<void> => {
+    if (note.calls >= CALL_LIMIT) {
+      await giveBack(run, note.session, UNANSWERED);
+      return;
+    }
+    const calls = note.calls + 1;
+    const session = await cindy.getSession(note.session);
+    const hostRun = await cindy.send(session, `${run}-call-${calls}`, resume(run));
+    seen.delete(run);
+    await write(run, { ...note, session: session.id, hostRun, calls, quietSinceMs: undefined });
+  };
+
   const watch = async (run: string, note: Asked): Promise<void> => {
     const quietMs = nowMs() - (note.quietSinceMs ?? nowMs());
     if (await isPrompted(run, note.session)) {
       if (note.quietSinceMs !== undefined) await write(run, { ...note, quietSinceMs: undefined });
-    } else if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
+    } else if (nowMs() - (seen.get(run)?.heldAtMs ?? -JUST_MS) < JUST_MS) await callBack(run, note);
+    else if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
     else if (note.team && quietMs >= BROKEN_MS && (await isBroken(note.session)))
       await giveBack(run, note.session, "协同会话出错停下了，原因在那台电脑的会话里");
     else if (nowMs() - note.quietSinceMs >= QUIET_MS) await remind(run, note, nudge(run), "还是没有交结论");
@@ -253,23 +287,25 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
       return known?.prompt;
     });
     const same = known?.prompt?.session === prompt?.session && known?.prompt?.what === prompt?.what;
-    if ((known && same) || (await link.prompted(run, prompt))) seen.set(run, { prompt, atMs: nowMs() });
+    if ((known && same) || (await link.prompted(run, prompt))) {
+      const heldAtMs = prompt ? nowMs() : known?.heldAtMs;
+      seen.set(run, { prompt, atMs: nowMs(), heldAtMs });
+    }
     return prompt !== undefined;
   };
 
   const wait = async (run: string): Promise<Waited> => {
-    const untilMs = nowMs() + WAIT_MS;
-    for (let seen: Waited = "nobody"; ; seen = "still") {
-      const note = (await recall()).get(run);
-      if (note?.kind !== "asked") return "nobody";
-      const prompt = await cindy.prompt(note.session).catch((error: unknown) => {
-        if (!(error instanceof CindyError)) throw error;
-        return undefined;
-      });
-      if (!prompt) return seen === "still" ? "gone" : "nobody";
-      if (nowMs() >= untilMs) return "still";
-      await sleep(LOOK_EVERY_MS);
+    const note = (await recall()).get(run);
+    if (note?.kind !== "asked") return "nobody";
+    const prompt = await cindy.prompt(note.session).catch((error: unknown) => {
+      if (!(error instanceof CindyError)) throw error;
+      return undefined;
+    });
+    if (prompt) {
+      refused.add(run);
+      return "still";
     }
+    return refused.delete(run) ? "gone" : "nobody";
   };
 
   const inspect = async (run: string, session: string): Promise<Inspected> => {
