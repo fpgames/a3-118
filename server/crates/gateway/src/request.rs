@@ -147,6 +147,7 @@ pub struct Bench {
 pub enum Arrange {
     Join { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
     Rekey { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
+    Admit { machine: MachineId, key: String, reply: oneshot::Sender<Result<Receipt, Trouble>> },
     Tune { machine: MachineId, tuning: Tuning, reply: oneshot::Sender<Result<Receipt, Refusal>> },
     Leave { machine: MachineId, reply: oneshot::Sender<Result<Receipt, Refusal>> },
     Choose { step: StepKey, model: Option<Model>, reply: oneshot::Sender<Result<Receipt, Refusal>> },

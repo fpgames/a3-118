@@ -1,6 +1,7 @@
 mod access;
 mod code;
 mod convert;
+mod knocks;
 mod login;
 mod reply;
 mod request;

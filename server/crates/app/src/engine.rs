@@ -260,6 +260,7 @@ impl Engine {
         match arrange {
             Arrange::Join { machine, reply } => answer(reply, self.join(machine).await),
             Arrange::Rekey { machine, reply } => answer(reply, self.rekey(machine).await),
+            Arrange::Admit { machine, key, reply } => answer(reply, self.admit(machine, key).await),
             Arrange::Tune { machine, tuning, reply } => {
                 info!(%machine, enabled = tuning.enabled, slots = tuning.slots, "改机器的设置");
                 answer(reply, self.apply(Event::Tuned { machine, tuning }).await);
@@ -368,16 +369,33 @@ impl Engine {
         self.new_key(machine).await
     }
 
+    async fn admit(&mut self, machine: MachineId, key: String) -> Result<Receipt, Trouble> {
+        if self.lines.contains_key(&machine) {
+            return Err(Refusal::RepeatedMachine(machine).into());
+        }
+        if self.factory.machine(&machine).is_none() {
+            self.join(machine.clone()).await?;
+        }
+        info!(%machine, "同意接入");
+        self.keep_key(machine, key).await?;
+        Ok(Receipt::Applied)
+    }
+
     async fn new_key(&mut self, machine: MachineId) -> Result<String, Trouble> {
-        let store = self.store.as_mut().ok_or(Trouble::NoStore)?;
         let code = new_code();
-        store.give_key(&machine, &fingerprint(&code)).await.map_err(|problem| {
+        self.keep_key(machine, fingerprint(&code)).await?;
+        Ok(code)
+    }
+
+    async fn keep_key(&mut self, machine: MachineId, key: String) -> Result<(), Trouble> {
+        let store = self.store.as_mut().ok_or(Trouble::NoStore)?;
+        store.give_key(&machine, &key).await.map_err(|problem| {
             error!("接入码没存下来。{problem}");
             Trouble::Store
         })?;
-        self.keys.give(machine.clone(), &code);
+        self.keys.admit(machine.clone(), key);
         self.hang_up(&machine).await;
-        Ok(code)
+        Ok(())
     }
 
     async fn hang_up(&mut self, machine: &MachineId) {

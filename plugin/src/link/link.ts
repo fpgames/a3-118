@@ -5,6 +5,7 @@ import {
   HandedIn,
   Hello,
   Inputs,
+  Knocked,
   Look,
   PROTOCOL,
   Pushed,
@@ -22,6 +23,7 @@ import { parseEvents, type ServerEvent } from "./sse.ts";
 export type LinkState =
   | { readonly kind: "unset" }
   | { readonly kind: "connecting"; readonly server: string }
+  | { readonly kind: "knocking"; readonly server: string; readonly number: string }
   | { readonly kind: "online"; readonly server: string; readonly machine: string }
   | { readonly kind: "offline"; readonly server: string; readonly reason: string };
 
@@ -79,6 +81,7 @@ const PATIENCE_MS = 25_000;
 const SILENCE_MS = 45_000;
 const NAP_MS = 2_000;
 const FIRST_RETRY_MS = 1_000;
+const KNOCK_AGAIN_MS = 3_000;
 const LONGEST_RETRY_MS = 30_000;
 const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
@@ -88,6 +91,15 @@ const INCOMPLETE = "missing_files";
 const NOTHING: Heard = { works: [], dropped: [], looks: [] };
 
 class LinkDown extends Error {}
+
+class NotYet extends Error {
+  readonly number: string;
+
+  constructor(number: string) {
+    super("等工厂同意");
+    this.number = number;
+  }
+}
 
 export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds): Link {
   let state: LinkState = { kind: "unset" };
@@ -114,6 +126,11 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     become({ kind: "offline", server, reason });
   };
 
+  const knock = async (server: string): Promise<void> => {
+    const reply = await cindy.post(`https://${server}/v1/knock`, "{}");
+    if (reply.kind === "replied" && reply.status === 200) throw new NotYet(read(Knocked, reply.body).number);
+  };
+
   const dial = async (server: string): Promise<void> => {
     become({ kind: "connecting", server });
     const opened = await cindy.open(`https://${server}/v1/work?version=${encodeURIComponent(version)}`);
@@ -122,8 +139,11 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
         line = { server, connection: opened.connection, cursor: 0, rest: "", heardAtMs: nowMs() };
         return;
       case "refused":
+        if (opened.status === 401) await knock(server);
         throw new LinkDown(
-          opened.status === 401 ? "接入码不对，或者这台机器已经被移除了" : `Server 回了 ${opened.status}`,
+          opened.status === 401
+            ? "工厂不认识这台电脑，可能被移除了。断开再连一次，重新接入"
+            : `Server 回了 ${opened.status}`,
         );
       case "unreachable":
         throw new LinkDown(opened.reason);
@@ -222,6 +242,12 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
         if (!line) await dial(server);
         return line ? await hear(line, waitMs) : NOTHING;
       } catch (error) {
+        if (error instanceof NotYet) {
+          failures = 0;
+          retryAtMs = nowMs() + KNOCK_AGAIN_MS;
+          become({ kind: "knocking", server, number: error.number });
+          return NOTHING;
+        }
         if (!(error instanceof LinkDown)) throw error;
         await fail(server, error.message);
         return NOTHING;

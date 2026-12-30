@@ -15,7 +15,7 @@
 | `src/cindy` | `cindy.ts`，要用到 Cindy 的哪些能力。`real.ts`，唯一真的调用 Cindy 的地方 |
 | `src/link` | `link.ts`，连 Server、心跳、断线重连 |
 | `src/roles` | `machine.ts`，机器收活到交结果。`project.ts`，拉项目。`models.ts`，交模型清单、核对用的是不是指定的那个。`hand-in.ts`，会话用的工具：取任务单、交文件、拿前面的文件、交代码、交结论 |
-| `src/settings` | 设置页，填 Server 地址和接入码 |
+| `src/settings` | 设置页，填工厂的地址，生成密钥，显示短号 |
 | `src/generated` | 从 Server 生成的类型，不手改 |
 
 一张订单只有一个主会话，开在工厂那份[项目](../docs/factory/machines.md#项目放在哪)里，有自己的工作目录。节点要走协同时，主会话开一个协同会话，由它直接交结论。插件从 Cindy 那里知道是哪个会话在说话，不靠会话自己报。
@@ -28,7 +28,7 @@
 
 ## 装到自己的 Cindy
 
-需要 Cindy 0.1.214 或更新。`npm ci && npm run build`，插件在 `plugin/dist`。让 Cindy 安装这个目录，再到插件详情页填 Server 地址和接入码。地址只能是带 HTTPS 的域名。接入码在工厂的机器页拿，要人自己粘贴，Cindy 不让 Agent 填密码框。
+需要 Cindy 0.1.214 或更新。`npm ci && npm run build`，插件在 `plugin/dist`。让 Cindy 安装这个目录，再到插件详情页填工厂的地址，点连接，在工厂的机器页核对短号、点同意。地址只能是带 HTTPS 的域名。
 
 写之前按[技术索引](../docs/tech/INDEX.md)读完有关的几篇，改完运行 `npm run check:web`。
 

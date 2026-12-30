@@ -297,7 +297,12 @@ test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", asyn
   const lost = realCindy({ ...raw({}), host: helper(refused) }, unused);
   await expect(lost.cloneProject(url, name)).rejects.toMatchObject({
     retryable: true,
-    message: `拉项目失败：${hint}`,
+    message: `拉项目失败：${hint} 先看这台电脑装了 Git 没有，PATH 里找不找得到它。改好后重启 Cindy`,
+  });
+  const slow = { ...refused, create_project: { ok: false, data: { hint: "The clone timed out." } } };
+  const late = realCindy({ ...raw({}), host: helper(slow) }, unused);
+  await expect(late.cloneProject(url, name)).rejects.toMatchObject({
+    message: "拉项目失败：The clone timed out.",
   });
 });
 

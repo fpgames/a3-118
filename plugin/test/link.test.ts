@@ -89,15 +89,37 @@ test("没填地址就不连，填了马上连，删了马上断", async () => {
 
 test("口令不对会说清楚，隔一会儿再试，越隔越久", async () => {
   opened = { kind: "refused", status: 401 };
+  reply = { kind: "replied", status: 401, body: '{"code":"unauthorized","message":"口令不对"}' };
   const triedAt: number[] = [];
   while (triedAt.length < 8) {
     const before = calls.length;
     await link.next(0);
     if (calls.length > before) triedAt.push(now);
   }
-  expect(last()).toEqual({ kind: "offline", server: SERVER, reason: "接入码不对，或者这台机器已经被移除了" });
+  expect(last()).toEqual({
+    kind: "offline",
+    server: SERVER,
+    reason: "工厂不认识这台电脑，可能被移除了。断开再连一次，重新接入",
+  });
   const gaps = triedAt.slice(1).map((at, index) => at - (triedAt[index] ?? 0));
   expect(gaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+});
+
+test("新电脑等工厂同意时一直显示短号，同意了自己连上", async () => {
+  opened = { kind: "refused", status: 401 };
+  reply = { kind: "replied", status: 200, body: '{"number":"K7QF-2M9D"}' };
+  await link.next(0);
+  expect(last()).toEqual({ kind: "knocking", server: SERVER, number: "K7QF-2M9D" });
+  expect(calls).toContain(`发送 https://${SERVER}/v1/knock {}`);
+  const knocked = () => calls.filter((call) => call.includes("/v1/knock")).length;
+  while (now < 60_000) await link.next(0);
+  expect(knocked()).toBeGreaterThan(12);
+  expect(last()).toMatchObject({ kind: "knocking" });
+  opened = { kind: "open", connection: "c1" };
+  coming.push(HELLO);
+  const from = now;
+  while (last()?.kind !== "online") await link.next(0);
+  expect(now - from).toBeLessThan(10_000);
 });
 
 test("太久没有心跳就当断了，重新连", async () => {

@@ -216,8 +216,17 @@ async fn only_an_admin_of_the_repository_can_change_the_factory() {
     let (_, writer) = server.enter(&github, "writer").await;
     let (_, boss) = server.enter(&github, "boss").await;
     let model: Value = serde_json::from_str(LUNA).unwrap();
+    let knock = async |letter: &str| {
+        let bearer = format!("Bearer a3k_{}", letter.repeat(64));
+        let (_, reply) = server.call_as(&bearer, "", Method::POST, "/v1/knock", json!({})).await;
+        format!("/v1/knocks/{}", text(&reply, "number"))
+    };
+    let (wanted, unwanted) = (knock("a").await, knock("b").await);
     let changes = [
         (Method::POST, "/v1/machines", json!({ "machine": "win-1" })),
+        (Method::GET, "/v1/knocks", Value::Null),
+        (Method::POST, &*wanted, json!({ "machine": "win-1" })),
+        (Method::DELETE, &*unwanted, Value::Null),
         (Method::PUT, "/v1/machines/mac-7", json!({ "enabled": true, "slots": 2 })),
         (Method::GET, "/v1/machines/mac-7/models", Value::Null),
         (Method::PUT, "/v1/workshop/models", json!({ "pipeline": "one", "step": "do", "model": model })),
@@ -642,4 +651,53 @@ async fn a_skill_kept_for_the_factory_comes_before_the_shared_one() {
     let own = github.file("a3-118-config", ".a3-118/skills/do/SKILL.md").unwrap();
     assert_eq!(own, "---\nname: do\n---\n\n照工厂新的做\n");
     assert!(github.file("a3-118-config", ".agents/skills/do/SKILL.md").unwrap().contains("照 do 做"));
+}
+
+#[tokio::test]
+async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let made = |letter: &str| format!("a3k_{}", letter.repeat(64));
+    let knock = async |code: &str| {
+        let bearer = format!("Bearer {code}");
+        let (status, reply) = server.call_as(&bearer, "", Method::POST, "/v1/knock", json!({})).await;
+        (status, text(&reply, "number"))
+    };
+    let waiting = async || server.done(Method::GET, "/v1/knocks", Value::Null).await;
+    let admit = |number: &str| format!("/v1/knocks/{number}");
+    let named = |name: &str| json!({ "machine": name });
+
+    let (odd, brief) = (format!("a3k_{}", "z".repeat(64)), format!("a3k_{}", "a".repeat(63)));
+    for bad in ["short", &machine_token(), &admin_token(), &odd, &brief] {
+        assert_eq!(knock(bad).await.0, StatusCode::UNAUTHORIZED, "{bad}");
+    }
+    assert_eq!(waiting().await, json!([]));
+    let (status, number) = knock(&made("a")).await;
+    assert_eq!((status, knock(&made("a")).await.1), (StatusCode::OK, number.clone()));
+    assert_eq!(waiting().await.pointer("/0/number"), Some(&json!(number)));
+    assert!(!waiting().await.to_string().contains("a3k_"));
+
+    let wrong = server.refused(Method::POST, &admit("2222-2222"), named("win-1")).await;
+    assert_eq!(wrong.0, "unknown_machine");
+    assert_eq!(server.refused(Method::POST, &admit(&number), named("laptop")).await.0, "bad_request");
+    assert_eq!(knock(&made("a")).await.0, StatusCode::OK, "名字没起对，还接着等");
+    server.done(Method::POST, &admit(&number), named("win-1")).await;
+    assert_eq!((waiting().await, knock(&made("a")).await.0), (json!([]), StatusCode::UNAUTHORIZED));
+    let machine = Machine::diligent(&server.url, &made("a"));
+    server.online("win-1", true).await;
+
+    let other = knock(&made("b")).await.1;
+    assert_eq!(server.refused(Method::POST, &admit(&other), named("win-1")).await.0, "repeated_machine");
+    drop(machine);
+    server.online("win-1", false).await;
+    server.done(Method::POST, &admit(&other), named("win-1")).await;
+    let _again = Machine::diligent(&server.url, &made("b"));
+    server.online("win-1", true).await;
+    assert_eq!(knock(&made("a")).await.0, StatusCode::OK, "被换下来的那把钥匙不再算数，要重新等同意");
+
+    let third = knock(&made("c")).await.1;
+    server.done(Method::DELETE, &admit(&third), Value::Null).await;
+    assert_eq!(knock(&made("c")).await.0, StatusCode::UNAUTHORIZED);
+    server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
+    assert_eq!(knock(&made("b")).await.0, StatusCode::UNAUTHORIZED, "移除的机器不会自己冒出来");
 }

@@ -37,6 +37,7 @@ use crate::{
     Access, Arrange, Call, Following, Listening, Request, Requests, Standing, Surroundings, Told, Trouble,
     code::{CodeCall, CodeSource, READ},
     convert,
+    knocks::{Knock, Knocks, Unheard},
     login::{Passes, forget},
     reply::Problem,
 };
@@ -58,6 +59,7 @@ struct Gate {
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     random: Arc<dyn Fn() -> String + Send + Sync>,
     code: Option<CodeSource>,
+    knocks: Knocks,
 }
 
 struct Admin;
@@ -85,6 +87,9 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/shop", get(shop))
         .route("/v1/events", get(events))
         .route("/v1/work", get(listen))
+        .route("/v1/knock", post(knock))
+        .route("/v1/knocks", get(knocks))
+        .route("/v1/knocks/{number}", post(admit).delete(turn_away))
         .route("/v1/runs/{run}/session", post(attach))
         .route("/v1/runs/{run}/prompt", post(prompted))
         .route("/v1/runs/{run}/code", post(push).layer(DefaultBodyLimit::max(CODE_LIMIT)))
@@ -116,7 +121,15 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/workshop/skills/{name}", get(skill))
         .route("/v1/admin/say", post(say))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(Gate { access: Arc::new(access), requests, passes, now_ms, random, code });
+        .with_state(Gate {
+            access: Arc::new(access),
+            requests,
+            passes,
+            now_ms,
+            random,
+            code,
+            knocks: Knocks::default(),
+        });
     let site = match web {
         None => api,
         Some(web) => {
@@ -554,6 +567,44 @@ async fn join(
     Ok(Json(wire::Joined { code }))
 }
 
+async fn knock(State(gate): State<Gate>, headers: HeaderMap) -> Result<Json<wire::Knocked>, Problem> {
+    let key = gate.access.stranger(&headers).ok_or(Problem::Unauthorized)?;
+    let number = gate.knocks.hear(&key, (gate.now_ms)()).map_err(|unheard| match unheard {
+        Unheard::TurnedAway => Problem::Unauthorized,
+        Unheard::Crowded => Problem::Crowded,
+    })?;
+    Ok(Json(wire::Knocked { number }))
+}
+
+async fn knocks(_: Owner, State(gate): State<Gate>) -> Json<Vec<wire::KnockView>> {
+    let waiting = gate.knocks.waiting((gate.now_ms)()).into_iter();
+    Json(waiting.map(|Knock { number, since_ms }| wire::KnockView { number, since_ms }).collect())
+}
+
+async fn admit(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(number): Path<String>,
+    body: Body<wire::JoinMachine>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let machine = MachineId::parse(&body?.0.machine)?;
+    let key = gate.knocks.key(&number, (gate.now_ms)()).ok_or(Problem::Gone)?;
+    let known = key.clone();
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Admit { machine, key, reply })).await??;
+    gate.knocks.let_in(&known, (gate.now_ms)());
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn turn_away(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(number): Path<String>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let key = gate.knocks.key(&number, (gate.now_ms)()).ok_or(Problem::Gone)?;
+    gate.knocks.turn_away(key, (gate.now_ms)());
+    Ok(Json(convert::receipt(Receipt::Applied)))
+}
+
 async fn rekey(
     _: Owner,
     State(gate): State<Gate>,
@@ -582,7 +633,11 @@ async fn leave(
     Path(machine): Path<String>,
 ) -> Result<Json<wire::ResultReply>, Problem> {
     let machine = MachineId::parse(&machine)?;
+    let key = gate.access.keys().key(&machine);
     let receipt = gate.ask(|reply| Request::Arrange(Arrange::Leave { machine, reply })).await??;
+    if let Some(key) = key {
+        gate.knocks.turn_away(key, (gate.now_ms)());
+    }
     Ok(Json(convert::receipt(receipt)))
 }
 

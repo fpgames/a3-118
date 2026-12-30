@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 const SHORTEST_SECRET: usize = 32;
+const MADE_THERE: &str = "a3k_";
+const MADE_LENGTH: usize = 64;
 
 #[derive(Clone)]
 pub struct Secret(String);
@@ -69,6 +71,10 @@ impl Keys {
 
     pub fn give(&self, machine: MachineId, code: &str) {
         self.0.write().unwrap_or_else(PoisonError::into_inner).insert(machine, fingerprint(code));
+    }
+
+    pub fn admit(&self, machine: MachineId, key: String) {
+        self.0.write().unwrap_or_else(PoisonError::into_inner).insert(machine, key);
     }
 
     pub fn revoke(&self, machine: &MachineId) {
@@ -151,6 +157,13 @@ impl Access {
 
     pub(crate) fn machine(&self, headers: &HeaderMap) -> Option<MachineId> {
         self.keys.holder(bearer(headers)?)
+    }
+
+    pub(crate) fn stranger(&self, headers: &HeaderMap) -> Option<String> {
+        let made = bearer(headers)?;
+        let random = made.strip_prefix(MADE_THERE)?;
+        let usable = random.len() == MADE_LENGTH && random.bytes().all(|byte| byte.is_ascii_hexdigit());
+        (usable && self.keys.holder(made).is_none()).then(|| fingerprint(made))
     }
 }
 

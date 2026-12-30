@@ -677,6 +677,17 @@ pub struct JoinMachine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Knocked {
+    pub number: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KnockView {
+    pub number: String,
+    pub since_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Joined {
     pub code: String,
 }
@@ -812,6 +823,8 @@ pub struct Protocol {
     pub tuning: Tuning,
     pub join_machine: JoinMachine,
     pub joined: Joined,
+    pub knocked: Knocked,
+    pub knock_view: KnockView,
     pub chosen: Chosen,
     pub skill_text: SkillText,
     pub workshop: Workshop,

@@ -52,6 +52,8 @@ const PROMPTS: Readonly<Record<string, PromptKind>> = {
 };
 const PAGE_SIZE = 100;
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
+const CLONE_FAILED = "Could not clone repository";
+const NEEDS_GIT = "先看这台电脑装了 Git 没有，PATH 里找不找得到它。改好后重启 Cindy";
 const PAGE_LIMIT = 100;
 
 const Trouble = z.object({ ok: z.literal(false), message: z.string(), errorCode: z.string().optional() });
@@ -260,7 +262,12 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       const made = projects.find((one) => one.alias === name && one.exists && !one.hidden);
       if (made) return made.working_dir;
       const request = { repository_url: url, name };
-      return (await helper(raw, "create_project", request, Made, "拉项目")).project_path;
+      try {
+        return (await helper(raw, "create_project", request, Made, "拉项目")).project_path;
+      } catch (error) {
+        if (!(error instanceof CindyError) || !error.message.includes(CLONE_FAILED)) throw error;
+        throw new CindyError(error.code, `${error.message} ${NEEDS_GIT}`, error.retryable);
+      }
     },
     hideProject: async (project) => {
       await helper(raw, "remove_project", { working_dir: project }, z.unknown(), "移走旧项目");
