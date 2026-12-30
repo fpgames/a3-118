@@ -6,7 +6,7 @@
 
 An agent factory: place an order, get it built on a standard pipeline, and keep refining until it is right.
 
-> 正在按[计划](docs/PLAN.md)一步一步做。现在能登录、下单、看着流水线走完，还没有接过真实项目。
+> 正在按[计划](docs/plan/foundation.md)一步一步做。现在能登录、下单、看着流水线走完，还没有接过真实项目。
 
 ## 怎么运转
 
@@ -26,27 +26,27 @@ An agent factory: place an order, get it built on a standard pipeline, and keep 
 
 | 目录 | 说明 | 从哪一步开始 |
 |---|---|---|
-| [`docs/`](docs/) | 产品哲学、架构、设计和计划 | 已有 |
+| [`docs/`](docs) | 产品哲学、架构、设计和计划 | 已有 |
 | [`server/`](server/INDEX.md) | 收订单、派机器，把过程写进 GitHub。Rust | 第 1 步 |
 | [`plugin/`](plugin/INDEX.md) | Cindy 插件，用户、工头和机器装同一个。TypeScript | 第 1 步 |
 | [`tools/`](tools/INDEX.md) | 检查和生成工具 | 第 1 步 |
 | [`pipelines/`](pipelines/INDEX.md) | 流水线的例子 | 第 4 步 |
-| [`deploy/`](deploy/INDEX.md) | Docker 部署和更新 | 第 9 步 |
+| [`deploy/`](deploy/INDEX.md) | Docker 部署和更新 | 第 10 步 |
 | [`web/`](web/INDEX.md) | 界面，插件和浏览器共用。TypeScript | 第 4 步 |
 
-每一步做什么、做到什么算完，见[计划](docs/PLAN.md)。
+每一步做什么、做到什么算完，见[计划](docs/plan/foundation.md)。
 
 ## 文档
 
 | 想知道什么 | 看这里 |
 |---|---|
-| 这是什么产品，为什么这样做 | [产品哲学](docs/PHILOSOPHY.md) |
-| 由哪几部分组成 | [架构](docs/ARCHITECTURE.md) |
-| 一张订单从头到尾怎么走 | [设计](docs/DESIGN.md) |
-| 怎么配流水线和机器 | [配置](docs/CONFIG.md) |
-| 怎么自己做界面 | [接口](docs/API.md) |
-| 程序怎么搭，代码怎么写 | [程序架构](docs/PROGRAM.md)、[编码规范](docs/CODE.md) |
-| 先做什么，后做什么 | [计划](docs/PLAN.md) |
+| 这是什么产品，为什么这样做 | [产品原则](docs/factory/product.md) |
+| 由哪几部分组成 | [总览](docs/factory/overview.md) |
+| 一张订单从头到尾怎么走 | [订单](docs/factory/orders.md)、[流水线](docs/factory/pipelines.md) |
+| 怎么部署，怎么接机器 | [配置](docs/factory/config.md)、[机器](docs/factory/machines.md) |
+| 怎么自己做界面 | [接口](docs/factory/api.md) |
+| 程序怎么搭，代码怎么写 | [技术](docs/tech/INDEX.md) |
+| 先做什么，后做什么 | [计划](docs/plan/INDEX.md) |
 
 ## 参与开发
 

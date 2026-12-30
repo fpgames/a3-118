@@ -1,6 +1,6 @@
 # 流水线的例子
 
-[配置写法](../docs/CONFIG.md#流水线) · [流水线怎么走](../docs/DESIGN.md#流水线怎么走)
+[配置写法](../docs/factory/pipelines.md#怎么写一条流水线) · [一张订单怎么走](../docs/factory/pipelines.md#一张订单怎么走)
 
 工厂不自带流水线，开发、画图、做模型怎么排，都由项目自己写。[example/](example/.a3-118/config.json) 是一个工作仓库的样子，照着抄再改：
 
