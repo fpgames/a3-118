@@ -205,13 +205,13 @@ async fn nothing_is_left_behind_after_a_push() {
 async fn far_too_many_commits_are_sent_back() {
     let yard = Yard::new();
     let base = yard.git(&["rev-parse", "HEAD"]);
-    let mut stream = String::new();
-    for count in 1..=201 {
+    let one = |count: u32| {
         let from = if count == 1 { format!("from {base}\n") } else { String::new() };
         let who = "committer someone <someone@example.com> 1700000000 +0000";
         let file = format!("M 100644 inline a.txt\ndata 4\n{count:03}\n");
-        stream.push_str(&format!("commit refs/heads/many\n{who}\ndata 1\nx\n{from}{file}\n"));
-    }
+        format!("commit refs/heads/many\n{who}\ndata 1\nx\n{from}{file}\n")
+    };
+    let stream: String = (1..=201).map(one).collect();
     let list = yard.root.join("many");
     fs::write(&list, stream).unwrap();
     let desk = yard.root.join("desk");
