@@ -1,5 +1,4 @@
 use a3_core::{Attempt, Check, Checked, Code, Edit, File, OrderId, Person, Placing, StepKind, Verdict};
-use regex::Regex;
 use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -30,9 +29,7 @@ pub(crate) fn proposal(edit: &Edit, skills: &[&str], by: &Person) -> String {
 }
 
 pub(crate) fn finished(order: OrderId, description: &str) -> String {
-    let linked = format!(r"(?im)^\s*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+{order}\s*$");
-    let linked = Regex::new(&linked).expect("编号里只有井号和数字");
-    if linked.is_match(description) {
+    if a3_core::closes(order, description) {
         return description.to_owned();
     }
     format!("{description}\n\n{}", closes(order))

@@ -557,12 +557,16 @@ async fn a_person_can_retry_send_back_approve_pause_and_cancel() {
     let (github, database) = (workshop().await, Database::new().await);
     let server = Server::with(&github, &database).await;
     let machine = server.acting(|work| {
-        let first = attempt_of(work) && text(work, "text").contains("「paint」");
-        vec![if first {
-            delivered(work, "blocked", "没有颜料")
-        } else {
-            delivered(work, "passed", "好了")
-        }]
+        let asked = text(work, "text");
+        let first = attempt_of(work) && asked.contains("「paint」");
+        let (verdict, about) = if first { ("blocked", "没有颜料") } else { ("passed", "好了") };
+        let mut body = delivered(work, verdict, about);
+        if asked.contains("再亮一点") {
+            let fields = body.as_object_mut().unwrap();
+            fields.remove("pull");
+            fields.insert("title".to_owned(), "[功能] 更亮的灯".into());
+        }
+        vec![body]
     });
     let number = server.place("poster").await;
     server.until(number, "等人", |order| order.state == OrderState::Asking).await;
@@ -601,6 +605,9 @@ async fn a_person_can_retry_send_back_approve_pause_and_cancel() {
             order.state == OrderState::Ready && order.attempts.len() == 8
         })
         .await;
+    let pull = only(github.pulls());
+    assert_eq!(text(&pull, "title"), "[功能] 更亮的灯");
+    assert!(text(&pull, "body").contains("一盏灯"), "只改标题，说明还在");
     let events = server.client().events(number).await.unwrap();
     let commands = events.iter().filter(|event| matches!(event.news, NewsView::Commanded { .. }));
     assert_eq!(commands.count(), 4);

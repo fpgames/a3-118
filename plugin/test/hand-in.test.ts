@@ -3,7 +3,7 @@ import type { Code, HandedIn, Offer, RunResult, Tickets } from "../src/generated
 import type { Saved } from "../src/cindy/cindy.ts";
 import { AWAY, type Answer, type Delivery, type Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
-import type { Inspected, Waited } from "../src/roles/machine.ts";
+import type { Inspected, Sheet, Waited } from "../src/roles/machine.ts";
 
 const FILE: Offer = { name: "灯.glb", bytes: 3, md5: "0".repeat(32) };
 const UPLOAD = {
@@ -32,6 +32,7 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
 
 let inspected: Inspected = { ok: true };
 let waited: Waited = "nobody";
+let sheet: Sheet = { ok: true, text: "# 任务单" };
 let pushing: (run: string, by: string, ticket: string) => Answer<Code> = () => down;
 let saving = (_url: string, _ticket: string, name: string): Saved => ({ kind: "saved", name, bytes: 3 });
 const settled: string[] = [];
@@ -43,6 +44,7 @@ const use = (link: Link, tool: string, args: unknown, session: string | undefine
       session,
       save: (url, ticket, name) => Promise.resolve(saving(url, ticket, name)),
       inspect: () => Promise.resolve(inspected),
+      sheet: () => Promise.resolve(sheet),
       wait: () => Promise.resolve(waited),
       push: (run, by, ticket) => Promise.resolve(pushing(run, by, ticket)),
       settled: (run) => settled.push(run),
@@ -140,8 +142,10 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   const quiet = { settled: () => undefined, alive: () => undefined };
   const wait = () => Promise.resolve("nobody" as const);
   const push = () => Promise.reject(new Error("用不到"));
-  const nobody = { link, session: undefined, save, push, inspect, wait, ...quiet };
+  const taking = () => Promise.resolve(sheet);
+  const nobody = { link, session: undefined, save, push, inspect, sheet: taking, wait, ...quiet };
   expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
+  expect(await useTool(nobody, "get_task", args)).toMatchObject({ ok: false });
   expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
 });
 
@@ -242,4 +246,16 @@ test("连不上 Server 时什么都不交，说清楚这不算做不了", async 
   ] as const;
   for (const [tool, args] of calls) expect(await use(link, tool, args)).toEqual({ ok: false, message: AWAY });
   expect(await use(link, "not_yet", { run })).toMatchObject({ ok: true });
+});
+
+test("协同会话自己取任务单，取不到就说为什么", async () => {
+  const link = linkWith(down, down);
+  sheet = { ok: true, text: "# 任务单\n\n画灯" };
+  expect(await use(link, "get_task", { run: "r1" })).toEqual({
+    ok: true,
+    result: { task: "# 任务单\n\n画灯" },
+  });
+  sheet = { ok: false, reason: "主会话不做" };
+  expect(await use(link, "get_task", { run: "r1" })).toEqual({ ok: false, message: "主会话不做" });
+  expect(await use(link, "get_task", {})).toMatchObject({ ok: false });
 });

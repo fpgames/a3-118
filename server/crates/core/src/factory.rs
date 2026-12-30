@@ -7,7 +7,7 @@ use crate::{
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
     ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId, Placing, Project,
     Prompt, RUN_LIMIT, RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait,
-    Write, orders::Orders,
+    Write, order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -80,6 +80,7 @@ pub struct Work {
     pub run: RunId,
     pub session: Option<SessionId>,
     pub text: String,
+    pub sheet: Option<String>,
     pub expects: BTreeSet<FileKind>,
     pub delivers: bool,
     pub team: bool,
@@ -205,6 +206,8 @@ pub enum Refusal {
     BadChecks,
     #[error("还没有 PR 说明，在 pull 里写一份，最多 {DESCRIPTION_LIMIT} 字节")]
     NoDescription,
+    #[error("PR 说明里没有单独一行「Closes {0}」。加在模板允许的地方，把项目自己的检查再跑一遍，再交")]
+    Unlinked(OrderId),
     #[error("PR 标题只写一行，最多 {PULL_TITLE_LIMIT} 个字")]
     BadTitle,
     #[error("这个节点要由协同会话来交，主会话不能替它交")]
@@ -935,6 +938,7 @@ fn work(run: &Run) -> Work {
         run: run.id.clone(),
         session: run.session.clone(),
         text: run.text.clone(),
+        sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
         delivers: run.order.is_some(),
         team: run.team,

@@ -3,7 +3,7 @@ import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
 import { Model, type Prompt, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
-import { briefing, lacking, nudge, resume } from "./hand-in.ts";
+import { briefing, handing, lacking, nudge, resume } from "./hand-in.ts";
 import * as models from "./models.ts";
 import { Home, createProject } from "./project.ts";
 
@@ -67,7 +67,11 @@ export type Waited = "nobody" | "still" | "gone";
 export type Inspected =
   { readonly ok: true; readonly used?: string } | { readonly ok: false; readonly reason: string };
 
+export type Sheet =
+  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string };
+
 export interface Machine {
+  readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly wait: (run: string) => Promise<Waited>;
   readonly step: () => Promise<void>;
@@ -90,12 +94,21 @@ const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
 
+const NO_SHEET = "没有这张任务单，可能已经做完，或者撤销了。不用再做，回报一声就行";
+const NOT_FOR_MAIN = "这张任务单是给协同会话做的，主会话不做。开好协同会话，让它自己来取";
+
+const sheetOf = (work: Work): string | undefined =>
+  work.team && typeof work.sheet === "string" ? work.sheet : undefined;
+const leadOf = (text: string, sheet: string): string =>
+  text.endsWith(sheet) ? text.slice(0, -sheet.length).trimEnd() : text;
+
 export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
   const seen = new Map<string, Seen>();
   const refused = new Set<string>();
+  const sheets = new Map<string, string>();
   const project = createProject({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
   let home: Home | undefined;
@@ -124,6 +137,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       waiting.delete(run);
       seen.delete(run);
       refused.delete(run);
+      sheets.delete(run);
     }
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
@@ -207,7 +221,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const { work, sinceMs } = one;
     const { run, delivers, team } = work;
     const model = work.model ?? undefined;
-    const text = work.text + briefing(work);
+    const sheet = sheetOf(work);
+    if (sheet !== undefined) sheets.set(run, sheet + briefing(work));
+    const text = sheet === undefined ? work.text + briefing(work) : leadOf(work.text, sheet) + handing(run);
     const note = (await recall()).get(run);
     if (note?.kind === "asked") {
       waiting.delete(run);
@@ -380,7 +396,15 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     }
   };
 
+  const sheet = async (run: string, session: string): Promise<Sheet> => {
+    const text = sheets.get(run);
+    if (text === undefined) return { ok: false, reason: NO_SHEET };
+    const isMain = (await recall()).get(run)?.session === session;
+    return isMain ? { ok: false, reason: NOT_FOR_MAIN } : { ok: true, text };
+  };
+
   return {
+    sheet,
     inspect,
     wait,
     settled: (run) => {

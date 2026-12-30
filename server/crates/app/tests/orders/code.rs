@@ -104,7 +104,7 @@ async fn code_written_on_a_machine_ends_up_on_the_branch_of_its_order() {
     let branch = format!("a3-118/{number}");
     clone(&desk.root, format!("{}{path}", server.url), branch.clone()).await;
     let passed = json!({ "kind": "delivered", "session": "s-main", "verdict": "passed", "note": "好了",
-        "pull": "## 做了什么\n\n一盏灯" });
+        "pull": format!("## 做了什么\n\n一盏灯\n\nCloses #{number}") });
     let (status, reply) = post(format!("/v1/runs/{run}/result"), passed.clone()).await;
     assert_eq!((status, text(&reply, "code").as_str()), (StatusCode::CONFLICT, "missing_files"));
     assert!(text(&reply, "message").contains("代码"), "{reply}");

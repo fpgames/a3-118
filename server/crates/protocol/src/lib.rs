@@ -47,6 +47,8 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expects: Vec<FileKind>,
     pub delivers: bool,

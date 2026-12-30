@@ -12,7 +12,7 @@ import {
 } from "../generated/protocol.ts";
 import type { Saved } from "../cindy/cindy.ts";
 import { AWAY, type Answer, type Delivery, type Link } from "../link/link.ts";
-import type { Inspected, Waited } from "./machine.ts";
+import type { Inspected, Sheet, Waited } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   image: "图片",
@@ -49,6 +49,7 @@ export interface ToolNeeds {
   readonly save: Save;
   readonly push: Push;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
+  readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly wait: (run: string) => Promise<Waited>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -116,6 +117,18 @@ export function briefing({ run, expects, delivers }: Work): string {
   return parts.map((part) => `\n\n---\n\n${part}`).join("");
 }
 
+export function handing(run: string): string {
+  return `
+
+## 任务单怎么给协同会话
+
+不用转述，它自己来取。协同会话的第一条任务只写这一句：
+
+> 用 ghost_call 调 A3-118 插件的 get_task，run 填 ${run}，照它给的任务单做。
+
+协同会话开不了，或者出错停下，才由主会话调用同一个插件的 deliver：run 填 ${run}，verdict 写 blocked，note 写报错的原话。在等协同时，不用交。`;
+}
+
 export function lacking(run: string, reason: string): string {
   return `${reason}。请补上，做法是：\n${uploading(run)}`;
 }
@@ -171,7 +184,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, save, push, inspect, wait, settled, alive } = needs;
+  const { link, session, save, push, inspect, sheet, wait, settled, alive } = needs;
   if (tool !== "not_yet" && !(await link.ready())) return { ok: false, message: AWAY };
   switch (tool) {
     case "hand_in": {
@@ -200,6 +213,13 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (files.length === 0) return { ok: true, result: { files, note: "前面没有交过文件" } };
       if (!save_deposit) return { ok: false, message: `前面交了 ${files.length} 个文件。${WHERE}` };
       return fetchAll(save, save_deposit.token, files);
+    }
+    case "get_task": {
+      const asked = About.safeParse(args);
+      if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
+      if (session === undefined) return { ok: false, message: NO_SESSION };
+      const found = await sheet(asked.data.run, session);
+      return found.ok ? { ok: true, result: { task: found.text } } : { ok: false, message: found.reason };
     }
     case "push_code": {
       const asked = Sending.safeParse(args);

@@ -4,7 +4,7 @@ use crate::{
     Action, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId,
     MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId,
     Placing, Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict,
-    Write, order::brief,
+    Write, order::brief, order::closes,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -248,6 +248,9 @@ impl Orders {
                 && delivery.description.is_none() =>
             {
                 Err(Refusal::NoDescription)
+            }
+            _ if delivery.description.as_ref().is_some_and(|text| !closes(id, text)) => {
+                Err(Refusal::Unlinked(id))
             }
             _ => Ok(()),
         }

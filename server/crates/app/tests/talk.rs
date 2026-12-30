@@ -142,6 +142,7 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
             run: first.clone(),
             session: None,
             text: "你好".to_owned(),
+            sheet: None,
             expects: Vec::new(),
             delivers: false,
             team: false,

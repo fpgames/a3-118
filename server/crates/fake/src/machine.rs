@@ -29,7 +29,11 @@ pub fn delivered(work: &Value, verdict: &str, note: &str) -> Value {
     let session = if team { "s-worker" } else { "s-main" };
     let mut body = json!({ "kind": "delivered", "session": session, "verdict": verdict, "note": note });
     if !team && verdict == "passed" {
-        body.as_object_mut().unwrap().insert("pull".to_owned(), "## 做了什么\n\n一盏灯".into());
+        let asked = work.get("text").and_then(Value::as_str).unwrap_or_default();
+        let order: String =
+            asked.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+        let pull = format!("## 做了什么\n\n一盏灯\n\nCloses #{order}");
+        body.as_object_mut().unwrap().insert("pull".to_owned(), pull.into());
     }
     body
 }

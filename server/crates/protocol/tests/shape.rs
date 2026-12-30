@@ -11,6 +11,7 @@ fn unknown_fields_are_ignored_and_missing_ones_are_refused() {
         run,
         session: None,
         text,
+        sheet: None,
         expects: Vec::new(),
         delivers: true,
         team: false,

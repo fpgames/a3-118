@@ -686,3 +686,34 @@ test("接着做的会话还在忙就等一等，一直忙就换一个新的", as
   await steps(1);
   expect(link.attached.at(-1)).toBe(`r3 ${known.id}`);
 });
+
+test("协同的活：主会话只收到怎么安排，任务单由协同会话自己取", async () => {
+  const sheet = "# 任务单\n\n画一盏灯";
+  const work = { run: "r1", text: `怎么安排\n\n${sheet}`, sheet, delivers: true, team: true } as const;
+  link.coming.push(work);
+  await steps(1);
+  const told = [...cindy.sent.values()].map((sent) => sent.text).join("\n");
+  expect(told).toContain("怎么安排");
+  expect(told).toContain("get_task，run 填 r1");
+  expect(told).not.toContain("画一盏灯");
+  const taken = await machine.sheet("r1", "w-1");
+  expect(taken).toMatchObject({ ok: true });
+  expect(JSON.stringify(taken)).toContain("画一盏灯");
+  expect(JSON.stringify(taken)).toContain("怎么交结论");
+  expect(await machine.sheet("r1", "s-1")).toMatchObject({ ok: false });
+
+  machine = createMachine({ cindy, link, nowMs: () => now });
+  expect(await machine.sheet("r1", "w-1")).toMatchObject({ ok: false });
+  link.coming.push(work);
+  await steps(1);
+  expect(await machine.sheet("r1", "w-1")).toEqual(taken);
+  link.dropped.push("r1");
+  await steps(1);
+  expect(await machine.sheet("r1", "w-1")).toMatchObject({ ok: false });
+});
+
+test("旧的 Server 没有单独给任务单，就照原来的整份交给主会话", async () => {
+  link.coming.push({ run: "r1", text: "怎么安排\n\n# 任务单\n\n画一盏灯", delivers: true, team: true });
+  await steps(1);
+  expect(JSON.stringify([...cindy.sent.values()])).toContain("画一盏灯");
+});

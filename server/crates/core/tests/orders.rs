@@ -73,7 +73,12 @@ fn placed(number: usize, title: &str, pipeline: &str) -> Event {
 }
 
 fn says(verdict: Verdict, by: &str, note: &str) -> Outcome {
-    let description = (verdict == Verdict::Passed && by == "main").then(|| "## 做了什么\n一盏灯".to_owned());
+    says_for(12, verdict, by, note)
+}
+
+fn says_for(order: u64, verdict: Verdict, by: &str, note: &str) -> Outcome {
+    let description = (verdict == Verdict::Passed && by == "main")
+        .then(|| format!("## 做了什么\n一盏灯\n\nCloses #{order}"));
     Outcome::Delivered(Delivery {
         session: session(by),
         verdict,
@@ -224,6 +229,9 @@ fn an_order_walks_every_step_and_one_main_session_does_it_all() {
             && second.text.contains("「do」第 1 次，通过：好了")
     );
     assert!(!second.text.contains("## PR 说明"));
+    let sheet = second.sheet.clone().unwrap();
+    assert!(sheet.starts_with("# 任务单\n") && sheet.contains("会亮") && !sheet.contains("cindy_orca"));
+    assert!(second.text.ends_with(&sheet) && first.sheet.is_none());
     let arranged = second.text.split("# 任务单").next().unwrap();
     assert!(!arranged.contains('你'), "两个会话都会看到这段话，说「你」分不清是谁：{arranged}");
     shop.passes("worker");
@@ -332,7 +340,8 @@ fn a_person_is_asked_only_where_the_pipeline_says() {
 fn the_pull_request_is_named_and_described_again_whenever_the_work_changed() {
     let mut shop = Shop::new("review");
     let first = shop.sent.last().unwrap().text.clone();
-    for part in ["标题写在 title 里", "单独写一行「Closes #12」", "交之前先跑通", "## 做了什么"]
+    for part in
+        ["标题写在 title 里", "单独写一行「Closes #12」", "放在模板允许的地方", "交之前先跑通", "## 做了什么"]
     {
         assert!(first.contains(part), "{part}");
     }
@@ -348,8 +357,8 @@ fn the_pull_request_is_named_and_described_again_whenever_the_work_changed() {
         Some(Write::Attempt { title, description, .. }) => (title.clone(), description.clone()),
         other => panic!("{other:?}"),
     };
-    shop.delivers(named("[功能] 会亮的灯", Some("## 做了什么\n一盏灯"))).unwrap();
-    let expected = (Some("[功能] 会亮的灯".to_owned()), Some("## 做了什么\n一盏灯".to_owned()));
+    shop.delivers(named("[功能] 会亮的灯", Some("## 做了什么\n一盏灯\n\nCloses #12"))).unwrap();
+    let expected = (Some("[功能] 会亮的灯".to_owned()), Some("## 做了什么\n一盏灯\n\nCloses #12".to_owned()));
     assert_eq!(written(&shop), expected);
     shop.writes_down();
     shop.delivers(says(Verdict::Rejected, "worker", "不够亮")).unwrap();
@@ -360,6 +369,12 @@ fn the_pull_request_is_named_and_described_again_whenever_the_work_changed() {
     assert!(again.contains("交完整的新的") && !again.contains("## 做了什么"), "{again}");
     shop.delivers(named("[功能] 更亮的灯", None)).unwrap();
     assert_eq!(written(&shop), (Some("[功能] 更亮的灯".to_owned()), None));
+
+    let mut shop = Shop::new("poster");
+    shop.delivers(named("[功能] 草图", Some("Closes #12\n草图"))).unwrap();
+    shop.writes_down();
+    shop.command(1, Command::Approve { note: String::new() }).unwrap();
+    assert_eq!(written(&shop), (None, None), "人点满意时，不把以前的标题再写一遍");
 }
 
 #[test]
@@ -372,6 +387,11 @@ fn who_may_deliver_what_is_checked() {
     let Outcome::Delivered(good) = says(Verdict::Passed, "main", "好了") else { panic!() };
     let bare = Delivery { description: None, ..good.clone() };
     assert_eq!(shop.delivers(Outcome::Delivered(bare)), Err(Refusal::NoDescription));
+    for text in ["好了", "Closes #1", "Closes #123", "不要写 Closes #12 这样的话", "Closes #12 和别的"]
+    {
+        let loose = Delivery { description: Some(text.to_owned()), ..good.clone() };
+        assert_eq!(shop.delivers(Outcome::Delivered(loose)), Err(Refusal::Unlinked(OrderId(12))), "{text}");
+    }
     for title in [" ".to_owned(), "一行\n两行".to_owned(), "长".repeat(201)] {
         let odd = Delivery { title: Some(title), ..good.clone() };
         assert_eq!(shop.delivers(Outcome::Delivered(odd)), Err(Refusal::BadTitle));
@@ -947,7 +967,8 @@ impl Trial {
             Turn::Work(verdict) => {
                 if !self.sent.is_empty() {
                     let work = self.sent.remove(0);
-                    let outcome = says(verdict, if work.team { "worker" } else { "main" }, "说明");
+                    let by = if work.team { "worker" } else { "main" };
+                    let outcome = says_for(work.order.unwrap().0, verdict, by, "说明");
                     self.hear(Event::Finished { run: work.run, machine: mac(), outcome });
                 }
             }

@@ -13,6 +13,7 @@ pub(crate) fn work(work: Work) -> wire::Work {
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
         text: work.text,
+        sheet: work.sheet,
         expects: work.expects.into_iter().map(kind).collect(),
         delivers: work.delivers,
         team: work.team,

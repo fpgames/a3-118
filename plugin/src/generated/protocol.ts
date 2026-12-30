@@ -43,6 +43,7 @@ export const Work = z.object({
   run: z.string(),
   session: z.string().nullable().optional(),
   text: z.string(),
+  sheet: z.string().nullable().optional(),
   expects: z.array(FileKind).optional(),
   delivers: z.boolean(),
   team: z.boolean(),

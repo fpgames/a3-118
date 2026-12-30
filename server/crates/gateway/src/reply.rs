@@ -86,6 +86,7 @@ impl Problem {
                 Refusal::NoCodeHere
                 | Refusal::NoDescription
                 | Refusal::BadTitle
+                | Refusal::Unlinked(_)
                 | Refusal::NotDelivered
                 | Refusal::NothingToDeliver
                 | Refusal::BadNote

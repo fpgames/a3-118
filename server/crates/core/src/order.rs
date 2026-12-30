@@ -449,13 +449,25 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     parts.join("\n\n")
 }
 
+pub fn closes(order: OrderId, text: &str) -> bool {
+    const WORDS: [&str; 9] =
+        ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"];
+    text.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        let word = words.next().unwrap_or_default().trim_end_matches(':').to_lowercase();
+        WORDS.contains(&word.as_str())
+            && words.next() == Some(order.to_string().as_str())
+            && words.next().is_none()
+    })
+}
+
 fn describing(order: &Order) -> String {
     let (id, template) = (order.id, order.template.trim());
     format!(
         "## PR 说明\n\n交的时候在 pull 里写一份 PR 说明，照下面的模板。只写真的做过的，模板里的提示不要留着。\
          用不上的部分照模板说的办，模板没说就写无。\n\n\
          - 标题写在 title 里。模板或者项目自己的说明定了格式，就照它写。没定就不用写，会用订单的标题。\n\
-         - 说明里单独写一行「Closes {id}」，把 Issue 关联上。放在模板允许的地方，漏了会加在最后。\n\
+         - 说明里单独写一行「Closes {id}」，把 Issue 关联上，漏了不收。放在模板允许的地方，不影响项目自己的检查。\n\
          - 项目自己有检查 PR 标题和说明的命令，交之前先跑通。\n\n{template}"
     )
 }
@@ -467,11 +479,16 @@ const NOTE: &str = "交结论时的说明会直接显示在看板的卡片上，
                     不提工具名、节点名、第几次和执行编号，也不复述任务单。\n\n\
                     说明、检查结果和 PR 说明都会放到 GitHub 上，不能写本机路径、机器名和密钥。";
 
+const SHEET: &str = "# 任务单\n";
+
+pub(crate) fn sheet(text: &str) -> Option<&str> {
+    text.find(SHEET).and_then(|start| text.get(start..))
+}
+
 const TEAM: &str = "这个节点由两个会话一起做，各做各的。\n\n\
                     协同会话（Worker）：做「任务单」里的活，做完由它自己调用 deliver，把结论交给工厂。\
-                    通过、没通过、做不了，都是它交。\n\n\
-                    主会话（收到这条消息、去开协同的这个）：用 cindy_orca 开一个协同会话，\
-                    把下面「任务单」开始的全部内容原样交给它，包括最后怎么交。等它回报以后结束协同，\
+                    通过、没通过、做不了，都是它交。已经是协同会话的，直接做，不再开协同。\n\n\
+                    主会话：用 cindy_orca 开一个协同会话，把任务单交给它，包括最后怎么交。等它回报以后结束协同，\
                     回复一句「已转交」就行。主会话不替它做，不替它交，也不改它的结论。\n\n\
                     协同会话开不了，或者它出错停下了，才由主会话调用 deliver 交「做不了」，说明里写报错的原话。\n\n\
                     开协同时，start_team 的 worker_permission_mode 一定写 auto。写 bypassPermissions 会停下来等人点确认，\
