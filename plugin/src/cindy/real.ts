@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Engine, Fast, Favorite, Model } from "../generated/protocol.ts";
+import type { Engine, Fast, Favorite, Model, PromptKind } from "../generated/protocol.ts";
 import {
   CindyError,
   type Cindy,
@@ -15,6 +15,7 @@ type Call = (request: Request) => Promise<unknown>;
 
 export interface RawCindy {
   readonly fetch: Call;
+  readonly request: Call;
   readonly network: { readonly read: Call; readonly close: Call };
   readonly tasks: {
     readonly create: Call;
@@ -43,6 +44,12 @@ export type SameOrigin = (
 const CONNECTION = "server";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SAVE_TIMEOUT_MS = 300_000;
+const WAITING = "needs-interaction";
+const PROMPTS: Readonly<Record<string, PromptKind>> = {
+  等待权限确认: "approval",
+  等待用户回答: "question",
+  等待计划确认: "plan",
+};
 const PAGE_SIZE = 100;
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const PAGE_LIMIT = 100;
@@ -52,6 +59,8 @@ const Connections = z.array(
   z.object({ key: z.string(), connections: z.array(z.object({ host: z.string() })) }),
 );
 const Stream = z.object({ ok: z.literal(true), status: z.number(), connectionId: z.string().optional() });
+const About = z.object({ context: z.object({ region: z.string() }) });
+const Standing = z.object({ phase: z.string(), current_action_summary: z.string().nullish() });
 const OnDisk = z.object({
   ok: z.literal(true),
   status: z.number(),
@@ -278,9 +287,18 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
         broken: worker.status === "error",
       }));
     },
-    needsSomeone: async (session) => {
-      const team = await ask(raw.tasks.getTeam, { taskId: session }, Team, "看协同");
-      return team.waitingForUser || team.workers.some((worker) => worker.waitingForUser);
+    prompt: async (session) => {
+      const { workers } = await ask(raw.tasks.getTeam, { taskId: session }, Team, "看协同");
+      const held = workers.filter((worker) => worker.waitingForUser).map((worker) => worker.session_id);
+      for (const one of [session, ...held]) {
+        const about = { session_id: one };
+        const seen = await helper(raw, "get_session_runtime", about, Standing, "看会话在等什么");
+        if (seen.phase !== WAITING) continue;
+        const { context } = await ask(raw.request, { kind: "app-context" }, About, "看是哪个版本的 Cindy");
+        const app = context.region === "cn" ? "cindycn" : "cindy";
+        return { session: one, what: PROMPTS[seen.current_action_summary ?? ""] ?? "other", app };
+      }
+      return undefined;
     },
     getSession: async (id) => {
       const task = await ask(raw.tasks.get, { taskId: id }, Task, "找会话");

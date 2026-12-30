@@ -1,4 +1,4 @@
-import type { Engine, Fast, Favorite, Group, Model } from "../generated/protocol.ts";
+import type { Engine, Fast, Favorite, Group, Model, Prompt } from "../generated/protocol.ts";
 
 export interface Entry {
   readonly id: string;
@@ -95,7 +95,7 @@ export interface Cindy {
   readonly setModel: (session: Session, model: Model) => Promise<Session>;
   readonly runtimeOf: (session: string) => Promise<Runtime>;
   readonly workers: (session: string) => Promise<readonly Worker[]>;
-  readonly needsSomeone: (session: string) => Promise<boolean>;
+  readonly prompt: (session: string) => Promise<Prompt | undefined>;
   readonly getSession: (id: string) => Promise<Session>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;
   readonly getRun: (hostRun: string) => Promise<HostRun>;

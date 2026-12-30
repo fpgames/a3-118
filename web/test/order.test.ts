@@ -8,8 +8,11 @@ import {
   choices,
   clock,
   cover,
+  doorway,
   gist,
   lanes,
+  mood,
+  needsYou,
   pipelines,
   progress,
   repo,
@@ -21,6 +24,8 @@ import {
 import { PIPELINE, attempt, order } from "./orders.ts";
 
 const working = { kind: "working", run: "run-1", machine: "mac-7", since_ms: 0 } as const;
+const card = { what: "approval", session: "s 1", app: "cindycn" } as const;
+const held = { ...working, prompt: card } as const;
 const stopped = { kind: "stopped", reason: "缺一把钥匙" } as const;
 
 function where(one: OrderView): readonly string[] {
@@ -52,9 +57,10 @@ describe("卡片放在哪条泳道", () => {
       order(3, { state: working }),
       order(2, { state: working }),
       order(9, { state: stopped }),
+      order(4, { state: held }),
     ]);
     expect(queue?.orders).toEqual([]);
-    expect(sketch?.orders.map(({ number }) => number)).toEqual([9, 2, 3]);
+    expect(sketch?.orders.map(({ number }) => number)).toEqual([4, 9, 2, 3]);
   });
 
   test("做完的没合并的都留着，合并了的只留最近几张", () => {
@@ -174,6 +180,23 @@ describe("卡片上的字", () => {
   });
 });
 
+describe("会话弹出卡片", () => {
+  const one = order(1, { step: "sketch", state: held });
+
+  test("和别的要人判断的事一样，算等你", () => {
+    expect(mood(one)).toBe("asking");
+    expect(needsYou(one)).toBe(true);
+    expect(where(one)).toEqual(["sketch"]);
+    expect(status(one, 60_000)).toBe("等你批准");
+    expect(status(order(1, { state: working }), 60_000)).toBe("在做 1:00");
+  });
+
+  test("手机上打开手机的 App，电脑上打开电脑的", () => {
+    expect(doorway(card, true)).toBe("cindycn://session/s%201");
+    expect(doorway(card, false)).toBe("cindy://session/s%201");
+  });
+});
+
 describe("动态", () => {
   const event = (seq: number, news: EventView["news"]): EventView => ({ seq, order: 1, at_ms: 0, news });
 
@@ -181,6 +204,10 @@ describe("动态", () => {
     const said = (news: EventView["news"]): string => tell(event(1, news), order(1));
     expect(said({ kind: "returned", from: "check", to: "sketch" })).toBe("退回到「草图」");
     expect(said({ kind: "asking", step: "pick" })).toBe("停在「挑一张」，等你看");
+    expect(said({ kind: "prompted", step: "pick", what: "question" })).toBe(
+      "「挑一张」的会话停下来，等你回答",
+    );
+    expect(said({ kind: "answered", step: "pick" })).toBe("有人处理了，「挑一张」接着做");
     expect(
       said({ kind: "delivered", step: "check", number: 1, verdict: "rejected", note: "太暗", files: 2 }),
     ).toBe("「检查」没通过，交了 2 个文件：太暗");

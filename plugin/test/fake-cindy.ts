@@ -9,7 +9,7 @@ import {
   type Runtime,
   type Worker,
 } from "../src/cindy/cindy.ts";
-import type { Model } from "../src/generated/protocol.ts";
+import type { Model, Prompt } from "../src/generated/protocol.ts";
 
 export const entry = (more: Partial<Entry> = {}): Entry => ({
   id: "coast-3",
@@ -68,7 +68,7 @@ type Sessions = Pick<
   | "setModel"
   | "runtimeOf"
   | "workers"
-  | "needsSomeone"
+  | "prompt"
   | "send"
   | "getRun"
   | "cancel"
@@ -89,7 +89,8 @@ export class FakeCindy implements Sessions {
   readonly shelves = new Map<string | undefined, Listing>([[undefined, open([])]]);
   readonly runtimes = new Map<string, Runtime>();
   team: Worker[] = [];
-  held = false;
+  held: Prompt | undefined;
+  blind = false;
   liked: Preferences = { favorites: [], recents: [] };
 
   readonly models = (device?: string): Promise<Listing> =>
@@ -102,7 +103,8 @@ export class FakeCindy implements Sessions {
 
   readonly workers = (): Promise<readonly Worker[]> => this.answer(() => this.team);
 
-  readonly needsSomeone = (): Promise<boolean> => Promise.resolve(this.held);
+  readonly prompt = (): Promise<Prompt | undefined> =>
+    this.blind ? Promise.reject(new CindyError("REFUSED", "看不了", false)) : Promise.resolve(this.held);
 
   readonly setModel = (session: { id: string }, chosen: Model): Promise<{ id: string; revision: number }> =>
     this.answer(() => {

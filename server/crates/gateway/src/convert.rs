@@ -1,8 +1,8 @@
 use a3_core::{
-    Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast, File,
-    FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
-    PipelineId, Project, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId,
-    StepKind, Tuning, Verdict, Wait, Work,
+    App, Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast,
+    File, FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
+    PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill,
+    Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
 };
 use a3_protocol as wire;
 
@@ -214,9 +214,14 @@ fn state(stage: Stage, wait: Option<Wait>, machine: Option<&MachineId>) -> wire:
     match stage {
         Stage::Opening => wire::OrderState::Opening,
         Stage::Queued { .. } => wire::OrderState::Queued { wait: wait.map(waiting) },
-        Stage::Working { run, since_ms, .. } => {
+        Stage::Working { run, since_ms, held, .. } => {
             let machine = machine.map(ToString::to_string).unwrap_or_default();
-            wire::OrderState::Working { run: run.to_string(), machine, since_ms }
+            wire::OrderState::Working {
+                run: run.to_string(),
+                machine,
+                since_ms,
+                prompt: held.map(|held| shown_prompt(held.prompt)),
+            }
         }
         Stage::Asking { .. } => wire::OrderState::Asking,
         Stage::Recording => wire::OrderState::Recording,
@@ -274,6 +279,10 @@ pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
         }
         NewsKind::Returned { from, to } => wire::NewsView::Returned { from: text(from), to: text(to) },
         NewsKind::Asking { step } => wire::NewsView::Asking { step: text(step) },
+        NewsKind::Prompted { step, what } => {
+            wire::NewsView::Prompted { step: text(step), what: prompt_kind(what) }
+        }
+        NewsKind::Answered { step } => wire::NewsView::Answered { step: text(step) },
         NewsKind::Stopped { reason } => wire::NewsView::Stopped { reason },
         NewsKind::Commanded { by, command, step, note } => {
             let command = command_kind(command);
@@ -285,6 +294,37 @@ pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
     };
     let OrderId(order) = news.order;
     wire::EventView { seq, order, at_ms: news.at_ms, news: kind }
+}
+
+fn prompt_kind(what: PromptKind) -> wire::PromptKind {
+    match what {
+        PromptKind::Approval => wire::PromptKind::Approval,
+        PromptKind::Question => wire::PromptKind::Question,
+        PromptKind::Plan => wire::PromptKind::Plan,
+        PromptKind::Other => wire::PromptKind::Other,
+    }
+}
+
+fn shown_prompt(Prompt { what, session, app }: Prompt) -> wire::Prompt {
+    let app = match app {
+        App::Cindy => wire::App::Cindy,
+        App::Cindycn => wire::App::Cindycn,
+    };
+    wire::Prompt { what: prompt_kind(what), session: session.to_string(), app }
+}
+
+pub(crate) fn prompt(prompt: &wire::Prompt) -> Result<Prompt, NameError> {
+    let what = match prompt.what {
+        wire::PromptKind::Approval => PromptKind::Approval,
+        wire::PromptKind::Question => PromptKind::Question,
+        wire::PromptKind::Plan => PromptKind::Plan,
+        wire::PromptKind::Other => PromptKind::Other,
+    };
+    let app = match prompt.app {
+        wire::App::Cindy => App::Cindy,
+        wire::App::Cindycn => App::Cindycn,
+    };
+    Ok(Prompt { what, session: SessionId::parse(&prompt.session)?, app })
 }
 
 pub(crate) fn inputs(inputs: Vec<InputLink>) -> wire::Inputs {
@@ -443,7 +483,7 @@ pub(crate) fn machine(Station { machine, online, project: state, doing }: Statio
     let pipelines = pipelines.map(|only| only.iter().map(ToString::to_string).collect());
     let doing = doing.into_iter().map(|doing| {
         let (OrderId(order), title, step) = (doing.order, doing.title, doing.step);
-        wire::Doing { order, title, step, since_ms: doing.since_ms }
+        wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted }
     });
     wire::MachineView {
         machine: machine.id.to_string(),

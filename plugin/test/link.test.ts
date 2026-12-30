@@ -206,6 +206,17 @@ test("说清是哪个会话在做，没说成就返回 false", async () => {
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/session {"session":"s-1"}`);
 });
 
+test("会话在等人时说一声，不等了也说一声", async () => {
+  coming.push(HELLO);
+  await link.next(0);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
+  expect(await link.prompted("r1", { what: "question", session: "s-1", app: "cindy" })).toBe(true);
+  const body = '{"prompt":{"what":"question","session":"s-1","app":"cindy"}}';
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/prompt ${body}`);
+  expect(await link.prompted("r1", undefined)).toBe(true);
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/prompt {}`);
+});
+
 test("工厂要看模型时，用它给的编号交回去", async () => {
   coming.push(HELLO + 'event: look\ndata: {"look":"l1"}\n\n');
   expect(await link.next(0)).toMatchObject({ looks: ["l1"] });

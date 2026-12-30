@@ -149,6 +149,7 @@ export const Doing = z.object({
   title: z.string(),
   step: z.string(),
   since_ms: z.int().nonnegative(),
+  prompted: z.boolean().optional(),
 });
 export type Doing = z.infer<typeof Doing>;
 
@@ -236,6 +237,18 @@ export type FileLink = z.infer<typeof FileLink>;
 export const Attach = z.object({ session: z.string() });
 export type Attach = z.infer<typeof Attach>;
 
+export const PromptKind = z.enum(["approval", "question", "plan", "other"]);
+export type PromptKind = z.infer<typeof PromptKind>;
+
+export const App = z.enum(["cindy", "cindycn"]);
+export type App = z.infer<typeof App>;
+
+export const Prompt = z.object({ what: PromptKind, session: z.string(), app: App });
+export type Prompt = z.infer<typeof Prompt>;
+
+export const Prompted = z.object({ prompt: Prompt.nullable().optional() });
+export type Prompted = z.infer<typeof Prompted>;
+
 export const Input = z.object({
   name: z.string(),
   bytes: z.int().nonnegative(),
@@ -301,6 +314,7 @@ export const OrderState = z.discriminatedUnion("kind", [
     run: z.string(),
     machine: z.string(),
     since_ms: z.int().nonnegative(),
+    prompt: Prompt.nullable().optional(),
   }),
   z.object({ kind: z.literal("asking") }),
   z.object({ kind: z.literal("recording") }),
@@ -372,6 +386,8 @@ export const NewsView = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("returned"), from: z.string(), to: z.string() }),
   z.object({ kind: z.literal("asking"), step: z.string() }),
+  z.object({ kind: z.literal("prompted"), step: z.string(), what: PromptKind }),
+  z.object({ kind: z.literal("answered"), step: z.string() }),
   z.object({ kind: z.literal("stopped"), reason: z.string() }),
   z.object({
     kind: z.literal("commanded"),

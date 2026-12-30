@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine, Event,
+    Action, App, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine, Event,
     Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind, Offer,
-    Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt,
-    Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict, Work, Write,
+    Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt, PromptKind, Pull,
+    PullState, Receipt, Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict, Work,
+    Write,
 };
 use proptest::prelude::*;
 
@@ -1002,4 +1003,61 @@ proptest! {
             prop_assert!(trial.sent.is_empty());
         }
     }
+}
+
+fn card(what: PromptKind, session_id: &str) -> Prompt {
+    Prompt { what, session: session(session_id), app: App::Cindy }
+}
+
+#[test]
+fn a_session_that_asks_a_person_shows_on_the_order_until_someone_answers() {
+    let mut shop = Shop::new("strict");
+    let run = shop.sent[0].run.clone();
+    let seen = |prompt| Event::Prompted { run: run.clone(), machine: mac(), prompt };
+    let held = |shop: &Shop| {
+        let Stage::Working { held, since_ms, .. } = &shop.order().stage else { panic!("没有在做") };
+        (held.clone(), *since_ms)
+    };
+    let began = held(&shop).1;
+    assert_eq!(shop.tries(seen(None)), Ok(Receipt::AlreadyDone));
+
+    shop.now_ms += 10 * MINUTE_MS;
+    let first = card(PromptKind::Approval, "main");
+    shop.does(seen(Some(first.clone())));
+    assert_eq!(shop.tries(seen(Some(first.clone()))), Ok(Receipt::AlreadyDone));
+    assert_eq!(held(&shop).0.map(|held| held.prompt), Some(first));
+    assert!(matches!(shop.news.last(), Some(NewsKind::Prompted { what: PromptKind::Approval, .. })));
+
+    shop.now_ms += 500 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do", "人多久没来都接着等");
+    shop.does(seen(Some(card(PromptKind::Question, "worker"))));
+    shop.now_ms += 100 * MINUTE_MS;
+    shop.does(seen(None));
+    assert_eq!(held(&shop), (None, began + 600 * MINUTE_MS), "等人的时间不算进用时");
+    assert!(matches!(shop.news.last(), Some(NewsKind::Answered { .. })));
+
+    shop.now_ms += 169 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms += MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 做了 3 小时还没有交结论");
+    assert_eq!(shop.tries(seen(Some(card(PromptKind::Plan, "main")))), Ok(Receipt::AlreadyDone));
+}
+
+#[test]
+fn only_the_machine_doing_the_work_can_say_its_session_asks() {
+    let mut shop = Shop::new("strict");
+    let run = shop.sent[0].run.clone();
+    let prompt = Some(card(PromptKind::Approval, "main"));
+    let refused = shop.tries(Event::Prompted { run: run.clone(), machine: win(), prompt: prompt.clone() });
+    assert_eq!(refused, Err(Refusal::NotYours(run.clone())));
+
+    shop.now_ms += 180 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "在做 do");
+    let late = shop.tries(Event::Prompted { run, machine: mac(), prompt });
+    assert_eq!(late, Ok(Receipt::AlreadyDone), "上一次执行的卡片不算这一次的");
 }

@@ -376,6 +376,7 @@ fn state(order: &OrderView) -> String {
     let text = match &order.state {
         OrderState::Opening => "正在开 PR".to_owned(),
         OrderState::Queued { .. } => format!("「{step}」等机器"),
+        OrderState::Working { run, prompt: Some(_), .. } => format!("「{step}」在做 {run}，会话停下来等人点"),
         OrderState::Working { run, .. } => format!("「{step}」在做 {run}"),
         OrderState::Asking => format!("「{step}」等人看"),
         OrderState::Recording => format!("「{step}」正在记结果"),

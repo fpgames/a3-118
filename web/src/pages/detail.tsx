@@ -1,9 +1,20 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { AttemptView, EventView, FileView, OrderView } from "../generated/protocol.ts";
-import { fileUrl, moment, mood, returns, size, status, tell, verdict, worthTelling } from "../model/order.ts";
+import {
+  doorway,
+  fileUrl,
+  moment,
+  mood,
+  returns,
+  size,
+  status,
+  tell,
+  verdict,
+  worthTelling,
+} from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
-import { go, useNow } from "../parts/hooks.ts";
+import { go, useNow, usePhone } from "../parts/hooks.ts";
 import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
 import { Flow } from "./flow.tsx";
@@ -97,6 +108,8 @@ interface BannerProps {
 function Banner({ order, repo, ask }: BannerProps) {
   const { state, can } = order;
   const name = order.pipeline.steps.find((step) => step.id === order.step)?.name ?? "";
+  const phone = usePhone();
+  const door = state.kind === "working" && state.prompt ? doorway(state.prompt, phone) : undefined;
   switch (state.kind) {
     case "stopped":
       return (
@@ -143,9 +156,29 @@ function Banner({ order, repo, ask }: BannerProps) {
           </div>
         </section>
       );
+    case "working":
+      if (door === undefined) return null;
+      return (
+        <section class="banner">
+          <div>
+            <h2>
+              「{name}」的会话停下来，{status(order, 0)}
+            </h2>
+            <p>会话在 {state.machine} 上弹了一张卡片。去 Cindy 里点掉，它就自己接着做，这里不用再操作。</p>
+          </div>
+          <div class="doings">
+            <Big
+              onClick={() => {
+                location.assign(door);
+              }}
+            >
+              去 Cindy 处理
+            </Big>
+          </div>
+        </section>
+      );
     case "opening":
     case "queued":
-    case "working":
     case "recording":
     case "finishing":
     case "cancelling":

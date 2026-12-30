@@ -120,7 +120,7 @@ fn act(title: &str, step: &str, number: usize) -> Act {
                 },
             )
         },
-        ('把' | '新', ..) => plain(LONG_S, ""),
+        ('把' | '新' | '战', ..) => plain(LONG_S, ""),
         ('更', ..) => Act {
             files: vec![("常见问题.md", 0)], ..plain(5, "补了两条，和现在的设置页一致。")
         },
@@ -185,6 +185,10 @@ impl Machine {
         let step = order.step.clone().unwrap();
         let number = order.attempts.iter().filter(|attempt| attempt.step == step).count() + 1;
         let Act { seconds, verdict, note, checks, files } = act(&order.title, &step, number);
+        if order.title.starts_with('战') {
+            let card = json!({ "what": "approval", "session": main, "app": "cindy" });
+            self.post(&format!("{run}/prompt"), &json!({ "prompt": card })).await;
+        }
         sleep(Duration::from_secs(seconds)).await;
         if !files.is_empty() {
             self.hand_in(&run, &files).await;

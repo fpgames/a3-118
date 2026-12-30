@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
-import { Model, type RunResult, type Work } from "../generated/protocol.ts";
+import { Model, type Prompt, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
 import { briefing, lacking, nudge } from "./hand-in.ts";
@@ -42,7 +42,7 @@ export interface MachineNeeds {
     | "setModel"
     | "runtimeOf"
     | "workers"
-    | "needsSomeone"
+    | "prompt"
     | "send"
     | "getRun"
     | "cancel"
@@ -52,13 +52,17 @@ export interface MachineNeeds {
   >;
   readonly link: Link;
   readonly nowMs: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
 }
+
+export type Waited = "nobody" | "still" | "gone";
 
 export type Inspected =
   { readonly ok: true; readonly used?: string } | { readonly ok: false; readonly reason: string };
 
 export interface Machine {
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
+  readonly wait: (run: string) => Promise<Waited>;
   readonly step: () => Promise<void>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -69,19 +73,17 @@ const IDLE_WAIT_MS = 20_000;
 const GIVE_UP_MS = 10 * 60_000;
 const QUIET_MS = 10 * 60_000;
 const BROKEN_MS = 60_000;
-const ASK_EVERY_MS = 20_000;
-const HELD_MS = 2 * 60_000;
-const HELD =
-  "会话停下来等人点确认，工厂里没有人点。别人分享的、别的电脑上的模型常会这样，换成那台电脑自己的来源再重试。不是的话，去那台电脑的 Cindy 里看它要做什么";
+const LOOK_EVERY_MS = 10_000;
+const WAIT_MS = 270_000;
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
 
-export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
+export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
-  const held = new Map<string, { readonly sinceMs: number | undefined; readonly askedAtMs: number }>();
+  const seen = new Map<string, { readonly prompt: Prompt | undefined; readonly atMs: number }>();
   const project = createProject({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
   let home: Home | undefined;
@@ -108,7 +110,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const forget = async (runs: readonly string[]): Promise<void> => {
     for (const run of runs) {
       waiting.delete(run);
-      held.delete(run);
+      seen.delete(run);
     }
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
@@ -229,8 +231,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   const watch = async (run: string, note: Asked): Promise<void> => {
     const quietMs = nowMs() - (note.quietSinceMs ?? nowMs());
-    if (await isHeld(run, note.session)) await giveBack(run, note.session, HELD);
-    else if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
+    if (await isPrompted(run, note.session)) {
+      if (note.quietSinceMs !== undefined) await write(run, { ...note, quietSinceMs: undefined });
+    } else if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
     else if (note.team && quietMs >= BROKEN_MS && (await isBroken(note.session)))
       await giveBack(run, note.session, "协同会话出错停下了，原因在那台电脑的会话里");
     else if (nowMs() - note.quietSinceMs >= QUIET_MS) await remind(run, note, nudge(run), "还是没有交结论");
@@ -241,13 +244,32 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     return workers.length > 0 && workers.every(({ broken }) => broken);
   };
 
-  const isHeld = async (run: string, session: string): Promise<boolean> => {
-    const known = held.get(run);
-    if (known && nowMs() - known.askedAtMs < ASK_EVERY_MS) return false;
-    const waits = await cindy.needsSomeone(session);
-    const sinceMs = waits ? (known?.sinceMs ?? nowMs()) : undefined;
-    held.set(run, { sinceMs, askedAtMs: nowMs() });
-    return sinceMs !== undefined && nowMs() - sinceMs >= HELD_MS;
+  const isPrompted = async (run: string, session: string): Promise<boolean> => {
+    const known = seen.get(run);
+    if (known && nowMs() - known.atMs < LOOK_EVERY_MS) return known.prompt !== undefined;
+    const prompt = await cindy.prompt(session).catch((error: unknown) => {
+      if (!(error instanceof CindyError)) throw error;
+      console.error("看不出会话在不在等人", error);
+      return known?.prompt;
+    });
+    const same = known?.prompt?.session === prompt?.session && known?.prompt?.what === prompt?.what;
+    if ((known && same) || (await link.prompted(run, prompt))) seen.set(run, { prompt, atMs: nowMs() });
+    return prompt !== undefined;
+  };
+
+  const wait = async (run: string): Promise<Waited> => {
+    const untilMs = nowMs() + WAIT_MS;
+    for (let seen: Waited = "nobody"; ; seen = "still") {
+      const note = (await recall()).get(run);
+      if (note?.kind !== "asked") return "nobody";
+      const prompt = await cindy.prompt(note.session).catch((error: unknown) => {
+        if (!(error instanceof CindyError)) throw error;
+        return undefined;
+      });
+      if (!prompt) return seen === "still" ? "gone" : "nobody";
+      if (nowMs() >= untilMs) return "still";
+      await sleep(LOOK_EVERY_MS);
+    }
   };
 
   const inspect = async (run: string, session: string): Promise<Inspected> => {
@@ -289,7 +311,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const state = await cindy.getRun(hostRun);
       switch (state.kind) {
         case "working":
-          if (await isHeld(run, session)) await giveBack(run, session, HELD);
+          await isPrompted(run, session);
           return;
         case "failed":
           await giveBack(run, session, note.model ? `${note.model.name}：${state.reason}` : state.reason);
@@ -324,6 +346,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   return {
     inspect,
+    wait,
     settled: (run) => {
       settled.add(run);
     },

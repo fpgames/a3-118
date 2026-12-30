@@ -19,6 +19,7 @@ const use = (link: Link, tool: string, args: unknown) =>
       session: "s-1",
       save: () => Promise.reject(new Error("用不到")),
       inspect: () => Promise.resolve({ ok: true }),
+      wait: () => Promise.resolve("nobody"),
       settled: () => undefined,
       alive: () => undefined,
     },
@@ -158,7 +159,7 @@ function plug(cindy: FakeCindy, token = MAC) {
     sleep,
     report: (state) => states.push(state),
   });
-  const machine = createMachine({ cindy, link, nowMs: () => Date.now() });
+  const machine = createMachine({ cindy, link, nowMs: () => Date.now(), sleep: () => Promise.resolve() });
   const until = async (ready: () => boolean | Promise<boolean>): Promise<void> => {
     const deadline = Date.now() + 8_000;
     while (!(await ready())) {

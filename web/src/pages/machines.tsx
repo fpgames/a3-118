@@ -101,7 +101,7 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
                   <span>#{doing.order}</span>
                   <b>{doing.title}</b>
                   <i>
-                    {doing.step} · {clock(nowMs - doing.since_ms)}
+                    {doing.step} · {doing.prompted ? "等你点" : clock(nowMs - doing.since_ms)}
                   </i>
                 </a>
               ))}

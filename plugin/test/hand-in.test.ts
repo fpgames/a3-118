@@ -3,7 +3,7 @@ import type { HandedIn, Offer, RunResult, Tickets } from "../src/generated/proto
 import type { Saved } from "../src/cindy/cindy.ts";
 import type { Answer, Delivery, Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
-import type { Inspected } from "../src/roles/machine.ts";
+import type { Inspected, Waited } from "../src/roles/machine.ts";
 
 const FILE: Offer = { name: "灯.glb", bytes: 3, md5: "0".repeat(32) };
 const UPLOAD = {
@@ -23,11 +23,13 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     inputs: unused,
     attach: unused,
     show: unused,
+    prompted: unused,
     prepared: unused,
   };
 }
 
 let inspected: Inspected = { ok: true };
+let waited: Waited = "nobody";
 let saving = (_url: string, _ticket: string, name: string): Saved => ({ kind: "saved", name, bytes: 3 });
 const settled: string[] = [];
 const alive: string[] = [];
@@ -38,6 +40,7 @@ const use = (link: Link, tool: string, args: unknown, session: string | undefine
       session,
       save: (url, ticket, name) => Promise.resolve(saving(url, ticket, name)),
       inspect: () => Promise.resolve(inspected),
+      wait: () => Promise.resolve(waited),
       settled: (run) => settled.push(run),
       alive: (run) => alive.push(run),
     },
@@ -130,7 +133,8 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   const inspect = () => Promise.resolve(inspected);
   const save = () => Promise.reject(new Error("用不到"));
   const quiet = { settled: () => undefined, alive: () => undefined };
-  const nobody = { link, session: undefined, save, inspect, ...quiet };
+  const wait = () => Promise.resolve("nobody" as const);
+  const nobody = { link, session: undefined, save, inspect, wait, ...quiet };
   expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
   expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
 });
@@ -164,4 +168,25 @@ test("看前面交的文件、说还没做完", async () => {
   expect(reply).toContain("require_escalated");
   expect(await use(link, "not_yet", { run: "r1" })).toMatchObject({ ok: true });
   expect(alive).toEqual(["r1"]);
+});
+
+test("命令在等人点确认时，不收做不了，别的照收", async () => {
+  const sent: RunResult[] = [];
+  const link: Link = {
+    ...linkWith(down, down),
+    submit: (_, result) => {
+      sent.push(result);
+      return Promise.resolve({ kind: "taken" });
+    },
+  };
+  const deliver = (verdict: string) => use(link, "deliver", { run: "r9", verdict, note: "命令没返回" });
+  waited = "still";
+  expect(JSON.stringify(await deliver("blocked"))).toContain("不算做不了");
+  waited = "gone";
+  expect(JSON.stringify(await deliver("blocked"))).toContain("再跑一次");
+  expect(sent).toEqual([]);
+  expect(await deliver("rejected")).toMatchObject({ ok: true });
+  waited = "nobody";
+  expect(await deliver("blocked")).toMatchObject({ ok: true });
+  expect(sent).toHaveLength(2);
 });

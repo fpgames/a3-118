@@ -7,6 +7,7 @@ const unused = () => Promise.reject(new Error("这条用例用不到"));
 
 const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unused): RawCindy => ({
   fetch,
+  request: unused,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
   tasks: {
     create: unused,
@@ -228,10 +229,6 @@ test("查得到主会话和协同各用的什么模型", async () => {
   );
   const runtime = { engine: "claude_code", provider: "p", model: "m" };
   expect(await cindy.runtimeOf("t1")).toEqual({ ...runtime, device: "share:1" });
-  expect(await cindy.needsSomeone("t1")).toBe(false);
-  const asking = { ok: true, workers: [{ ...worker, waitingForUser: true }] };
-  const held = realCindy(raw({ getTeam: () => Promise.resolve(asking) }), unused);
-  expect(await held.needsSomeone("t1")).toBe(true);
   expect(await cindy.workers("t1")).toEqual([
     { session: "w1", runtime, broken: true },
     { session: "w1", runtime, broken: false },
@@ -243,6 +240,40 @@ const helper = (answers: Readonly<Record<string, unknown>>, asked: unknown[] = [
     asked.push([server, tool, args]);
     return Promise.resolve({ content: [{ type: "text", text: JSON.stringify(answers[tool]) }] });
   },
+});
+
+test("看得出主会话还是协同在等人，等的是什么", async () => {
+  const phases = new Map([
+    ["t1", "running"],
+    ["w2", "running"],
+  ]);
+  const summaries = new Map([["w2", "等待权限确认"]]);
+  const looked: unknown[] = [];
+  const host: RawCindy["host"] = {
+    call: (_server, _tool, args) => {
+      const one = String(args["session_id"]);
+      looked.push(one);
+      const answer = { ok: true, phase: phases.get(one), current_action_summary: summaries.get(one) };
+      return Promise.resolve({ content: [{ type: "text", text: JSON.stringify(answer) }] });
+    },
+  };
+  const about = { agent_kind: "pi", model: "m", providerId: "p", status: "idle" };
+  const workers = [
+    { ...about, session_id: "w1", waitingForUser: false },
+    { ...about, session_id: "w2", waitingForUser: true },
+  ];
+  const getTeam = () => Promise.resolve({ ok: true, workers });
+  const region = { name: "cn" };
+  const request = () => Promise.resolve({ ok: true, context: { region: region.name } });
+  const cindy = realCindy({ ...raw({ getTeam }), request, host }, unused);
+  expect(await cindy.prompt("t1")).toBeUndefined();
+  expect(looked).toEqual(["t1", "w2"]);
+  phases.set("w2", "needs-interaction");
+  expect(await cindy.prompt("t1")).toEqual({ session: "w2", what: "approval", app: "cindycn" });
+  phases.set("t1", "needs-interaction");
+  summaries.set("t1", "等待别的什么");
+  region.name = "global";
+  expect(await cindy.prompt("t1")).toEqual({ session: "t1", what: "other", app: "cindy" });
 });
 
 test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {
