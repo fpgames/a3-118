@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
-import type { Catalog, ProjectState, RunResult, Work } from "../src/generated/protocol.ts";
+import type { Catalog, ProjectState, Prompt, RunResult, Work } from "../src/generated/protocol.ts";
 import type { Delivery, Heard, Link, LinkState } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
 import { FakeCindy, entry, model, open } from "./fake-cindy.ts";
@@ -49,6 +49,12 @@ class FakeLink implements Link {
   readonly prepared = (state: ProjectState): Promise<boolean> => {
     this.states.push(state);
     return Promise.resolve(true);
+  };
+  readonly prompts: [string, Prompt | undefined][] = [];
+  canTell = true;
+  readonly prompted = (run: string, prompt: Prompt | undefined): Promise<boolean> => {
+    if (this.canTell) this.prompts.push([run, prompt]);
+    return Promise.resolve(this.canTell);
   };
   readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
     if (
@@ -586,23 +592,37 @@ test("换了接入码就换一份项目，旧的从侧边栏移走；项目被�
   expect(link.states.at(-1)).toEqual({ kind: "ready" });
 });
 
-test("停在确认框上两分钟，就停下来说清楚；点掉了就接着等", async () => {
+test("会话或者协同弹出卡片，就告诉工厂在等人，一直等到有人点", async () => {
   link.coming.push({ run: "r1", text: "做", delivers: true });
   await steps(1);
   const later = async (ms: number): Promise<void> => {
     now += ms;
     await steps(1);
   };
-  cindy.held = true;
-  await later(20_000);
-  await later(60_000);
-  cindy.held = false;
-  await later(60_000);
-  cindy.held = true;
-  await later(20_000);
-  await later(119_000);
+  await later(10_000);
+  expect(link.prompts).toEqual([["r1", undefined]]);
+
+  const approval: Prompt = { what: "approval", session: "s-1", app: "cindy" };
+  cindy.held = approval;
+  link.canTell = false;
+  await later(10_000);
+  link.canTell = true;
+  await later(1_000);
+  expect(link.prompts.at(-1)).toEqual(["r1", approval]);
+  cindy.finish("r1", "做完了，忘了交");
+  for (let count = 0; count < 200; count += 1) await later(60_000);
   expect(link.results).toEqual([]);
-  await later(20_000);
-  expect(link.results).toMatchObject([["r1", { kind: "failed", session: "s-1" }]]);
-  expect(JSON.stringify(link.results)).toContain("等人点确认");
+  expect(link.prompts).toHaveLength(2);
+  expect([...cindy.sent.keys()].filter((key) => key.includes("remind"))).toEqual([]);
+
+  cindy.blind = true;
+  await later(10_000);
+  expect(link.prompts).toHaveLength(2);
+  cindy.blind = false;
+  cindy.held = undefined;
+  await later(10_000);
+  expect(link.prompts.at(-1)).toEqual(["r1", undefined]);
+  await later(1_000);
+  await later(10 * 60_000);
+  expect([...cindy.sent.keys()].some((key) => key.includes("remind"))).toBe(true);
 });

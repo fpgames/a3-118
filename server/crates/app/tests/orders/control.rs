@@ -171,6 +171,41 @@ async fn a_machine_removed_for_good_does_not_come_back_with_the_settings_of_the_
 }
 
 #[tokio::test]
+async fn a_card_in_the_session_reaches_the_board_and_survives_a_restart() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let _machine = server.acting(|_| Vec::new());
+    let number = server.place("one").await;
+    let working = |order: &OrderView| matches!(order.state, OrderState::Working { .. });
+    let order = server.until(number, "在做", working).await;
+    let OrderState::Working { run, prompt: None, .. } = order.state else { panic!("{:?}", order.state) };
+
+    let path = format!("/v1/runs/{run}/prompt");
+    let machine = format!("Bearer {}", machine_token());
+    let card = json!({ "prompt": { "what": "approval", "session": "s-main", "app": "cindycn" } });
+    let (status, _) = server.call_as("", "", Method::POST, &path, card.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let odd = json!({ "prompt": { "what": "approval", "session": "s main/..", "app": "cindy" } });
+    assert_eq!(server.call_as(&machine, "", Method::POST, &path, odd).await.0, StatusCode::BAD_REQUEST);
+    for receipt in ["applied", "already_done"] {
+        let (_, reply) = server.call_as(&machine, "", Method::POST, &path, card.clone()).await;
+        assert_eq!(text(&reply, "receipt"), receipt);
+    }
+    let held = |order: &OrderView| matches!(&order.state, OrderState::Working { prompt: Some(prompt), .. } if prompt.session == "s-main");
+    server.until(number, "等人点", held).await;
+    let doing = server.station("mac-7").await.pointer("/doing/0/prompted").cloned();
+    assert_eq!(doing, Some(Value::Bool(true)));
+
+    drop(server);
+    let server = Server::with(&github, &database).await;
+    server.until(number, "重启后还在等人点", held).await;
+    let (_, reply) = server.call_as(&machine, "", Method::POST, &path, json!({})).await;
+    assert_eq!(text(&reply, "receipt"), "applied");
+    server.until(number, "有人点了", |order| working(order) && !held(order)).await;
+    assert!(github.comments(number).is_empty(), "等人点不写到 GitHub");
+}
+
+#[tokio::test]
 async fn only_an_admin_of_the_repository_can_change_the_factory() {
     let (github, database) = (workshop().await, Database::new().await);
     let server = Server::with(&github, &database).await;

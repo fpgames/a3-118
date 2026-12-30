@@ -15,8 +15,8 @@ pub use machine::{Engine, Fast, Machine, Model, Project, Tuning, Wait};
 pub use name::{CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RunId, SessionId, StepId};
 pub use news::{Entry, News, NewsKind};
 pub use order::{
-    Attempt, Check, Checked, Command, CommandKind, Delivery, Draft, Found, MainSession, Order, OrderId,
-    Placing, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
+    App, Attempt, Check, Checked, Command, CommandKind, Delivery, Draft, Found, Held, MainSession, Order,
+    OrderId, Placing, Prompt, PromptKind, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
 

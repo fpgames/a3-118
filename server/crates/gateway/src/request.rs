@@ -1,7 +1,7 @@
 use a3_core::{
     Ask, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model, Offer,
-    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Proposal, Receipt, Refusal, Run, RunId,
-    SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt, Refusal, Run,
+    RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -121,6 +121,7 @@ pub struct Doing {
     pub title: String,
     pub step: String,
     pub since_ms: u64,
+    pub prompted: bool,
 }
 
 #[derive(Debug)]
@@ -158,6 +159,12 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         session: SessionId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Prompted {
+        run: RunId,
+        machine: MachineId,
+        prompt: Option<Prompt>,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     Inputs {

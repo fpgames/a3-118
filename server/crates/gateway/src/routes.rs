@@ -85,6 +85,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/events", get(events))
         .route("/v1/work", get(listen))
         .route("/v1/runs/{run}/session", post(attach))
+        .route("/v1/runs/{run}/prompt", post(prompted))
         .route("/v1/runs/{run}/inputs", post(inputs))
         .route("/v1/runs/{run}/result", post(finish))
         .route("/v1/runs/{run}/files", post(offer))
@@ -422,6 +423,18 @@ async fn attach(
     let run = RunId::parse(&run)?;
     let session = SessionId::parse(&body?.0.session)?;
     let receipt = gate.ask(|reply| Request::Attach { run, machine, session, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn prompted(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+    body: Body<wire::Prompted>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let run = RunId::parse(&run)?;
+    let prompt = body?.0.prompt.as_ref().map(convert::prompt).transpose()?;
+    let receipt = gate.ask(|reply| Request::Prompted { run, machine, prompt, reply }).await??;
     Ok(Json(convert::receipt(receipt)))
 }
 

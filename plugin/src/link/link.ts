@@ -13,6 +13,7 @@ import {
   type Catalog,
   type Offer,
   type ProjectState,
+  type Prompt,
   type RunResult,
 } from "../generated/protocol.ts";
 import { parseEvents, type ServerEvent } from "./sse.ts";
@@ -46,6 +47,7 @@ export interface Link {
   readonly check: (run: string) => Promise<Answer<HandedIn>>;
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
+  readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (state: ProjectState) => Promise<boolean>;
 }
@@ -226,6 +228,10 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     inputs: (run) => ask(`runs/${encodeURIComponent(run)}/inputs`, {}, Inputs),
     attach: async (run, session) =>
       (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+    prompted: async (run, prompt) => {
+      const body = prompt === undefined ? {} : { prompt };
+      return (await ask(`runs/${encodeURIComponent(run)}/prompt`, body, ResultReply)).ok;
+    },
     prepared: async (project) => (await ask("project", project, ResultReply)).ok,
     show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,
   };

@@ -5,6 +5,8 @@ import type {
   FileView,
   OrderView,
   PipelineView,
+  Prompt,
+  PromptKind,
   StepView,
   Wait,
 } from "../generated/protocol.ts";
@@ -46,6 +48,7 @@ export function mood({ state }: OrderView): Mood {
     case "queued":
       return "waiting";
     case "working":
+      return state.prompt ? "asking" : "working";
     case "recording":
     case "finishing":
     case "cancelling":
@@ -105,6 +108,17 @@ const WAITS: Readonly<Record<Wait, string>> = {
   busy: "等机器空出来",
 };
 
+const PROMPTS: Readonly<Record<PromptKind, string>> = {
+  approval: "等你批准",
+  question: "等你回答",
+  plan: "等你看计划",
+  other: "等你点一下",
+};
+
+export function doorway({ session, app }: Prompt, phone: boolean): string {
+  return `${phone ? app : "cindy"}://session/${encodeURIComponent(session)}`;
+}
+
 export function status(order: OrderView, nowMs: number): string {
   const { state, paused } = order;
   if (paused && state.kind === "queued") return "暂停了";
@@ -115,6 +129,7 @@ export function status(order: OrderView, nowMs: number): string {
     case "queued":
       return state.wait ? WAITS[state.wait] : "马上开始";
     case "working":
+      if (state.prompt) return PROMPTS[state.prompt.what];
       return `在做 ${clock(nowMs - state.since_ms)}${held}`;
     case "recording":
       return `正在记结果${held}`;
@@ -289,6 +304,10 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
       return `退回到${step(news.to)}`;
     case "asking":
       return `停在${step(news.step)}，等你看`;
+    case "prompted":
+      return `${step(news.step)}的会话停下来，${PROMPTS[news.what]}`;
+    case "answered":
+      return `有人处理了，${step(news.step)}接着做`;
     case "stopped":
       return `停下来了。${news.reason}`;
     case "commanded": {

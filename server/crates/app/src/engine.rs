@@ -167,6 +167,9 @@ impl Engine {
             Request::Attach { run, machine, session, reply } => {
                 answer(reply, self.apply(Event::Attached { run, machine, session }).await);
             }
+            Request::Prompted { run, machine, prompt, reply } => {
+                answer(reply, self.apply(Event::Prompted { run, machine, prompt }).await);
+            }
             Request::Inputs { run, machine, reply } => answer(reply, self.inputs(&run, &machine)),
             Request::Offer { run, machine, offers, reply } => {
                 answer(reply, self.offer(&run, machine, offers).await);
@@ -310,10 +313,16 @@ impl Engine {
     }
 
     fn doing(&self, order: &Order, machine: &MachineId) -> Option<Doing> {
-        let Stage::Working { step, run, since_ms, .. } = &order.stage else { return None };
+        let Stage::Working { step, run, since_ms, held, .. } = &order.stage else { return None };
         self.factory.run(run).filter(|run| run.machine == *machine)?;
         let step = order.pipeline.step(step).map(|step| step.name.clone()).unwrap_or_default();
-        Some(Doing { order: order.id, title: order.spec.title().to_owned(), step, since_ms: *since_ms })
+        Some(Doing {
+            order: order.id,
+            title: order.spec.title().to_owned(),
+            step,
+            since_ms: *since_ms,
+            prompted: held.is_some(),
+        })
     }
 
     fn bench(&self) -> Bench {

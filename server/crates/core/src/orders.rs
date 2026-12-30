@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, MachineId, MainSession, Model,
-    News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Pull,
-    PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
+    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId, MainSession,
+    Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing,
+    Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write,
+    order::brief,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -161,7 +162,7 @@ impl Orders {
         let Stage::Queued { step, note } = &order.stage else { return };
         let (step, note) = (step.clone(), note.clone());
         let number = order.next_number(&step);
-        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms, note };
+        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms, note, held: None };
         self.touched.insert(id);
         self.tell(id, now_ms, NewsKind::Started { step, number });
     }
@@ -192,6 +193,29 @@ impl Orders {
             order.main = Some(main);
             self.touched.insert(id);
         }
+    }
+
+    pub fn prompted(&mut self, id: OrderId, run: &RunId, seen: Option<Prompt>, now_ms: u64) -> Receipt {
+        let Ok(order) = self.find(id) else { return Receipt::AlreadyDone };
+        let Stage::Working { step, run: current, since_ms, held, .. } = &mut order.stage else {
+            return Receipt::AlreadyDone;
+        };
+        if current != run || held.as_ref().map(|held| &held.prompt) == seen.as_ref() {
+            return Receipt::AlreadyDone;
+        }
+        let step = step.clone();
+        let held_at_ms = held.take().map_or(now_ms, |held| held.since_ms);
+        let news = if let Some(prompt) = seen {
+            let what = prompt.what;
+            *held = Some(Held { prompt, since_ms: held_at_ms });
+            NewsKind::Prompted { step, what }
+        } else {
+            *since_ms += now_ms.saturating_sub(held_at_ms);
+            NewsKind::Answered { step }
+        };
+        self.touched.insert(id);
+        self.tell(id, now_ms, news);
+        Receipt::Applied
     }
 
     pub fn check(&self, id: OrderId, run: &RunId, delivery: &Delivery) -> Result<(), Refusal> {

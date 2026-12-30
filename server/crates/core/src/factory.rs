@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
-    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, RUN_LIMIT, RunId,
-    SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, orders::Orders,
+    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, Prompt, RUN_LIMIT,
+    RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write,
+    orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -101,6 +102,7 @@ pub enum Event {
     Ticked,
     Asked { run: RunId, ask: Ask },
     Attached { run: RunId, machine: MachineId, session: SessionId },
+    Prompted { run: RunId, machine: MachineId, prompt: Option<Prompt> },
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Finished { run: RunId, machine: MachineId, outcome: Outcome },
@@ -400,6 +402,12 @@ impl Factory {
             }
             Event::Asked { run, ask } => self.ask(run, ask, now_ms),
             Event::Attached { run, machine, session } => self.attach(&run, &machine, session),
+            Event::Prompted { run, machine, prompt } => {
+                let run = self.mine(&run, &machine)?;
+                let (id, order) = (run.id.clone(), run.order);
+                let told = order.map(|order| self.orders.prompted(order, &id, prompt, now_ms));
+                Ok((told.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+            }
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Finished { run, machine, outcome } => self.finish(&run, &machine, outcome, now_ms),
@@ -539,7 +547,7 @@ impl Factory {
         }
         let too_long: Vec<_> = self
             .orders()
-            .filter(|order| matches!(order.stage, Stage::Working { since_ms, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
+            .filter(|order| matches!(order.stage, Stage::Working { since_ms, held: None, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
             .map(|order| order.id)
             .collect();
         for order in too_long {

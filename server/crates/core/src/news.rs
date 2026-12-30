@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandKind, OrderId, Person, StepId, Verdict};
+use crate::{CommandKind, OrderId, Person, PromptKind, StepId, Verdict};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct News {
@@ -20,6 +20,8 @@ pub enum NewsKind {
     Delivered { step: StepId, number: u32, verdict: Verdict, note: String, files: usize },
     Returned { from: StepId, to: StepId },
     Asking { step: StepId },
+    Prompted { step: StepId, what: PromptKind },
+    Answered { step: StepId },
     Stopped { reason: String },
     Commanded { by: Person, command: CommandKind, step: Option<StepId>, note: String },
     Finished,

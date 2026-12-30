@@ -170,6 +170,35 @@ pub struct Attach {
     pub session: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum App {
+    Cindy,
+    Cindycn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptKind {
+    Approval,
+    Question,
+    Plan,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Prompt {
+    pub what: PromptKind,
+    pub session: String,
+    pub app: App,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Prompted {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Prompt>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Input {
     pub name: String,
@@ -423,6 +452,8 @@ pub enum OrderState {
         run: String,
         machine: String,
         since_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<Prompt>,
     },
     Asking,
     Recording,
@@ -546,6 +577,13 @@ pub enum NewsView {
     Asking {
         step: String,
     },
+    Prompted {
+        step: String,
+        what: PromptKind,
+    },
+    Answered {
+        step: String,
+    },
     Stopped {
         reason: String,
     },
@@ -583,6 +621,8 @@ pub struct Doing {
     pub title: String,
     pub step: String,
     pub since_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -723,6 +763,7 @@ pub struct Protocol {
     pub handed_in: HandedIn,
     pub file_link: FileLink,
     pub attach: Attach,
+    pub prompted: Prompted,
     pub inputs: Inputs,
     pub place_order: PlaceOrder,
     pub command_order: CommandOrder,

@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { OrderView } from "../generated/protocol.ts";
-import { cells, clock, lastOf, mood, verdict, type Cell } from "../model/order.ts";
+import { cells, clock, lastOf, mood, status, verdict, type Cell } from "../model/order.ts";
 import { usePhone } from "../parts/hooks.ts";
 
 const SIGNS: Readonly<Partial<Record<Cell, string>>> = { done: "✓", bad: "!" };
@@ -78,11 +78,11 @@ export function Flow({ order, nowMs, chosen, choose }: FlowProps) {
 
 function say(order: OrderView, id: string, human: boolean, team: boolean, nowMs: number): string {
   const [last, who] = [lastOf(order, id), human ? "你" : team ? "协同会话" : "主会话"];
-  if (order.step === id && order.state.kind === "working") {
+  if (order.step === id && order.state.kind === "working" && !order.state.prompt) {
     const number = order.attempts.filter((attempt) => attempt.step === id).length + 1;
     return `第 ${number} 次 · 在做 ${clock(nowMs - order.state.since_ms)}`;
   }
-  if (order.step === id && mood(order) === "asking") return "等你看";
+  if (order.step === id && mood(order) === "asking") return status(order, nowMs);
   if (!last) return human ? "停下来等你" : who;
   return human
     ? last.note === ""

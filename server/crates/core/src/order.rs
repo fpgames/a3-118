@@ -175,6 +175,35 @@ pub struct Found {
     pub at_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptKind {
+    Approval,
+    Question,
+    Plan,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum App {
+    Cindy,
+    Cindycn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prompt {
+    pub what: PromptKind,
+    pub session: SessionId,
+    pub app: App,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    pub prompt: Prompt,
+    pub since_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stage {
@@ -189,6 +218,8 @@ pub enum Stage {
         since_ms: u64,
         #[serde(default)]
         note: Option<String>,
+        #[serde(default)]
+        held: Option<Held>,
     },
     Asking {
         step: StepId,
