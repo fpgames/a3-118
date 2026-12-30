@@ -997,7 +997,7 @@ a.line:hover {
 
 dialog {
   width: min(720px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   margin: auto;
   padding: 36px 48px 0;
   border: 1px solid var(--glass-shine);
@@ -1988,7 +1988,7 @@ dialog.wide {
     flex: 1;
   }
   dialog.wide {
-    padding: 18px 14px 14px;
+    padding: 18px 14px 0;
   }
   .shelf {
     display: flex;
@@ -2026,13 +2026,28 @@ dialog.wide {
     margin: 10px 0 6px;
   }
   .found > div {
-    height: 34vh;
+    height: 30dvh;
     flex: none;
     border: 1px solid var(--glass-edge);
   }
   .shelf aside {
     padding: 12px 0 0;
     border: 0;
+    overflow: visible;
+  }
+  .shelf-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 10px 0 14px;
+    background: var(--card);
+  }
+  .shelf-foot .big {
+    flex: 1 1 150px;
+  }
+  .shelf-foot .small {
+    min-height: 50px;
   }
   .dialog-foot {
     margin: 8px -20px 0;
