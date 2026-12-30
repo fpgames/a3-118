@@ -23,7 +23,8 @@ const NAMELESS: &str = "提交的作者邮箱是 git 拿电脑名凑的，会带
                         git config user.name A3-118 和 git config user.email a3-118@users.noreply.github.com，\
                         再用 git rebase origin/HEAD --exec \"git commit --amend --no-edit --reset-author\" 把提交改过来，重新打包";
 const REDO: &str = "这些内容在提交里，后面再补一个提交也去不掉。改好以后用 git commit --amend 或者 git rebase \
-                    把那个提交本身改掉，再重新打包";
+                    把那个提交本身改掉，再重新打包。\
+                    不许换个写法绕过去。订单非要写它不可，就交做不了，说清楚为什么";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CodeError {

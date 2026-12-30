@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 const NAME_EDGE: &str = "[^A-Za-z0-9_-]";
 
@@ -69,11 +69,14 @@ const HOMES: [&str; 2] = [
     r"(?:^|[^\w./-])(?P<found>/(?:Users|home)/[\w.-]+/[\w.-]*)",
 ];
 
+const DISGUISED: &str = r"&#(?P<ten>\d{1,6});|&#[xX](?P<sixteen>[0-9a-fA-F]{1,6});|%(?P<percent>[2-7][0-9a-fA-F])|\\(?:u00|x)(?P<escaped>[2-7][0-9a-fA-F])|&sol;|\\/";
+
 #[derive(Clone)]
 pub struct Screen {
     known: Vec<String>,
     secrets: Vec<Regex>,
     homes: Vec<Regex>,
+    disguised: Regex,
     places: Vec<(&'static str, Regex)>,
     machines: Arc<RwLock<Vec<Regex>>>,
 }
@@ -84,6 +87,7 @@ impl Screen {
         let screen = Self {
             known: secrets,
             secrets: SECRETS.iter().map(|text| rule(text)).collect(),
+            disguised: rule(DISGUISED),
             homes: HOMES.iter().map(|text| rule(text)).collect(),
             places: PLACES.iter().map(|(what, text)| (*what, rule(text))).collect(),
             machines: Arc::default(),
@@ -115,7 +119,22 @@ impl Screen {
     }
 
     pub(crate) fn check_code(&self, line: &str) -> Result<(), Leak> {
-        self.look(line, self.homes.iter().map(|rule| ("本机路径", rule)))
+        let homes = || self.homes.iter().map(|rule| ("本机路径", rule));
+        self.look(line, homes())?;
+        let plain = self.plain(line);
+        if plain == line { Ok(()) } else { self.look(&plain, homes()) }
+    }
+
+    fn plain(&self, line: &str) -> String {
+        let letters = self.disguised.replace_all(line, |found: &Captures<'_>| {
+            let code = |name: &str, base| {
+                let digits = found.name(name)?.as_str();
+                char::from_u32(u32::from_str_radix(digits, base).ok()?)
+            };
+            let letter = code("ten", 10).or_else(|| code("sixteen", 16)).or_else(|| code("percent", 16));
+            letter.or_else(|| code("escaped", 16)).unwrap_or('/').to_string()
+        });
+        letters.into_owned()
     }
 
     fn look<'a>(

@@ -252,3 +252,33 @@ async fn an_author_made_up_from_the_name_of_the_computer_is_sent_back() {
     yard.git(&["commit", "-q", "--amend", "--no-edit", "--reset-author"]);
     assert_eq!(yard.push().await.unwrap().commits, 1);
 }
+
+#[tokio::test]
+async fn writing_it_another_way_does_not_get_it_through() {
+    let yard = Yard::new();
+    let place = home("Users");
+    let token = format!("ghp_{}", "a".repeat(30));
+    let ways = [
+        place.replace('/', "\\/"),
+        place.replace('/', "&#47;"),
+        place.replace('/', "&#x2F;"),
+        place.replace('/', "%2f"),
+        place.replace('/', "\\u002f"),
+        place.replace('/', "&sol;"),
+        token.replace('_', "&#95;"),
+    ];
+    for way in ways {
+        yard.start_over();
+        yard.write("README.md", &format!("装在 <code>{way}</code>\n"));
+        yard.commit("改一下");
+        let reason = yard.refused().await;
+        assert!(
+            reason.contains("README.md 第 1 行有") && reason.contains("不许换个写法"),
+            "{way} → {reason}"
+        );
+    }
+    yard.start_over();
+    yard.write("README.md", "100%25 &amp; a\\/b &#20320; https:\\/\\/a.example.com\\/home\n");
+    yard.commit("平常的写法");
+    assert_eq!(yard.push().await.unwrap().files, 1);
+}
