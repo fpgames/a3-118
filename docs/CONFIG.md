@@ -20,6 +20,7 @@
 | `A3_GITHUB_TOKEN` | Server 用的 PAT | 必填 |
 | `A3_GITHUB_SIGN_KEY` | 签名用的钥匙，自己随机生成，至少 32 个字符。Server 靠它认出哪些是自己写的 | 必填 |
 | `A3_GITHUB_API` | GitHub 接口的地址，用企业版才要改 | `https://api.github.com` |
+| `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
 
 PAT 用 GitHub 的 fine-grained PAT，只勾选这一个仓库：
 
@@ -53,7 +54,7 @@ PAT 用 GitHub 的 fine-grained PAT，只勾选这一个仓库：
 |---|---|---|
 | `A3_DATABASE_URL` | Postgres 的地址，`postgres://账号:口令@主机/库名` | 只记在内存里，重启后从 GitHub 读回来，正在做的节点会重做 |
 
-单独给工厂建一个库和账号。表由 Server 启动时自己建。
+单独给工厂建一个库和账号，和别的程序分开。表由 Server 启动时自己建。同一个库同时只能有一个 Server 用，第二个会等着，等不到就退出。
 
 ## 项目里的 `.a3-118/`
 
@@ -67,8 +68,8 @@ PAT 用 GitHub 的 fine-grained PAT，只勾选这一个仓库：
 
 - **Issue 由 Server 填。** 模板里写上 `{{要做什么}}`、`{{不做什么}}`、`{{怎么算做好}}`，下单人的原话会放在那里。三个都要有，少了就不收订单，并指出少了哪个。
 - **PR 由干活的会话填。** 普通的 Markdown 就行，写给人看的提示它也会照着做。
-- 工厂只在后面加两样：PR 里关联 Issue 的 `Closes #编号`，和一小段看不见的签名。
-- 模板最多 12000 字节。GitHub 的网页表单（YAML）现在不支持。
+- 工厂只在后面加三样：Issue 里一句「由谁下单，走哪条流水线」，PR 里关联 Issue 的 `Closes #编号`，还有一小段看不见的签名。
+- 模板最多 6000 字节，Skill 最多 10000 字节。GitHub 的网页表单（YAML）现在不支持。
 - 密钥不放在这里。Skill 留在项目原来的地方。
 
 ## 产物存储

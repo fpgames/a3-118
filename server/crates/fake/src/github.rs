@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -109,6 +109,7 @@ impl GitHub {
         let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
         let routes = Router::new()
             .route("/user", get(user))
+            .route("/login/oauth/authorize", get(authorize))
             .route("/login/oauth/access_token", post(pass))
             .route("/repos/someone/game/collaborators/{person}/permission", get(permission))
             .route("/graphql", post(ready))
@@ -483,6 +484,11 @@ async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body):
 async fn user(headers: HeaderMap) -> Json<Value> {
     let bearer = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
     Json(json!({ "login": bearer.strip_prefix("Bearer pass-").unwrap_or(LOGIN) }))
+}
+
+async fn authorize(Query(query): Query<BTreeMap<String, String>>) -> Redirect {
+    let part = |name: &str| query.get(name).cloned().unwrap_or_default();
+    Redirect::to(&format!("{}?code=code-{LOGIN}&state={}", part("redirect_uri"), part("state")))
 }
 
 async fn pass(Json(body): Json<Value>) -> Json<Value> {

@@ -1,0 +1,54 @@
+import { useEffect, useState } from "preact/hooks";
+
+const PHONE = "(max-width: 760px)";
+const MOVED = "a3-moved";
+
+export function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, everyMs);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [everyMs]);
+  return now;
+}
+
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = matchMedia(PHONE);
+    const look = (): void => {
+      setPhone(query.matches);
+    };
+    query.addEventListener("change", look);
+    return () => {
+      query.removeEventListener("change", look);
+    };
+  }, []);
+  return phone;
+}
+
+export function go(path: string): void {
+  if (path !== location.pathname) history.pushState(null, "", path);
+  dispatchEvent(new Event(MOVED));
+}
+
+export function usePath(): string {
+  const [path, setPath] = useState(location.pathname);
+  useEffect(() => {
+    const look = (): void => {
+      setPath(location.pathname);
+      scrollTo(0, 0);
+    };
+    addEventListener("popstate", look);
+    addEventListener(MOVED, look);
+    return () => {
+      removeEventListener("popstate", look);
+      removeEventListener(MOVED, look);
+    };
+  }, []);
+  return path;
+}

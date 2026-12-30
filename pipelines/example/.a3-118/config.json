@@ -34,8 +34,8 @@
       ]
     },
     "drill": {
-      "name": "演练：退回一次，出错一次",
-      "when": "只用来试工厂，不做真的活",
+      "name": "演练",
+      "when": "只用来试工厂：退回一次，再出错一次",
       "steps": [
         { "id": "work", "name": "写一句话", "skill": "drill-work", "output": ["document"] },
         { "id": "check", "name": "故意退回一次", "skill": "drill-check", "team": true, "back": "work" },

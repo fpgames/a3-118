@@ -16,7 +16,11 @@ const RULES: readonly Rule[] = [
   {
     what: "写死的口令",
     pattern:
-      /\bA3_(?:ADMIN_TOKEN|MACHINES|FILES_KEY_SECRET|GITHUB_TOKEN|GITHUB_SIGN_KEY)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu,
+      /\bA3_(?:ADMIN_TOKEN|MACHINES|FILES_KEY_SECRET|GITHUB_TOKEN|GITHUB_SIGN_KEY|LOGIN_SECRET)=["']?(?:\w+=)?[A-Za-z0-9+/_-]{16,}/gu,
+  },
+  {
+    what: "数据库的口令",
+    pattern: /postgres(?:ql)?:\/\/\w+:(?!only-for-tests@)[A-Za-z0-9+/_-]{12,}@/gu,
   },
   { what: "本机路径", pattern: /(?:\b[A-Za-z]:[\\/](?![\\/])[\w.-]+|\/(?:Users|home)\/[\w.-]+)/gu },
   {

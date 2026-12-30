@@ -1,4 +1,12 @@
 *
+!package.json
+!package-lock.json
+!icon.png
+!plugin/package.json
+!tools/package.json
+!web
+web/dist
 !server/Cargo.toml
 !server/Cargo.lock
+!server/.sqlx
 !server/crates

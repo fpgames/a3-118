@@ -24,6 +24,7 @@ pub struct Surroundings {
     pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub random: Arc<dyn Fn() -> String + Send + Sync>,
     pub web: Option<PathBuf>,
+    pub files: Option<String>,
 }
 
 #[derive(Clone)]

@@ -6,7 +6,7 @@
 
 An agent factory: place an order, get it built on a standard pipeline, and keep refining until it is right.
 
-> 正在按[计划](docs/PLAN.md)一步一步做，现在只能用命令行，还不能用在真实项目上。
+> 正在按[计划](docs/PLAN.md)一步一步做。现在能登录、下单、看着流水线走完，还没有接过真实项目。
 
 ## 怎么运转
 

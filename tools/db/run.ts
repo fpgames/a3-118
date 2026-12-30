@@ -50,7 +50,10 @@ function remember(): number {
     CARGO_TARGET_DIR: join(root, "server/target/sqlx"),
   };
   const manifest = join(root, "server/Cargo.toml");
-  spawnSync("cargo", ["clean", "-q", "-p", "a3-store", "--manifest-path", manifest], { stdio: "inherit", env });
+  spawnSync("cargo", ["clean", "-q", "-p", "a3-store", "--manifest-path", manifest], {
+    stdio: "inherit",
+    env,
+  });
   const check = ["check", "-q", "-p", "a3-store", "--manifest-path", manifest];
   return spawnSync("cargo", check, { stdio: "inherit", env }).status ?? 1;
 }

@@ -1,0 +1,361 @@
+import { useEffect, useState } from "preact/hooks";
+import type { Api } from "../api/api.ts";
+import type { AttemptView, EventView, FileView, OrderView } from "../generated/protocol.ts";
+import { fileUrl, moment, mood, returns, size, status, tell, verdict, worthTelling } from "../model/order.ts";
+import { Big, Small } from "../parts/button.tsx";
+import { go, useNow } from "../parts/hooks.ts";
+import { Plate, Slant } from "../parts/plate.tsx";
+import { segmentPlate } from "../parts/shape.ts";
+import { Ask, type Question } from "./ask.tsx";
+import { Flow } from "./flow.tsx";
+
+const LABELS = {
+  waiting: "var(--spark)",
+  working: "var(--primary)",
+  asking: "var(--primary)",
+  stopped: "var(--danger-edge)",
+  done: "var(--success)",
+  gone: "var(--white)",
+};
+const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
+
+interface DetailProps {
+  readonly api: Api;
+  readonly order: OrderView;
+  readonly repo: string;
+  readonly heard: number;
+  readonly put: (order: OrderView) => void;
+}
+
+export function Detail({ api, order, repo, heard, put }: DetailProps) {
+  const nowMs = useNow(1_000);
+  const [question, setQuestion] = useState<Question>();
+  const [picked, setPicked] = useState<string>();
+  const { can, pipeline, state } = order;
+  const latest = order.attempts.at(-1)?.step;
+  const step = picked ?? (state.kind === "working" ? order.step : latest) ?? pipeline.steps[0]?.id ?? "";
+  const ask = (next: Question): (() => void) => {
+    return () => {
+      setQuestion(next);
+    };
+  };
+  const may = (kind: Question): boolean => can.includes(kind);
+  return (
+    <main class="detail">
+      <div class="title">
+        <button
+          type="button"
+          class="back"
+          onClick={() => {
+            go(`/p/${pipeline.id}`);
+          }}
+        >
+          ‹ 看板
+        </button>
+        <h1>
+          <em>#{order.number}</em>
+          <Slant>{order.title}</Slant>
+        </h1>
+        <Plate class="label" paints={[{ shape: segmentPlate, fill: LABELS[mood(order)] }]}>
+          {status(order, nowMs)}
+        </Plate>
+        <div class="doings">
+          <a class="small" href={`${repo}/issues/${order.number}`} target="_blank" rel="noreferrer">
+            Issue
+          </a>
+          {typeof order.pull === "number" && (
+            <a class="small" href={`${repo}/pull/${order.pull}`} target="_blank" rel="noreferrer">
+              PR
+            </a>
+          )}
+          {may("pause") && <Small onClick={ask("pause")}>暂停</Small>}
+          {may("resume") && <Small onClick={ask("resume")}>继续</Small>}
+          {may("cancel") && (
+            <Small danger onClick={ask("cancel")}>
+              撤销
+            </Small>
+          )}
+        </div>
+      </div>
+      <Banner order={order} repo={repo} ask={ask} />
+      <Flow order={order} nowMs={nowMs} chosen={step} choose={setPicked} />
+      <div class="columns">
+        <Work key={step} order={order} step={step} />
+        <Side api={api} order={order} heard={heard} nowMs={nowMs} />
+      </div>
+      {question && (
+        <Ask
+          api={api}
+          order={order}
+          question={question}
+          put={put}
+          close={() => {
+            setQuestion(undefined);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+interface BannerProps {
+  readonly order: OrderView;
+  readonly repo: string;
+  readonly ask: (question: Question) => () => void;
+}
+
+function Banner({ order, repo, ask }: BannerProps) {
+  const { state, can } = order;
+  const name = order.pipeline.steps.find((step) => step.id === order.step)?.name ?? "";
+  switch (state.kind) {
+    case "stopped":
+      return (
+        <section class="banner bad">
+          <div>
+            <h2>
+              <Slant>停在「{name}」，等你处理</Slant>
+            </h2>
+            <p>{state.reason}</p>
+          </div>
+          <div class="doings">
+            {can.includes("back") && <Small onClick={ask("back")}>退回到…</Small>}
+            <Big onClick={ask("retry")}>重试</Big>
+          </div>
+        </section>
+      );
+    case "asking":
+      return (
+        <section class="banner">
+          <div>
+            <h2>
+              <Slant>「{name}」，等你看</Slant>
+            </h2>
+            <p>看过前面交的东西，满意就往下走，不满意就写意见退回去。</p>
+          </div>
+          <div class="doings">
+            <Small onClick={ask("back")}>写意见，退回</Small>
+            <Big onClick={ask("approve")}>满意</Big>
+          </div>
+        </section>
+      );
+    case "ready":
+      return (
+        <section class="banner good">
+          <div>
+            <h2>
+              <Slant>全部做完了，等你合并</Slant>
+            </h2>
+            <p>{returns(order) > 0 ? `中间退回过 ${returns(order)} 次。` : ""}满意就去 GitHub 合并 PR。</p>
+          </div>
+          <div class="doings">
+            <Small onClick={ask("back")}>写意见，退回</Small>
+            <Big
+              onClick={() => {
+                open(`${repo}/pull/${order.pull ?? ""}`, "_blank", "noreferrer");
+              }}
+            >
+              去合并
+            </Big>
+          </div>
+        </section>
+      );
+    case "opening":
+    case "queued":
+    case "working":
+    case "recording":
+    case "finishing":
+    case "cancelling":
+    case "merged":
+    case "cancelled":
+      return null;
+  }
+}
+
+function Work({ order, step }: { readonly order: OrderView; readonly step: string }) {
+  const own = order.attempts.filter((attempt) => attempt.step === step).toReversed();
+  const reviews = order.attempts.filter((attempt) => attempt.back === step).toReversed();
+  const all = [...own, ...reviews];
+  const [chosen, setChosen] = useState<string>();
+  const shown = all.find((attempt) => attempt.run === chosen) ?? all[0];
+  const name = (id: string): string => order.pipeline.steps.find((step) => step.id === id)?.name ?? id;
+  if (!shown)
+    return (
+      <section class="panel body">
+        <p class="empty">「{name(step)}」还没有交过东西。</p>
+      </section>
+    );
+  return (
+    <section class="panel">
+      <div class="tries">
+        {all.map((attempt) => {
+          const title =
+            attempt.step === step
+              ? `第 ${attempt.number} 次`
+              : `「${name(attempt.step)}」的意见 ${attempt.number}`;
+          const text = (
+            <>
+              {title} <em class={attempt.verdict}>{verdict(attempt)}</em>
+            </>
+          );
+          return (
+            <button
+              key={attempt.run}
+              type="button"
+              class={attempt === shown ? "on" : ""}
+              onClick={() => {
+                setChosen(attempt.run);
+              }}
+            >
+              {attempt === shown ? (
+                <Plate paints={[{ shape: segmentPlate, fill: "var(--white)" }]}>{text}</Plate>
+              ) : (
+                text
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <Handed key={shown.run} attempt={shown} />
+    </section>
+  );
+}
+
+function Handed({ attempt }: { readonly attempt: AttemptView }) {
+  const { checks = [], files = [], note, run } = attempt;
+  const seen = files.filter((file) => file.kind === "image" || file.kind === "video");
+  const rest = files.filter((file) => !seen.includes(file));
+  const [chosen, setChosen] = useState(seen[0]?.number);
+  const main = seen.find((file) => file.number === chosen);
+  return (
+    <div class="body">
+      {note !== "" && <p class="say">{note}</p>}
+      {main && <Look key={main.number} run={run} file={main} />}
+      {seen.length > 1 && (
+        <div class="slots">
+          {seen.map((file) => (
+            <button
+              key={file.number}
+              type="button"
+              class={file.number === chosen ? "on" : ""}
+              title={file.name}
+              onClick={() => {
+                setChosen(file.number);
+              }}
+            >
+              {file.kind === "image" ? <img src={fileUrl(run, file)} alt={file.name} /> : <span>视频</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <div class={checks.length > 0 && rest.length > 0 ? "two" : ""}>
+        {checks.length > 0 && (
+          <section>
+            <h2>
+              <Slant>查了什么</Slant>
+            </h2>
+            {checks.map(({ what, verdict: how, note: more }, index) => (
+              <div class="line" key={index}>
+                <span>
+                  {what}
+                  {more !== undefined && more !== "" && <small>{more}</small>}
+                </span>
+                <b class={MARKS[how][1]}>{MARKS[how][0]}</b>
+              </div>
+            ))}
+          </section>
+        )}
+        {rest.length > 0 && (
+          <section>
+            <h2>
+              <Slant>交了什么</Slant>
+            </h2>
+            {rest.map((file) => (
+              <a class="line" key={file.number} href={fileUrl(run, file)} target="_blank" rel="noreferrer">
+                <span>{file.name}</span>
+                <b>{size(file.bytes)}</b>
+              </a>
+            ))}
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Look({ run, file }: { readonly run: string; readonly file: FileView }) {
+  const url = fileUrl(run, file);
+  return (
+    <figure>
+      {file.kind === "video" ? (
+        <video src={url} controls playsInline />
+      ) : (
+        <a href={url} target="_blank" rel="noreferrer">
+          <img src={url} alt={file.name} />
+        </a>
+      )}
+      <figcaption>
+        {file.name} · {size(file.bytes)}
+      </figcaption>
+    </figure>
+  );
+}
+
+interface SideProps {
+  readonly api: Api;
+  readonly order: OrderView;
+  readonly heard: number;
+  readonly nowMs: number;
+}
+
+function Side({ api, order, heard, nowMs }: SideProps) {
+  const [events, setEvents] = useState<readonly EventView[]>([]);
+  const [tab, setTab] = useState<"news" | "words">("news");
+  useEffect(() => {
+    let current = true;
+    void api.events(order.number).then((answer) => {
+      if (current && answer.kind === "ok") setEvents(answer.value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [api, order.number, heard]);
+  const choice = (id: "news" | "words", name: string) => (
+    <button
+      type="button"
+      class={tab === id ? "on" : ""}
+      onClick={() => {
+        setTab(id);
+      }}
+    >
+      {tab === id ? <Plate paints={[{ shape: segmentPlate, fill: "var(--white)" }]}>{name}</Plate> : name}
+    </button>
+  );
+  return (
+    <section class="panel side">
+      <div class="tries">
+        {choice("news", "动态")}
+        {choice("words", "下单原话")}
+      </div>
+      <div class="body">
+        {tab === "news"
+          ? worthTelling(events).map((event, index) => (
+              <div class={`event ${index === 0 && mood(order) !== "gone" ? "new" : ""}`} key={event.seq}>
+                <time>{moment(event.at_ms, nowMs)}</time>
+                <p>{tell(event, order)}</p>
+              </div>
+            ))
+          : [
+              ["要做什么", order.want],
+              ["不做什么", order.skip],
+              ["怎么算做好", order.done],
+              ["谁下的单", order.by],
+            ].map(([name, text]) => (
+              <div class="word" key={name}>
+                <h3>{name}</h3>
+                <p>{text}</p>
+              </div>
+            ))}
+      </div>
+    </section>
+  );
+}

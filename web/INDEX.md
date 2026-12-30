@@ -2,10 +2,28 @@
 
 [从哪里看](../docs/ARCHITECTURE.md#从哪里看) · [接口](../docs/API.md)
 
-用 TypeScript 写。还没有代码，从计划第 5 步开始，之后每做一步就加上那一步要看和要操作的。
+一条流水线一个看板，一个节点一条泳道，一张订单一张卡片。点开卡片，看整条流水线走到哪、每次交了什么。
 
-一套代码，插件里和浏览器里共用，也能发布成只读的 Open Artifact。
+用 TypeScript 和 Preact 写。一套代码，以后插件里也用它。
 
-模块怎么分见[程序架构](../docs/PROGRAM.md#插件和-web)，写之前读完[编码规范](../docs/CODE.md)。
+| 模块 | 从哪看起 |
+|---|---|
+| `src/api` | `live.ts`，听事件、取订单、断线重连。`api.ts`，每个接口 |
+| `src/model` | `order.ts`，订单放哪条泳道、显示什么字 |
+| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景 |
+| `src/pages` | `board.tsx`，看板。`detail.tsx`，订单详情。`place.tsx`，下单 |
+| `src/generated` | 从 Server 生成的类型，不手改 |
+| `style.css` | 颜色、字号和手机上的排法。颜色只在最上面定 |
+
+## 在本机看
+
+~~~sh
+npm run build --workspace web
+npm run demo
+~~~
+
+打开终端里写的地址，点「用 GitHub 登录」就能进。里面的 GitHub、机器和存储都是假的，各种状态都有，不花额度。后面加上几张 `.jpg` 的路径，订单里就有图。
+
+写之前读完[编码规范](../docs/CODE.md)，改完运行 `npm run check:web`。
 
 界面照着 Server 返回的显示，不自己算权限和步骤。要改规矩 → [server](../server/INDEX.md)。

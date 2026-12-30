@@ -63,25 +63,15 @@
 
 ## 数据库
 
-- **只有 `store` 写 SQL，** 参数一律用占位符，不拼字符串。
-- **一次提交写完一件事。** 状态和要做的事放在同一个事务里，事务里不等网络。
-- 写之前用 `BEGIN IMMEDIATE` 先拿到写权限。
-- 固定的设置：
-
-| 设置 | 值 | 为什么 |
-|---|---|---|
-| `journal_mode` | `WAL` | 读和写互不挡 |
-| `synchronous` | `FULL` | `NORMAL` 更快，但断电可能丢掉最后一次提交。我们要求记下了就不能丢 |
-| `foreign_keys` | `ON` | 默认是关的，每个连接都要打开 |
-| `busy_timeout` | 5 秒 | 碰上占用时等一下，不马上报错 |
-
-- 表都用 `STRICT`，不然写错类型也能存进去。
-- **让数据库也拦一道。** 操作编号唯一，一步同时只能有一个有效的锁，状态只能是列出的几种，都写成约束。
+- **只有 `store` 写 SQL，** 一律用 `sqlx` 的宏，参数用占位符，不拼字符串。
+- **SQL 在编译时就对着真的表检查。** 改了 SQL 或表，运行 `npm run db` 更新 `server/.sqlx`，一起提交。
+- **一次提交写完一件事。** 状态、要做的事和事件放在同一个事务里，事务里不等网络。
+- 提交等到真的写进磁盘才算，不为了快改 `synchronous_commit`。
+- **让数据库也拦一道。** 操作编号唯一，一张订单同时只能有一个没做完的执行，都写成约束。
+- 启动时先拿到整个库的锁，拿不到就不启动，所以不会有两个 Server 一起写。
 - 时间存成 UTC 毫秒整数。列名写出单位。
-- 改表结构只往前加编号递增的脚本，已经发布的不再改。启动时自动执行，执行前先备份。
-- 备份用 `VACUUM INTO` 或 SQLite 的备份接口，不直接复制正在用的文件。
-- 数据库文件放在主机自己的磁盘上，不放网络盘。
-- 大文件不进数据库，存成单独的文件，库里记位置和校验值。
+- 改表结构只往前加编号递增的脚本，已经发布的不再改。启动时自动执行。
+- 大文件不进数据库，放在对象存储，库里记名字、大小和校验值。
 
 ## 测试的写法
 
@@ -105,6 +95,6 @@
 | [Cloudflare 2025 年 11 月故障复盘](https://blog.cloudflare.com/18-november-2025-outage/) | 不用 `unwrap`，自己生成的文件也要检查 |
 | [Google TypeScript Style Guide](https://google.github.io/styleguide/tsguide.html) | 不用 `any`、类型断言和默认导出 |
 | [typescript-eslint](https://typescript-eslint.io/users/configs/) | `strict-type-checked` 规则 |
-| SQLite 官方文档：[WAL](https://www.sqlite.org/wal.html)、[设置](https://www.sqlite.org/pragma.html)、[STRICT](https://www.sqlite.org/stricttables.html)、[什么会弄坏数据库](https://www.sqlite.org/howtocorrupt.html) | 固定的设置、备份方法 |
+| [sqlx](https://github.com/launchbadge/sqlx) 和 [Postgres 的约束](https://www.postgresql.org/docs/17/ddl-constraints.html)、[咨询锁](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS) | 编译时检查 SQL，数据库也拦一道，只让一个 Server 写 |
 
 没有采用的：TigerStyle 不用外部依赖，也不在运行中申请内存，那是给数据库准备的，我们用不着。微软和谷歌都要求写文档注释，和本项目不写注释的原则冲突。

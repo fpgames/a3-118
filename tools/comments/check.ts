@@ -1,6 +1,6 @@
 import type { File } from "../files.ts";
 
-const CODE = /\.(?:rs|ts|js|css|html)$/u;
+const CODE = /\.(?:rs|tsx?|js|css|html)$/u;
 const COMMENT = /^\s*(?:\/\/|\/\*|<!--)|(?:^|[\s;{},)])\/\/ /u;
 
 export function checkComments(files: readonly File[]): readonly string[] {

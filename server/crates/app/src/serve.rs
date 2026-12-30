@@ -28,11 +28,12 @@ pub async fn serve(listener: TcpListener, setup: Setup, stop: impl Future<Output
     let Setup { access, world, tools, web } = setup;
     let (requests, incoming) = mpsc::channel(WAITING_REQUESTS);
     let now_ms = world.now_ms.clone();
+    let files = tools.storage.as_ref().map(|storage| storage.origin().to_owned());
     let probed = probe(tools.storage.clone(), now_ms());
     let factory = Factory::new(access.machines().cloned());
     let engine = Engine::open(factory, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
-    let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web };
+    let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files };
     let routes = router(access, requests, surroundings);
     let http = axum::serve(listener, routes).with_graceful_shutdown(until(stopped.clone()));
     let signal = async {

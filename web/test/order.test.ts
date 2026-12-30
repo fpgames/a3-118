@@ -1,0 +1,157 @@
+import { describe, expect, test } from "vitest";
+import type { EventView, OrderView } from "../src/generated/protocol.ts";
+import {
+  DONE,
+  QUEUE,
+  cells,
+  clock,
+  cover,
+  gist,
+  lanes,
+  pipelines,
+  size,
+  status,
+  tabs,
+  tell,
+  worthTelling,
+} from "../src/model/order.ts";
+import { PIPELINE, attempt, order } from "./orders.ts";
+
+const working = { kind: "working", run: "run-1", since_ms: 0 } as const;
+const stopped = { kind: "stopped", reason: "缺一把钥匙" } as const;
+
+function where(one: OrderView): readonly string[] {
+  return lanes(PIPELINE, [one])
+    .filter((lane) => lane.orders.length > 0)
+    .map((lane) => lane.id);
+}
+
+describe("卡片放在哪条泳道", () => {
+  const passed = [attempt("sketch", 1)];
+  test.each<[string, Partial<OrderView>, string[]]>([
+    ["正在开工", { state: { kind: "opening" } }, [QUEUE]],
+    ["第一个节点还没开始", {}, [QUEUE]],
+    ["第一个节点在做", { state: working }, ["sketch"]],
+    ["做过一个节点，等下一个", { step: "check", attempts: passed }, ["check"]],
+    ["等人看", { step: "pick", state: { kind: "asking" }, attempts: passed }, ["pick"]],
+    ["停下了", { step: "check", state: stopped, attempts: passed }, ["check"]],
+    ["做完了", { step: "check", state: { kind: "ready" }, attempts: passed }, [DONE]],
+    ["正在转正", { step: "check", state: { kind: "finishing" }, attempts: passed }, [DONE]],
+    ["合并了", { state: { kind: "merged" }, attempts: passed }, [DONE]],
+    ["撤销了", { state: { kind: "cancelled" } }, []],
+    ["节点已经从配置里删掉", { step: "gone", state: working, attempts: passed }, [QUEUE]],
+  ])("%s", (_, more, expected) => {
+    expect(where(order(1, more))).toEqual(expected);
+  });
+
+  test("要人处理的排在最前面，其他按下单先后", () => {
+    const [queue, sketch] = lanes(PIPELINE, [
+      order(3, { state: working }),
+      order(2, { state: working }),
+      order(9, { state: stopped }),
+    ]);
+    expect(queue?.orders).toEqual([]);
+    expect(sketch?.orders.map(({ number }) => number)).toEqual([9, 2, 3]);
+  });
+
+  test("做完的没合并的都留着，合并了的只留最近几张", () => {
+    const ready = order(1, { state: { kind: "ready" } });
+    const merged = Array.from({ length: 9 }, (_, index) => order(index + 2, { state: { kind: "merged" } }));
+    const done = lanes(PIPELINE, [ready, ...merged]).at(-1);
+    expect(done?.orders.map(({ number }) => number)).toEqual([1, 10, 9, 8, 7, 6, 5]);
+  });
+});
+
+describe("流水线标签", () => {
+  const old = { ...PIPELINE, id: "old", name: "旧的" };
+  test("配置里删掉的流水线，还有没做完的订单就留着", () => {
+    const open = order(1, { pipeline: old });
+    expect(pipelines([PIPELINE], [open]).map(({ id }) => id)).toEqual(["poster", "old"]);
+    expect(pipelines([PIPELINE], [{ ...open, state: { kind: "merged" } }])).toEqual([PIPELINE]);
+  });
+
+  test("红点只数要人处理的", () => {
+    const all = [order(1, { state: stopped }), order(2, { state: { kind: "asking" } }), order(3)];
+    expect(tabs([PIPELINE, old], all)).toEqual([
+      { id: "poster", name: "出图", count: 2 },
+      { id: "old", name: "旧的", count: 0 },
+    ]);
+  });
+});
+
+describe("卡片上的格子", () => {
+  const passed = [attempt("sketch", 1)];
+  test.each<[string, Partial<OrderView>, string[]]>([
+    ["还没开始", {}, ["rest", "rest", "rest"]],
+    ["在做第一个", { state: working }, ["now", "rest", "rest"]],
+    ["停在第二个", { step: "pick", state: stopped, attempts: passed }, ["done", "bad", "rest"]],
+    ["退回第一个，等机器", { attempts: passed }, ["now", "rest", "rest"]],
+    ["全部做完", { state: { kind: "ready" } }, ["done", "done", "done"]],
+    ["做到一半撤销", { step: "pick", state: { kind: "cancelled" } }, ["done", "rest", "rest"]],
+  ])("%s", (_, more, expected) => {
+    expect(cells(order(1, more))).toEqual(expected);
+  });
+});
+
+describe("卡片上的字", () => {
+  test("在做的显示做了多久", () => {
+    expect(status(order(1, { state: working }), 65_000)).toBe("在做 1:05");
+    expect(status(order(1, { state: working, paused: true }), 65_000)).toBe("在做 1:05，做完就停");
+    expect(status(order(1, { paused: true }), 0)).toBe("暂停了");
+    expect(clock(3_725_000)).toBe("1:02:05");
+    expect(clock(-5)).toBe("0:00");
+  });
+
+  test("停下了就说原因，没停就说最近一次交了什么", () => {
+    const attempts = [attempt("sketch", 1), attempt("pick", 1, { note: "" })];
+    expect(gist(order(1, { state: stopped, attempts }))).toBe("缺一把钥匙");
+    expect(gist(order(1, { attempts }))).toBe("好了");
+    expect(gist(order(1))).toBeUndefined();
+  });
+
+  test("只有真的交过图片才有图，用最近的那张", () => {
+    const file = { number: 2, name: "a.png", kind: "image", bytes: 1, md5: "", stored: true } as const;
+    const text = { ...file, number: 1, name: "a.md", kind: "document" } as const;
+    expect(cover(order(1, { attempts: [attempt("sketch", 1, { files: [text] })] }))).toBeUndefined();
+    const attempts = [
+      attempt("sketch", 1, { files: [file] }),
+      attempt("sketch", 2, { files: [text, file] }),
+      attempt("check", 1),
+    ];
+    expect(cover(order(1, { attempts }))).toBe("/v1/runs/run-sketch-2/files/2/open");
+  });
+
+  test.each([
+    [12, "12 字节"],
+    [2_048, "2.0 KB"],
+    [5_242_880, "5.0 MB"],
+    [2_147_483_648, "2.0 GB"],
+  ])("%i 字节写成 %s", (bytes, expected) => {
+    expect(size(bytes)).toBe(expected);
+  });
+});
+
+describe("动态", () => {
+  const event = (seq: number, news: EventView["news"]): EventView => ({ seq, order: 1, at_ms: 0, news });
+
+  test("说人话，用节点的名字", () => {
+    const said = (news: EventView["news"]): string => tell(event(1, news), order(1));
+    expect(said({ kind: "returned", from: "check", to: "sketch" })).toBe("退回到「草图」");
+    expect(said({ kind: "asking", step: "pick" })).toBe("停在「挑一张」，等你看");
+    expect(
+      said({ kind: "delivered", step: "check", number: 1, verdict: "rejected", note: "太暗", files: 2 }),
+    ).toBe("「检查」没通过，交了 2 个文件：太暗");
+    expect(said({ kind: "commanded", by: "someone", command: "back", step: "sketch", note: "重画" })).toBe(
+      "someone 退回到「草图」：重画",
+    );
+  });
+
+  test("新的在上面，已经开始做的不再说轮到它", () => {
+    const events = [
+      event(1, { kind: "queued", step: "sketch" }),
+      event(2, { kind: "started", step: "sketch", number: 1 }),
+      event(3, { kind: "queued", step: "check" }),
+    ];
+    expect(worthTelling(events).map(({ seq }) => seq)).toEqual([3, 2]);
+  });
+});

@@ -39,8 +39,7 @@ use crate::{
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const HOST: &str = "cli";
-const POLICY: &str = "default-src 'self'; img-src 'self' https: data:; media-src 'self' https:; \
-                      style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const POLICY: &str = "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; default-src 'self'";
 const LAST_SEEN: HeaderName = HeaderName::from_static("last-event-id");
 
 #[derive(Clone)]
@@ -64,7 +63,7 @@ struct Member {
 type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub fn router(access: Access, requests: Requests, surroundings: Surroundings) -> Router {
-    let Surroundings { now_ms, random, web } = surroundings;
+    let Surroundings { now_ms, random, web, files } = surroundings;
     let passes = Passes::new(access.admin());
     let api = Router::new()
         .route("/healthz", get(async || "ok"))
@@ -99,9 +98,16 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         }
     };
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    site.layer(fixed(CONTENT_SECURITY_POLICY, POLICY))
+    let policy = policy(files.as_deref());
+    site.layer(SetResponseHeaderLayer::overriding(CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(REFERRER_POLICY, "no-referrer"))
+}
+
+fn policy(files: Option<&str>) -> HeaderValue {
+    let files = files.unwrap_or_default();
+    let text = format!("{POLICY}; img-src 'self' {files}; media-src 'self' {files}");
+    HeaderValue::from_str(&text).expect("存储的地址检查过，只有字母数字和点")
 }
 
 impl FromRequestParts<Gate> for Admin {

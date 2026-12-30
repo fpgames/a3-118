@@ -1,3 +1,5 @@
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({ test: { include: ["plugin/test/**/*.test.ts", "tools/**/*.test.ts"] } });
+export default defineConfig({
+  test: { include: ["plugin/test/**/*.test.ts", "tools/**/*.test.ts", "web/test/**/*.test.ts"] },
+});

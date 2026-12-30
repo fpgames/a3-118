@@ -8,3 +8,4 @@ dist/
 generated/
 package-lock.json
 server/target/
+server/.sqlx/
