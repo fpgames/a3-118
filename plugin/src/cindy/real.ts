@@ -12,6 +12,7 @@ export interface RawCindy {
     readonly get: Call;
     readonly send: Call;
     readonly getRun: Call;
+    readonly cancel: Call;
     readonly readMessages: Call;
   };
 }
@@ -127,6 +128,9 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       return (await ask(raw.tasks.send, request, Sent, "对会话说话")).runId;
     },
     getRun: async (hostRun) => settle(await ask(raw.tasks.getRun, { runId: hostRun }, Run, "看会话进度")),
+    cancel: async (hostRun) => {
+      await ask(raw.tasks.cancel, { runId: hostRun }, z.unknown(), "让会话停手");
+    },
     readMessage: async (session, message) => {
       let after: string | undefined;
       for (let count = 0; count < PAGE_LIMIT; count += 1) {

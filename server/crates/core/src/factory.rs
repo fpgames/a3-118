@@ -11,6 +11,8 @@ use crate::{
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
 const AWAY: &str = "那台电脑离线超过 10 分钟";
+const STEP_LIMIT_MS: u64 = 3 * 60 * 60 * 1000;
+const TOO_LONG: &str = "做了 3 小时还没有交结论";
 const ABANDONED: &str = "这个节点不用做了";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,6 +376,14 @@ impl Factory {
             .collect();
         for order in stuck {
             self.orders.overdue(order, AWAY, now_ms);
+        }
+        let too_long: Vec<_> = self
+            .orders()
+            .filter(|order| matches!(order.stage, Stage::Working { since_ms, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
+            .map(|order| order.id)
+            .collect();
+        for order in too_long {
+            self.orders.overdue(order, TOO_LONG, now_ms);
         }
     }
 

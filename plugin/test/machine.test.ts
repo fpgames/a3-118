@@ -23,7 +23,7 @@ class FakeLink implements Link {
 
   readonly state = (): LinkState => this.current;
   readonly answerLimitBytes = (): number => 1_000;
-  readonly next = (waitMs: number): Promise<Heard> => {
+  next = (waitMs: number): Promise<Heard> => {
     this.waits.push(waitMs);
     const works = this.coming.splice(0).map((work) => ({ delivers: false, team: false, ...work }));
     const heard = { works, dropped: this.dropped.splice(0) };
@@ -300,9 +300,32 @@ test("工厂说不用做了，或者重连后不在单子上的，就不再管",
   await steps(1);
   link.dropped.push("r1");
   await steps(1);
+  expect(await cindy.getRun("host-r1")).toMatchObject({ kind: "failed", reason: "停手了" });
+  expect(await cindy.getRun("host-r2")).toEqual({ kind: "working" });
   expect(JSON.stringify(cindy.saved)).toContain("r2");
   expect(JSON.stringify(cindy.saved)).not.toContain("r1");
   link.open = [];
+  await steps(1);
+  expect(cindy.saved).toEqual({ runs: {} });
+});
+
+test("已经交了结论的，不打断它收尾", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.next = () => {
+    machine.settled("r1");
+    return Promise.resolve({ works: [], dropped: [], open: [] });
+  };
+  await steps(1);
+  expect(await cindy.getRun("host-r1")).toEqual({ kind: "working" });
+  expect(cindy.saved).toEqual({ runs: {} });
+});
+
+test("让会话停手时它已经不在了，也照样放下", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.dropped.push("r1");
+  cindy.troubles.push(new CindyError("TASK_NOT_FOUND", "会话被删了", false));
   await steps(1);
   expect(cindy.saved).toEqual({ runs: {} });
 });

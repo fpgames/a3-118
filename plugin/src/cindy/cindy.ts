@@ -31,6 +31,7 @@ export interface Cindy {
   readonly getSession: (id: string) => Promise<Session>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;
   readonly getRun: (hostRun: string) => Promise<HostRun>;
+  readonly cancel: (hostRun: string) => Promise<void>;
   readonly readMessage: (session: string, message: string) => Promise<string>;
   readonly load: () => Promise<unknown>;
   readonly save: (value: Readonly<Record<string, unknown>>) => Promise<void>;

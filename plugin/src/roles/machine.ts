@@ -28,7 +28,7 @@ interface Waiting {
 export interface MachineNeeds {
   readonly cindy: Pick<
     Cindy,
-    "createSession" | "getSession" | "send" | "getRun" | "readMessage" | "load" | "save"
+    "createSession" | "getSession" | "send" | "getRun" | "cancel" | "readMessage" | "load" | "save"
   >;
   readonly link: Link;
   readonly nowMs: () => number;
@@ -74,6 +74,20 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     for (const run of runs) waiting.delete(run);
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
+  };
+
+  const abandon = async (runs: readonly string[]): Promise<void> => {
+    const known = await recall();
+    for (const run of runs) {
+      const note = known.get(run);
+      if (note?.kind !== "asked" || settled.has(run)) continue;
+      try {
+        await cindy.cancel(note.hostRun);
+      } catch (error) {
+        if (!(error instanceof CindyError)) throw error;
+      }
+    }
+    await forget(runs);
   };
 
   const deliver = async (run: string, result: RunResult): Promise<string | undefined> => {
@@ -204,7 +218,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const { works, dropped, open } = await link.next(busy ? BUSY_WAIT_MS : IDLE_WAIT_MS);
       const known = [...waiting.keys(), ...(await recall()).keys()];
       const gone = open === undefined ? [] : known.filter((run) => !open.includes(run));
-      await forget([...dropped, ...gone]);
+      await abandon([...dropped, ...gone]);
       for (const work of works) {
         waiting.set(work.run, { work, sinceMs: waiting.get(work.run)?.sinceMs ?? nowMs() });
       }

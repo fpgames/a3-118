@@ -7,7 +7,15 @@ const unused = () => Promise.reject(new Error("这条用例用不到"));
 const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unused): RawCindy => ({
   fetch,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
-  tasks: { create: unused, get: unused, send: unused, getRun: unused, readMessages: unused, ...tasks },
+  tasks: {
+    create: unused,
+    get: unused,
+    send: unused,
+    getRun: unused,
+    cancel: unused,
+    readMessages: unused,
+    ...tasks,
+  },
 });
 
 test("找回答时会往后翻页，只认最后那条的编号", async () => {

@@ -416,6 +416,20 @@ fn a_machine_that_stays_away_stops_its_orders() {
 }
 
 #[test]
+fn a_step_that_never_ends_is_stopped_and_the_machine_lets_go() {
+    let mut shop = Shop::new("strict");
+    shop.now_ms += 179 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms += MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 做了 3 小时还没有交结论");
+    assert_eq!(shop.dropped.len(), 1);
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "在做 do");
+}
+
+#[test]
 fn pausing_holds_the_next_step_and_cancelling_lets_go() {
     let mut shop = Shop::new("review");
     shop.command(1, Command::Pause).unwrap();
