@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId, MainSession,
-    Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing,
-    Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write,
-    order::brief,
+    Action, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId,
+    MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId,
+    Placing, Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict,
+    Write, order::brief,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -218,6 +218,20 @@ impl Orders {
         Receipt::Applied
     }
 
+    pub fn is_doing(&self, id: OrderId, run: &RunId) -> bool {
+        let stage = self.known.get(&id).map(|order| &order.stage);
+        matches!(stage, Some(Stage::Working { run: current, .. }) if current == run)
+    }
+
+    pub fn pushed(&mut self, id: OrderId, run: &RunId, commits: u32, files: u32, now_ms: u64) {
+        let Ok(order) = self.find(id) else { return };
+        let Stage::Working { step, run: current, .. } = &order.stage else { return };
+        if current == run {
+            let step = step.clone();
+            self.tell(id, now_ms, NewsKind::Pushed { step, commits, files });
+        }
+    }
+
     pub fn check(&self, id: OrderId, run: &RunId, delivery: &Delivery) -> Result<(), Refusal> {
         let order = self.known.get(&id).ok_or(Refusal::UnknownOrder(id))?;
         let Stage::Working { step, run: current, .. } = &order.stage else { return Ok(()) };
@@ -248,7 +262,7 @@ impl Orders {
         id: OrderId,
         run: &RunId,
         delivery: Delivery,
-        files: Vec<File>,
+        (files, code): (Vec<File>, Option<Code>),
         now_ms: u64,
     ) -> Vec<Action> {
         let Ok(order) = self.find(id) else { return Vec::new() };
@@ -270,8 +284,9 @@ impl Orders {
         }
         let number = order.next_number(&step);
         let run = run.clone();
+        let (by, at_ms) = (None, now_ms);
         let attempt =
-            Attempt { step, number, run, verdict, back, by: None, note, checks, files, at_ms: now_ms, used };
+            Attempt { step, number, run, verdict, back, by, note, checks, files, at_ms, used, code };
         self.attempted(id, attempt)
     }
 
@@ -413,6 +428,7 @@ impl Orders {
                 files,
                 at_ms: now_ms,
                 used: None,
+                code: None,
             }
         };
         let attempt = match command {

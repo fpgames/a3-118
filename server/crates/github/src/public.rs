@@ -36,6 +36,10 @@ impl Leak {
     pub fn what(&self) -> &'static str {
         self.what
     }
+
+    pub(crate) fn said(&self) -> String {
+        self.found.as_ref().map_or_else(|| self.what.to_owned(), |found| format!("{} {found}", self.what))
+    }
 }
 
 impl fmt::Display for Leak {
@@ -60,10 +64,16 @@ impl Public {
     }
 }
 
+const HOMES: [&str; 2] = [
+    r"\b[A-Za-z]:(?:\\+|/)Users(?:\\+|/)[\w.-]+",
+    r"(?:^|[^\w./-])(?P<found>/(?:Users|home)/[\w.-]+/[\w.-]*)",
+];
+
 #[derive(Clone)]
 pub struct Screen {
     known: Vec<String>,
     secrets: Vec<Regex>,
+    homes: Vec<Regex>,
     places: Vec<(&'static str, Regex)>,
     machines: Arc<RwLock<Vec<Regex>>>,
 }
@@ -74,6 +84,7 @@ impl Screen {
         let screen = Self {
             known: secrets,
             secrets: SECRETS.iter().map(|text| rule(text)).collect(),
+            homes: HOMES.iter().map(|text| rule(text)).collect(),
             places: PLACES.iter().map(|(what, text)| (*what, rule(text))).collect(),
             machines: Arc::default(),
         };
@@ -99,19 +110,32 @@ impl Screen {
 
     pub(crate) fn pass(&self, text: impl Into<String>) -> Result<Public, Leak> {
         let text = text.into();
+        self.look(&text, self.places.iter().map(|(what, rule)| (*what, rule)))?;
+        Ok(Public(text))
+    }
+
+    pub(crate) fn check_code(&self, line: &str) -> Result<(), Leak> {
+        self.look(line, self.homes.iter().map(|rule| ("本机路径", rule)))
+    }
+
+    fn look<'a>(
+        &self,
+        text: &str,
+        places: impl Iterator<Item = (&'static str, &'a Regex)>,
+    ) -> Result<(), Leak> {
         let known = self.known.iter().any(|secret| text.contains(secret));
-        if known || self.secrets.iter().any(|rule| rule.is_match(&text)) {
+        if known || self.secrets.iter().any(|rule| rule.is_match(text)) {
             return Err(Leak { what: "密钥", found: None });
         }
         let machines = self.machines.read().unwrap_or_else(PoisonError::into_inner);
-        let machines = machines.iter().map(|rule| ("机器名", rule));
-        for (what, rule) in self.places.iter().map(|(what, rule)| (*what, rule)).chain(machines) {
-            if let Some(hit) = rule.captures(&text) {
+        let places: Vec<_> = places.collect();
+        for (what, rule) in places.into_iter().chain(machines.iter().map(|rule| ("机器名", rule))) {
+            if let Some(hit) = rule.captures(text) {
                 let found = hit.name("found").or_else(|| hit.get(0));
                 return Err(Leak { what, found: found.map(|found| found.as_str().to_owned()) });
             }
         }
-        Ok(Public(text))
+        Ok(())
     }
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { AttemptView, EventView, FileView, OrderView } from "../generated/protocol.ts";
 import {
+  amount,
   doorway,
   fileUrl,
   moment,
@@ -81,7 +82,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
       <Banner order={order} repo={repo} ask={ask} />
       <Flow order={order} nowMs={nowMs} chosen={step} choose={setPicked} />
       <div class="columns">
-        <Work key={step} order={order} step={step} />
+        <Work key={step} order={order} step={step} repo={repo} />
         <Side api={api} order={order} heard={heard} nowMs={nowMs} />
       </div>
       {question && (
@@ -188,7 +189,13 @@ function Banner({ order, repo, ask }: BannerProps) {
   }
 }
 
-function Work({ order, step }: { readonly order: OrderView; readonly step: string }) {
+interface WorkProps {
+  readonly order: OrderView;
+  readonly step: string;
+  readonly repo: string;
+}
+
+function Work({ order, step, repo }: WorkProps) {
   const own = order.attempts.filter((attempt) => attempt.step === step).toReversed();
   const reviews = order.attempts.filter((attempt) => attempt.back === step).toReversed();
   const all = [...own, ...reviews];
@@ -223,13 +230,18 @@ function Work({ order, step }: { readonly order: OrderView; readonly step: strin
           ))}
         </div>
       </header>
-      <Handed key={shown.run} attempt={shown} />
+      <Handed key={shown.run} attempt={shown} changes={`${repo}/pull/${order.pull ?? ""}/files`} />
     </section>
   );
 }
 
-function Handed({ attempt }: { readonly attempt: AttemptView }) {
-  const { checks = [], files = [], note, run, used } = attempt;
+interface HandedProps {
+  readonly attempt: AttemptView;
+  readonly changes: string;
+}
+
+function Handed({ attempt, changes }: HandedProps) {
+  const { checks = [], code, files = [], note, run, used } = attempt;
   const seen = files.filter((file) => file.kind === "image" || file.kind === "video");
   const rest = files.filter((file) => !seen.includes(file));
   const [chosen, setChosen] = useState(seen[0]?.number);
@@ -242,6 +254,15 @@ function Handed({ attempt }: { readonly attempt: AttemptView }) {
     <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
       {typeof used === "string" && <p class="hint">用的模型：{used}</p>}
+      {code && (
+        <a class="line" href={changes} target="_blank" rel="noreferrer">
+          <span>
+            看改了什么
+            <small>{amount(code)}</small>
+          </span>
+          <b>去 GitHub</b>
+        </a>
+      )}
       <div>
         {compared && (
           <div class="gallery">

@@ -4,7 +4,7 @@
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
   "whenToUse": "工厂派来的活里写着要交图片、视频、模型、文档，或者要调用 deliver 交结论时",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",
@@ -90,6 +90,21 @@
     {
       "name": "get_files",
       "description": "把前面的节点交的文件下载到你的文件夹里。必须用 ghost_call 调，顶层的 save_dir 填一个已经存在的文件夹的绝对路径。文件来自用户自己的工厂配的存储。只在工厂派来的活里用。",
+      "approval": "auto",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          }
+        },
+        "required": ["run"]
+      }
+    },
+    {
+      "name": "push_code",
+      "description": "把这次的提交交给工厂。必须用 ghost_call 调，顶层的 dir 填 git bundle 打的包的绝对路径。包会发给用户自己填的工厂 Server，查过没有密钥和本机路径以后，由它推到工作仓库里这张订单自己的分支。只在工厂派来的活里用。",
       "approval": "auto",
       "parameters": {
         "type": "object",

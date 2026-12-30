@@ -1,19 +1,34 @@
 use std::sync::Arc;
 
+use a3_core::OrderId;
 use a3_gateway::{CodeCall, CodeSource, Trouble};
-use a3_github::{Heading, Mirror};
+use a3_github::{CodeError, Depot, Heading, Mirror};
 use axum::{body::Body, http::header::CONTENT_TYPE, response::Response};
 use tracing::warn;
 
-pub(crate) fn source(mirror: &Mirror) -> CodeSource {
+pub(crate) fn source(mirror: &Mirror, depot: &Depot) -> CodeSource {
     let name = mirror.name().to_owned();
-    let mirror = mirror.clone();
+    let (mirror, depot) = (mirror.clone(), depot.clone());
     CodeSource {
+        take: Arc::new(move |order, bundle| {
+            let depot = depot.clone();
+            Box::pin(
+                async move { depot.push(order, &bundle).await.map_err(|problem| trouble(order, problem)) },
+            )
+        }),
         name,
         fetch: Arc::new(move |call| {
             let mirror = mirror.clone();
             Box::pin(async move { fetch(mirror, call).await })
         }),
+    }
+}
+
+fn trouble(order: OrderId, problem: CodeError) -> Trouble {
+    warn!(%order, "代码没推上去。{problem}");
+    match problem {
+        CodeError::Refused(reason) => Trouble::BadCode(reason),
+        CodeError::Down(_) | CodeError::Broken(_) => Trouble::GitHub(problem.to_string()),
     }
 }
 

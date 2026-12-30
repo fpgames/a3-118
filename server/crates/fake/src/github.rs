@@ -1,13 +1,14 @@
 use std::{
     collections::BTreeMap,
     future::pending,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
@@ -18,6 +19,8 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{net::TcpListener, sync::Notify};
+
+use crate::code;
 
 pub const REPO: &str = "someone/game";
 pub const TOKEN: &str = "fake-github-token";
@@ -79,6 +82,7 @@ struct Repo {
     page: usize,
     down: bool,
     only_way: Option<&'static str>,
+    code: Option<PathBuf>,
 }
 
 #[derive(Clone, Default)]
@@ -110,7 +114,8 @@ impl GitHub {
         let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
         let routes = Router::new()
             .route("/someone/game.git/info/refs", get(code_branches))
-            .route("/someone/game.git/git-upload-pack", post(code_objects))
+            .route("/someone/game.git/git-upload-pack", post(code_fetched))
+            .route("/someone/game.git/git-receive-pack", post(code_pushed))
             .route("/user", get(user))
             .route("/login/oauth/authorize", get(authorize))
             .route("/login/oauth/access_token", post(pass))
@@ -169,6 +174,10 @@ impl GitHub {
     pub fn put_file(&self, path: &str, text: &str) {
         let mut repo = self.shared.repo();
         repo.branches.get_mut(MAIN).unwrap().insert(path.to_owned(), text.to_owned());
+    }
+
+    pub fn keep_code(&self, folder: PathBuf) {
+        self.shared.repo().code = Some(folder);
     }
 
     pub fn put_pipelines(&self, config: &str, skills: &[&str]) {
@@ -581,6 +590,9 @@ async fn open_branch(State(shared): State<Shared>, Json(body): Json<Value>) -> R
         return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "Reference already exists"));
     }
     let files = repo.committed(&body).ok_or_else(missing)?;
+    if let Some(folder) = &repo.code {
+        code::open_branch(folder, &name, MAIN);
+    }
     repo.branches.insert(name, files);
     Ok(Json(json!({})))
 }
@@ -614,21 +626,19 @@ async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(
     Ok(Json(json!({ "merged": true })))
 }
 
-fn heard(headers: &HeaderMap) -> String {
-    let part =
-        |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or("无").to_owned();
-    format!("协议 {}，压缩 {}", part("git-protocol"), part("content-encoding"))
+async fn code_branches(State(shared): State<Shared>, Query(asked): Asked, headers: HeaderMap) -> Response {
+    let folder = shared.repo().code.clone();
+    code::branches(folder, asked.get("service").map_or("", String::as_str), &headers).await
 }
 
-async fn code_branches(Query(asked): Asked, headers: HeaderMap) -> Response {
-    let kind = "application/x-git-upload-pack-advertisement";
-    let service = asked.get("service").cloned().unwrap_or_default();
-    ([("content-type", kind)], format!("{service} 的分支，{}", heard(&headers))).into_response()
+async fn code_fetched(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    let folder = shared.repo().code.clone();
+    code::objects(folder, "git-upload-pack", &headers, body).await
 }
 
-async fn code_objects(headers: HeaderMap, body: String) -> Response {
-    let kind = "application/x-git-upload-pack-result";
-    ([("content-type", kind)], format!("要的是 {body}，{}", heard(&headers))).into_response()
+async fn code_pushed(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+    let folder = shared.repo().code.clone();
+    code::objects(folder, "git-receive-pack", &headers, body).await
 }
 
 async fn root(state: State<Shared>, asked: Asked, headers: HeaderMap) -> Response {

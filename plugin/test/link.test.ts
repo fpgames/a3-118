@@ -217,6 +217,24 @@ test("会话在等人时说一声，不等了也说一声", async () => {
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/prompt {}`);
 });
 
+test("代码包传到这一次执行的地址，回来的读成交了多少", async () => {
+  const urls: string[] = [];
+  const send =
+    (body: unknown, status = 200) =>
+    (url: string) => {
+      urls.push(url);
+      return Promise.resolve({ kind: "replied", status, body: JSON.stringify(body) } as const);
+    };
+  const code = { commit: "a1", commits: 1, files: 1, added: 1, removed: 0 };
+  expect(await link.code("r1", send(code))).toMatchObject({ ok: false });
+  coming.push(HELLO);
+  await link.next(0);
+  expect(await link.code("r1", send(code))).toEqual({ ok: true, value: code });
+  expect(urls).toEqual([`https://${SERVER}/v1/runs/r1/code`]);
+  const refusal = { code: "bad_code", message: "没有改动" };
+  expect(await link.code("r1", send(refusal, 409))).toEqual({ ok: false, reason: "没有改动" });
+});
+
 test("工厂要看模型时，用它给的编号交回去", async () => {
   coming.push(HELLO + 'event: look\ndata: {"look":"l1"}\n\n');
   expect(await link.next(0)).toMatchObject({ looks: ["l1"] });

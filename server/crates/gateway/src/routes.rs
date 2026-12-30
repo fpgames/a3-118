@@ -8,7 +8,7 @@ use a3_protocol as wire;
 use axum::{
     Json, Router,
     body::Body as Bytes,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
         header::{
@@ -42,6 +42,7 @@ use crate::{
 };
 
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
+const CODE_LIMIT: usize = 52 * 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const LOOK_LIMIT: Duration = Duration::from_secs(25);
 const VERSION_LIMIT: usize = 32;
@@ -86,6 +87,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/work", get(listen))
         .route("/v1/runs/{run}/session", post(attach))
         .route("/v1/runs/{run}/prompt", post(prompted))
+        .route("/v1/runs/{run}/code", post(push).layer(DefaultBodyLimit::max(CODE_LIMIT)))
         .route("/v1/runs/{run}/inputs", post(inputs))
         .route("/v1/runs/{run}/result", post(finish))
         .route("/v1/runs/{run}/files", post(offer))
@@ -436,6 +438,35 @@ async fn prompted(
     let prompt = body?.0.prompt.as_ref().map(convert::prompt).transpose()?;
     let receipt = gate.ask(|reply| Request::Prompted { run, machine, prompt, reply }).await??;
     Ok(Json(convert::receipt(receipt)))
+}
+
+async fn push(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+    mut parts: Multipart,
+) -> Result<Json<wire::Code>, Problem> {
+    let run = RunId::parse(&run)?;
+    let code = gate.code.clone().ok_or(Trouble::NoWorkspace)?;
+    let (mut session, mut bundle) = (None, None);
+    while let Some(part) = parts.next_field().await? {
+        match part.name() {
+            Some("session") => session = Some(SessionId::parse(&part.text().await?)?),
+            Some("code") => bundle = Some(part.bytes().await?),
+            _ => {}
+        }
+    }
+    let (Some(session), Some(bundle)) = (session, bundle) else {
+        return Err(Trouble::BadCode("没有收到代码包".to_owned()).into());
+    };
+    let order = {
+        let (run, machine) = (run.clone(), machine.clone());
+        gate.ask(|reply| Request::MayPush { run, machine, session, reply }).await??
+    };
+    let pushed = (code.take)(order, bundle).await?;
+    let told = pushed.clone();
+    gate.ask(|reply| Request::Pushed { run, machine, code: told, reply }).await??;
+    Ok(Json(convert::code(pushed)))
 }
 
 async fn inputs(

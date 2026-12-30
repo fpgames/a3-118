@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
+    ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
     ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, Prompt, RUN_LIMIT,
     RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write,
@@ -48,6 +48,8 @@ pub struct Run {
     pub state: RunState,
     #[serde(default)]
     pub model: Option<Model>,
+    #[serde(default)]
+    pub code: Option<Code>,
 }
 
 impl RunState {
@@ -67,8 +69,8 @@ impl Run {
     }
 
     pub fn missing(&self) -> Vec<FileKind> {
-        let handed_in: BTreeSet<_> =
-            self.latest().filter(|file| file.stored).map(|file| file.offer.name.kind()).collect();
+        let stored = self.latest().filter(|file| file.stored).map(|file| file.offer.name.kind());
+        let handed_in: BTreeSet<_> = stored.chain(self.code.as_ref().map(|_| FileKind::Code)).collect();
         self.expects.difference(&handed_in).copied().collect()
     }
 }
@@ -105,6 +107,7 @@ pub enum Event {
     Prompted { run: RunId, machine: MachineId, prompt: Option<Prompt> },
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
+    Pushed { run: RunId, machine: MachineId, code: Code },
     Finished { run: RunId, machine: MachineId, outcome: Outcome },
     Configured { config: Result<Config, String>, commit: Option<String> },
     Placed { key: OrderKey, spec: Spec, by: Person, pipeline: PipelineId },
@@ -150,6 +153,8 @@ pub struct Changes {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
+    #[error("这一步没有写要交代码，不用推")]
+    NoCodeHere,
     #[error("没有这台机器：{0}")]
     UnknownMachine(MachineId),
     #[error("已经有一台叫 {0} 的机器了")]
@@ -410,6 +415,7 @@ impl Factory {
             }
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
+            Event::Pushed { run, machine, code } => self.pushed(&run, &machine, code, now_ms),
             Event::Finished { run, machine, outcome } => self.finish(&run, &machine, outcome, now_ms),
             Event::Configured { config, commit } => {
                 (self.config, self.commit) = (Some(config), commit);
@@ -668,6 +674,7 @@ impl Factory {
             asked_at_ms: now_ms,
             state: RunState::Sent,
             model,
+            code: None,
         };
         let send = Action::Send { machine, work: work(&started) };
         self.add(started)?;
@@ -714,6 +721,7 @@ impl Factory {
             asked_at_ms: now_ms,
             state,
             model: None,
+            code: None,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.add(run)?;
@@ -790,6 +798,36 @@ impl Factory {
         Ok(done())
     }
 
+    pub fn may_push(&self, id: &RunId, machine: &MachineId, by: &SessionId) -> Result<OrderId, Refusal> {
+        let run = self.runs.get(id).ok_or_else(|| Refusal::UnknownRun(id.clone()))?;
+        if run.machine != *machine {
+            return Err(Refusal::NotYours(id.clone()));
+        }
+        let order = run.order.ok_or(Refusal::NothingToDeliver)?;
+        if !run.state.is_open() || !self.orders.is_doing(order, id) {
+            return Err(Refusal::AlreadyFinished(id.clone()));
+        }
+        if !run.expects.contains(&FileKind::Code) {
+            return Err(Refusal::NoCodeHere);
+        }
+        if run.session.as_ref() == Some(by) { Ok(order) } else { Err(Refusal::OnlyByMain) }
+    }
+
+    fn pushed(&mut self, id: &RunId, machine: &MachineId, code: Code, now_ms: u64) -> Change {
+        let run = self.open_run(id, machine)?;
+        if run.code.as_ref() == Some(&code) {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        }
+        let (commits, files) = (code.commits, code.files);
+        run.code = Some(code);
+        let order = run.order;
+        self.touched.insert(id.clone());
+        if let Some(order) = order {
+            self.orders.pushed(order, id, commits, files, now_ms);
+        }
+        Ok(done())
+    }
+
     fn finish(&mut self, id: &RunId, machine: &MachineId, outcome: Outcome, now_ms: u64) -> Change {
         let run = self.mine(id, machine)?;
         if !run.state.is_open() {
@@ -798,7 +836,7 @@ impl Factory {
         if let Outcome::Unfit { reason } = outcome {
             return self.unfit(id, machine, &clip(&reason, NOTE_LIMIT), now_ms);
         }
-        let (order, missing) = (run.order, run.missing());
+        let (order, missing, code) = (run.order, run.missing(), run.code.clone());
         let stored: Vec<_> = run.latest().filter(|file| file.stored).cloned().collect();
         let (state, session, delivery) = match outcome {
             Outcome::Answered { .. } if order.is_some() => return Err(Refusal::NotDelivered),
@@ -846,7 +884,7 @@ impl Factory {
         if lost {
             self.orders.lost_session(order);
         }
-        Ok((Receipt::Applied, self.orders.delivered(order, id, delivery, stored, now_ms)))
+        Ok((Receipt::Applied, self.orders.delivered(order, id, delivery, (stored, code), now_ms)))
     }
 }
 

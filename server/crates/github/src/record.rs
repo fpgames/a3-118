@@ -1,6 +1,6 @@
 use a3_core::{
-    Attempt, Check, Checked, Draft, File, NameError, OrderId, OrderKey, Person, PipelineId, Placing, RunId,
-    Spec, SpecError, StepId, Verdict,
+    Attempt, Check, Checked, Code, Draft, File, NameError, OrderId, OrderKey, Person, PipelineId, Placing,
+    RunId, Spec, SpecError, StepId, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +59,8 @@ pub(crate) struct AttemptRecord {
     files: Vec<FileRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<Code>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +151,7 @@ impl AttemptRecord {
             at_ms: attempt.at_ms,
             files: files.map(|file| FileRecord { number: file.number, offer: file.offer.clone() }).collect(),
             used: attempt.used.clone(),
+            code: attempt.code.clone(),
         }
     }
 
@@ -171,6 +174,7 @@ impl AttemptRecord {
             files: files.map(|FileRecord { number, offer }| File { number, offer, stored: true }).collect(),
             at_ms: self.at_ms,
             used: self.used,
+            code: self.code,
         })
     }
 }

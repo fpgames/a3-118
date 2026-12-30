@@ -17,7 +17,7 @@ export type Hello = z.infer<typeof Hello>;
 export const Dropped = z.object({ run: z.string() });
 export type Dropped = z.infer<typeof Dropped>;
 
-export const FileKind = z.enum(["image", "video", "model", "document", "other"]);
+export const FileKind = z.enum(["image", "video", "model", "document", "code", "other"]);
 export type FileKind = z.infer<typeof FileKind>;
 
 export const Engine = z.enum(["claude_code", "codex", "pi", "acp"]);
@@ -178,6 +178,7 @@ export const ErrorCode = z.enum([
   "stopping",
   "already_finished",
   "bad_file",
+  "bad_code",
   "unknown_file",
   "missing_files",
   "no_storage",
@@ -248,6 +249,15 @@ export type Prompt = z.infer<typeof Prompt>;
 
 export const Prompted = z.object({ prompt: Prompt.nullable().optional() });
 export type Prompted = z.infer<typeof Prompted>;
+
+export const Code = z.object({
+  commit: z.string(),
+  commits: z.int().nonnegative(),
+  files: z.int().nonnegative(),
+  added: z.int().nonnegative(),
+  removed: z.int().nonnegative(),
+});
+export type Code = z.infer<typeof Code>;
 
 export const Input = z.object({
   name: z.string(),
@@ -342,6 +352,7 @@ export const AttemptView = z.object({
   files: z.array(FileView).optional(),
   at_ms: z.int().nonnegative(),
   used: z.string().nullable().optional(),
+  code: Code.nullable().optional(),
 });
 export type AttemptView = z.infer<typeof AttemptView>;
 
@@ -388,6 +399,12 @@ export const NewsView = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("asking"), step: z.string() }),
   z.object({ kind: z.literal("prompted"), step: z.string(), what: PromptKind }),
   z.object({ kind: z.literal("answered"), step: z.string() }),
+  z.object({
+    kind: z.literal("pushed"),
+    step: z.string(),
+    commits: z.int().nonnegative(),
+    files: z.int().nonnegative(),
+  }),
   z.object({ kind: z.literal("stopped"), reason: z.string() }),
   z.object({
     kind: z.literal("commanded"),

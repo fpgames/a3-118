@@ -15,6 +15,7 @@ pub enum FileKind {
     Video,
     Model,
     Document,
+    Code,
     Other,
 }
 
@@ -25,6 +26,7 @@ impl fmt::Display for FileKind {
             Self::Video => "视频",
             Self::Model => "模型",
             Self::Document => "文档",
+            Self::Code => "代码",
             Self::Other => "其他文件",
         })
     }

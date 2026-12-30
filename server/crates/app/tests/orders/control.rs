@@ -10,7 +10,7 @@ impl Server {
         self.call_as(&format!("Bearer {}", admin_token()), "", method, path, body).await
     }
 
-    async fn call_as(
+    pub(super) async fn call_as(
         &self,
         bearer: &str,
         cookie: &str,
@@ -519,6 +519,10 @@ impl Line {
         assert_eq!(hello.pointer("/repo/name"), Some(&json!("game")));
         (line, hello.pointer("/repo/path").and_then(Value::as_str).unwrap().to_owned())
     }
+}
+
+pub(super) async fn code_path(server: &Server) -> String {
+    Line::open(server, &machine_token()).await.1
 }
 
 #[tokio::test]

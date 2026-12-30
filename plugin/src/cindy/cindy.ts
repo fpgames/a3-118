@@ -74,6 +74,13 @@ export type Saved =
   | { readonly kind: "saved"; readonly name: string; readonly bytes: number }
   | { readonly kind: "failed"; readonly reason: string };
 
+export interface Upload {
+  readonly url: string;
+  readonly ticket: string;
+  readonly field: string;
+  readonly about: Readonly<Record<string, string>>;
+}
+
 export interface Cindy {
   readonly server: () => Promise<string | null>;
   readonly open: (url: string) => Promise<Opened>;
@@ -81,6 +88,7 @@ export interface Cindy {
   readonly close: (connection: string) => Promise<void>;
   readonly post: (url: string, body: string) => Promise<Reply>;
   readonly saveFile: (call: string, url: string, ticket: string, name: string) => Promise<Saved>;
+  readonly uploadFile: (call: string, upload: Upload) => Promise<Reply>;
   readonly models: (device?: string) => Promise<Listing>;
   readonly preferences: () => Promise<Preferences>;
   readonly hasProject: (project: string) => Promise<boolean>;

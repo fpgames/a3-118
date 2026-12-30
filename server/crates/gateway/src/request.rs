@@ -1,7 +1,7 @@
 use a3_core::{
-    Ask, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model, Offer,
-    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt, Refusal, Run,
-    RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model,
+    Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
+    Refusal, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -33,6 +33,8 @@ pub enum Trouble {
     GitHub(String),
     #[error("{0}")]
     NotPublic(String),
+    #[error("{0}")]
+    BadCode(String),
     #[error("Server 没有配登录")]
     NoLogin,
     #[error("数据库出错了，稍后再试")]
@@ -165,6 +167,18 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         prompt: Option<Prompt>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    MayPush {
+        run: RunId,
+        machine: MachineId,
+        session: SessionId,
+        reply: oneshot::Sender<Result<OrderId, Refusal>>,
+    },
+    Pushed {
+        run: RunId,
+        machine: MachineId,
+        code: Code,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     Inputs {

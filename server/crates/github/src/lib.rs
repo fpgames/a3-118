@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod depot;
 mod door;
 mod mirror;
 mod page;
@@ -12,6 +13,7 @@ mod workspace;
 
 pub use api::GitHubError;
 pub use config::{Config, ConfigError, Settings};
+pub use depot::{CodeError, Depot};
 pub use door::{Door, LoginConfigError, LoginSettings, Role};
 pub use mirror::{Heading, Mirror};
 pub use public::{Leak, Screen};

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     Config, GitHubError,
     api::Api,
+    depot::branch,
     page,
     public::{Public, Screen},
     record::{AttemptRecord, OrderRead, OrderRecord, Record},
@@ -488,7 +489,7 @@ impl Workspace {
     async fn open_pull(&mut self, id: OrderId, title: &str) -> Result<Pull, GitHubError> {
         let home = self.home().await?;
         let OrderId(number) = id;
-        let branch = format!("a3-118/{number}");
+        let branch = branch(id);
         let Home { path, owner, branch: base, .. } = &home;
         let search = format!("{path}/pulls?head={owner}:{branch}&state=all&per_page=100");
         let existing: Vec<PullEntry> = self.api.list(&search).await?;

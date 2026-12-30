@@ -122,6 +122,15 @@ pub struct Check {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Code {
+    pub commit: String,
+    pub commits: u32,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempt {
     pub step: StepId,
     pub number: u32,
@@ -135,6 +144,8 @@ pub struct Attempt {
     pub at_ms: u64,
     #[serde(default)]
     pub used: Option<String>,
+    #[serde(default)]
+    pub code: Option<Code>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,7 +426,9 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     parts.push(format!("怎么算做好：{}", spec.done()));
     parts.push(format!("## 这个节点\n\n「{name}」，第 {number} 次。"));
     parts.push(match skill {
-        Some(Skill { name, text }) => format!("照下面的 Skill（{name}）做：\n\n{}", text.trim()),
+        Some(Skill { name, text }) => {
+            format!("照下面的 Skill（{name}）做，全文就在这里，不用再去找它的文件：\n\n{}", text.trim())
+        }
         None => "把订单从头到尾做完，自己检查过再交。".to_owned(),
     });
     let earlier = earlier(order);

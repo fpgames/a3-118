@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
+import type { Code, HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
 import type { Saved } from "../src/cindy/cindy.ts";
 import type { Answer, Delivery, Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
@@ -24,12 +24,14 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     attach: unused,
     show: unused,
     prompted: unused,
+    code: unused,
     prepared: unused,
   };
 }
 
 let inspected: Inspected = { ok: true };
 let waited: Waited = "nobody";
+let pushing: (run: string, by: string, ticket: string) => Answer<Code> = () => down;
 let saving = (_url: string, _ticket: string, name: string): Saved => ({ kind: "saved", name, bytes: 3 });
 const settled: string[] = [];
 const alive: string[] = [];
@@ -41,6 +43,7 @@ const use = (link: Link, tool: string, args: unknown, session: string | undefine
       save: (url, ticket, name) => Promise.resolve(saving(url, ticket, name)),
       inspect: () => Promise.resolve(inspected),
       wait: () => Promise.resolve(waited),
+      push: (run, by, ticket) => Promise.resolve(pushing(run, by, ticket)),
       settled: (run) => settled.push(run),
       alive: (run) => alive.push(run),
     },
@@ -134,7 +137,8 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   const save = () => Promise.reject(new Error("用不到"));
   const quiet = { settled: () => undefined, alive: () => undefined };
   const wait = () => Promise.resolve("nobody" as const);
-  const nobody = { link, session: undefined, save, inspect, wait, ...quiet };
+  const push = () => Promise.reject(new Error("用不到"));
+  const nobody = { link, session: undefined, save, push, inspect, wait, ...quiet };
   expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
   expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
 });
@@ -189,4 +193,32 @@ test("命令在等人点确认时，不收做不了，别的照收", async () =>
   waited = "nobody";
   expect(await deliver("blocked")).toMatchObject({ ok: true });
   expect(sent).toHaveLength(2);
+});
+
+test("要交代码的活，说清怎么提交、怎么打包，不和文件混在一起", () => {
+  const work = { run: "r1", text: "写", delivers: true, team: false } as const;
+  const both = briefing({ ...work, expects: ["code", "image"] });
+  for (const part of ["git bundle create out/code.bundle HEAD --not --remotes", "push_code", "不要 git push"])
+    expect(both).toContain(part);
+  expect(both).toContain("必须交：图片。");
+  expect(briefing({ ...work, expects: ["code"] })).not.toContain("必须交：");
+  expect(briefing({ ...work, expects: ["image"] })).not.toContain("push_code");
+});
+
+test("把代码包交给工厂，不收就把原因原样告诉会话", async () => {
+  const link = linkWith(down, down);
+  const args = { run: "r1", dir_deposit: { token: "d-1", file_count: 1 } };
+  const asked: unknown[] = [];
+  pushing = (...about) => {
+    asked.push(about);
+    return { ok: true, value: { commit: "a1", commits: 2, files: 3, added: 40, removed: 5 } };
+  };
+  expect(JSON.stringify(await use(link, "push_code", args))).toContain(
+    "2 个提交，3 个文件，加 40 行，减 5 行",
+  );
+  expect(asked).toEqual([["r1", "s-1", "d-1"]]);
+  pushing = () => ({ ok: false, reason: "src/a.rs 第 3 行有密钥" });
+  expect(await use(link, "push_code", args)).toEqual({ ok: false, message: "src/a.rs 第 3 行有密钥" });
+  expect(JSON.stringify(await use(link, "push_code", { run: "r1" }))).toContain("没有收到代码包");
+  expect(asked).toHaveLength(1);
 });

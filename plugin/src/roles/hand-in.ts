@@ -3,6 +3,7 @@ import {
   Check,
   Offer,
   Verdict,
+  type Code,
   type FileKind,
   type HandedIn,
   type Input,
@@ -10,7 +11,7 @@ import {
   type Work,
 } from "../generated/protocol.ts";
 import type { Saved } from "../cindy/cindy.ts";
-import type { Delivery, Link } from "../link/link.ts";
+import type { Answer, Delivery, Link } from "../link/link.ts";
 import type { Inspected, Waited } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
@@ -18,6 +19,7 @@ const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   video: "视频",
   model: "模型",
   document: "文档",
+  code: "代码",
   other: "其他文件",
 };
 
@@ -35,12 +37,16 @@ const Deliver = z.object({
 export type ToolReply =
   { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly message: string };
 
+const Sending = About.extend({ dir_deposit: z.object({ token: z.string() }).optional() });
+
+export type Push = (run: string, session: string, ticket: string) => Promise<Answer<Code>>;
 export type Save = (url: string, ticket: string, name: string) => Promise<Saved>;
 
 export interface ToolNeeds {
   readonly link: Link;
   readonly session: string | undefined;
   readonly save: Save;
+  readonly push: Push;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly wait: (run: string) => Promise<Waited>;
   readonly settled: (run: string) => void;
@@ -50,8 +56,9 @@ export interface ToolNeeds {
 const ONLINE =
   "这些命令要联网。报 Could not resolve host 或连不上，是你的运行环境默认不让联网，不是链接坏了：申请权限再跑同一条命令（Codex 是给命令加上 sandbox_permissions: require_escalated），不要因此说做不了";
 const WHERE =
-  "先在工作目录里建一个 in 文件夹，再用 ghost_call 调一次 get_files，顶层的 save_dir 填这个文件夹的绝对路径。文件会直接存进去，不用自己下载";
+  "先在工作目录里建一个 in 文件夹，里面放一个 .gitignore，内容是一个 *，再用 ghost_call 调一次 get_files，顶层的 save_dir 填这个文件夹的绝对路径。文件会直接存进去，不用自己下载";
 
+const NO_SESSION = "Cindy 没有说是哪个会话在交，需要更新 Cindy";
 const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
   still:
     "你的命令没返回，是在等人点确认，工厂已经叫人了。工作区没有坏，这不算做不了。不要结束，也不要另开命令：接着等那条命令返回，每次等久一点，等到有结果再往下做",
@@ -60,8 +67,18 @@ const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
 
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");
 
+const FOLDER = "里面先放一个 .gitignore，内容是一个 *，这样 git 不会管它";
+
+const committing = (run: string): string => `
+1. 在当前目录里改。只改这件活要改的，照项目自己的规矩跑过检查，再用 git commit 提交。
+2. 不要 git push，你没有权限，由工厂来推。
+3. 建一个 out 文件夹，${FOLDER}。
+4. 打包：git bundle create out/code.bundle HEAD --not --remotes
+5. 用 ghost_call 调 A3-118 插件的 push_code，run 填 ${run}，顶层的 dir 填 out/code.bundle 的绝对路径。
+6. 它不收就照原因改，改完从第 4 步重新来。之后又有新提交，也从第 4 步再来一次。`;
+
 const uploading = (run: string): string => `
-1. 要交的文件都放进当前目录的 out 文件夹，不放中间文件，文件名看得出是什么。
+1. 要交的文件都放进当前目录的 out 文件夹，${FOLDER}。不放中间文件，文件名看得出是什么。
 2. 算出每个文件的字节数和 md5（32 位十六进制）。
 3. 调用 A3-118 插件的 hand_in，run 填 ${run}。
 4. 照它返回的命令逐个上传，把 FILE 换成文件的路径。
@@ -77,7 +94,7 @@ const delivering = (run: string): string => `
 - checks：查过的每一项和结论，passed、failed 或 untested。没查的写 untested 和原因，不能当成通过。
 - pull：任务单里要 PR 说明时才写，写完整的。
 
-它不收就照原因改好再交。还没做完、在等协同时，不用交。命令一直不返回，多半是在等人点确认，工厂会去叫人，接着等，不算做不了。
+它不收就照原因改好再交。还没做完、在等协同时，不用交。命令只读写当前目录里的东西，碰外面的会停下来等人点确认，后面的命令都跟着卡住。命令一直不返回，多半就是在等人点，工厂会去叫人，接着等，不算做不了。
 
 前面的节点交过文件时，这样拿：${WHERE}。run 也填 ${run}。
 
@@ -85,8 +102,10 @@ const delivering = (run: string): string => `
 
 export function briefing({ run, expects, delivers }: Work): string {
   const parts: string[] = [];
-  if (expects !== undefined && expects.length > 0)
-    parts.push(`这件活必须交：${names(expects)}。每样至少一个，做完后这样交：\n${uploading(run)}`);
+  const files = (expects ?? []).filter((kind) => kind !== "code");
+  if (expects?.includes("code") === true) parts.push(`## 怎么交代码\n${committing(run)}`);
+  if (files.length > 0)
+    parts.push(`这件活必须交：${names(files)}。每样至少一个，做完后这样交：\n${uploading(run)}`);
   if (delivers) parts.push(`## 怎么交结论\n${delivering(run)}`);
   return parts.map((part) => `\n\n---\n\n${part}`).join("");
 }
@@ -146,7 +165,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, save, inspect, wait, settled, alive } = needs;
+  const { link, session, save, push, inspect, wait, settled, alive } = needs;
   switch (tool) {
     case "hand_in": {
       const asked = HandIn.safeParse(args);
@@ -175,10 +194,22 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!save_deposit) return { ok: false, message: `前面交了 ${files.length} 个文件。${WHERE}` };
       return fetchAll(save, save_deposit.token, files);
     }
+    case "push_code": {
+      const asked = Sending.safeParse(args);
+      if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
+      if (session === undefined) return { ok: false, message: NO_SESSION };
+      const { run, dir_deposit } = asked.data;
+      if (!dir_deposit) return { ok: false, message: `没有收到代码包。做法是：\n${committing(run)}` };
+      const answer = await push(run, session, dir_deposit.token);
+      if (!answer.ok) return { ok: false, message: answer.reason };
+      const { commits, files, added, removed } = answer.value;
+      const size = `${commits} 个提交，${files} 个文件，加 ${added} 行，减 ${removed} 行`;
+      return { ok: true, result: { pushed: size, note: "推上去了。还没交结论，做完再调用 deliver" } };
+    }
     case "deliver": {
       const asked = Deliver.safeParse(args);
       if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
-      if (session === undefined) return { ok: false, message: "Cindy 没有说是哪个会话在交，需要更新 Cindy" };
+      if (session === undefined) return { ok: false, message: NO_SESSION };
       const { run, ...result } = asked.data;
       const waited = result.verdict === "blocked" ? await wait(run) : "nobody";
       if (waited !== "nobody") return { ok: false, message: HOLD_ON[waited] };

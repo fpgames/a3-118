@@ -377,11 +377,15 @@ fn step(
         },
     };
     let output = outputs(place, fields.get("output"))?;
-    Ok(Step { id, name, back, kind: StepKind::Session { skill, team: place.flag(fields, "team")?, output } })
+    let team = place.flag(fields, "team")?;
+    if team && output.contains(&FileKind::Code) {
+        return place.wrong("协同会话做的步骤不能交代码，代码由主会话交");
+    }
+    Ok(Step { id, name, back, kind: StepKind::Session { skill, team, output } })
 }
 
 fn outputs(place: &Place, value: Option<&Value>) -> Result<BTreeSet<FileKind>, ConfigError> {
-    const ALLOWED: &str = "output 只能写 image、video、model、document，放在 [ ] 里";
+    const ALLOWED: &str = "output 只能写 image、video、model、document、code，放在 [ ] 里";
     match value {
         None => Ok(BTreeSet::new()),
         Some(Value::Array(kinds)) => {
@@ -390,6 +394,7 @@ fn outputs(place: &Place, value: Option<&Value>) -> Result<BTreeSet<FileKind>, C
                 Some("video") => Ok(FileKind::Video),
                 Some("model") => Ok(FileKind::Model),
                 Some("document") => Ok(FileKind::Document),
+                Some("code") => Ok(FileKind::Code),
                 _ => place.wrong(ALLOWED),
             });
             kinds.collect()
@@ -436,7 +441,7 @@ mod tests {
         let text = include_str!("../../../../pipelines/example/.a3-118/config.json");
         let names = Config::skills(text).unwrap();
         let skills = names.into_iter().map(|name| (name, "怎么做".to_owned())).collect();
-        assert_eq!(Config::parse(text, &skills).unwrap().pipelines.len(), 5);
+        assert_eq!(Config::parse(text, &skills).unwrap().pipelines.len(), 6);
     }
 
     #[test]
@@ -493,6 +498,7 @@ mod tests {
             (&with(r#"{"id":"a","skill":"paint"}"#), "找不到 Skill paint"),
             (&with(r#"{"id":"a","team":"yes"}"#), "team 只能写 true 或 false"),
             (&with(r#"{"id":"a","output":["png"]}"#), "output 只能写"),
+            (&with(r#"{"id":"a"},{"id":"b","team":true,"output":["code"]}"#), "代码由主会话交"),
             (&with(r#"{"id":"a","skills":["do"]}"#), "不认识 skills"),
         ];
         for (text, problem) in cases {

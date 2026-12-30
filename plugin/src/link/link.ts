@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { Cindy } from "../cindy/cindy.ts";
+import type { Cindy, Reply } from "../cindy/cindy.ts";
 import {
+  Code,
   Dropped,
   HandedIn,
   Hello,
@@ -48,6 +49,7 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
+  readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Code>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (state: ProjectState) => Promise<boolean>;
 }
@@ -68,6 +70,7 @@ interface Line {
   readonly heardAtMs: number;
 }
 
+const OFFLINE = { ok: false, reason: "现在连不上 Server，过一会儿再试" } as const;
 const SILENCE_MS = 45_000;
 const NAP_MS = 2_000;
 const FIRST_RETRY_MS = 1_000;
@@ -170,8 +173,11 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     body: unknown,
     shape: T,
   ): Promise<Answer<z.infer<T>>> => {
-    if (state.kind !== "online") return { ok: false, reason: "现在连不上 Server，过一会儿再试" };
-    const reply = await cindy.post(`https://${state.server}/v1/${path}`, JSON.stringify(body));
+    if (state.kind !== "online") return OFFLINE;
+    return understood(await cindy.post(`https://${state.server}/v1/${path}`, JSON.stringify(body)), shape);
+  };
+
+  const understood = <T extends z.ZodType>(reply: Reply, shape: T): Answer<z.infer<T>> => {
     if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
     const failure = Complaint.safeParse(json(reply.body));
@@ -228,6 +234,10 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     inputs: (run) => ask(`runs/${encodeURIComponent(run)}/inputs`, {}, Inputs),
     attach: async (run, session) =>
       (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+    code: async (run, send) => {
+      if (state.kind !== "online") return OFFLINE;
+      return understood(await send(`https://${state.server}/v1/runs/${encodeURIComponent(run)}/code`), Code);
+    },
     prompted: async (run, prompt) => {
       const body = prompt === undefined ? {} : { prompt };
       return (await ask(`runs/${encodeURIComponent(run)}/prompt`, body, ResultReply)).ok;

@@ -54,6 +54,7 @@ fn run(number: u64, state: RunState) -> Run {
         asked_at_ms: number,
         state,
         model: None,
+        code: None,
     }
 }
 

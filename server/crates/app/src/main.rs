@@ -1,4 +1,5 @@
 use std::{
+    env,
     io::{Write, stdout},
     net::SocketAddr,
     path::PathBuf,
@@ -9,7 +10,9 @@ use std::{
 use a3_app::{Client, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config as GitHubConfig, Door, LoginSettings, Mirror, Settings as GitHubSettings, Workspace};
+use a3_github::{
+    Config as GitHubConfig, Depot, Door, LoginSettings, Mirror, Settings as GitHubSettings, Workspace,
+};
 use a3_protocol::{
     AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
     PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
@@ -122,6 +125,8 @@ struct Serve {
     login: Login,
     #[arg(long, env = "A3_DATABASE_URL", default_value = "", hide_env_values = true)]
     database_url: String,
+    #[arg(long, env = "A3_CODE_DIR", help = "推代码时放工作仓库的目录，丢了会重新拉")]
+    code_dir: Option<PathBuf>,
     #[arg(long, env = "A3_WEB", help = "界面的文件在哪个目录")]
     web: Option<PathBuf>,
 }
@@ -291,12 +296,16 @@ async fn main() -> ExitCode {
 async fn start(command: Command) -> Result<(), Failure> {
     match command {
         Command::Serve(settings) => {
-            let Serve { listen, admin_token, machines, files, github, login, database_url, web } = *settings;
+            let Serve { listen, admin_token, machines, files, github, login, database_url, code_dir, web } =
+                *settings;
             let access = Access::parse(&admin_token, &machines)?;
             let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
             let door = login.door(github.as_ref())?;
             let mirror = github.as_ref().map(Mirror::new).transpose()?;
-            let workspace = github.map(Workspace::new).transpose()?;
+            let workspace = github.clone().map(Workspace::new).transpose()?;
+            let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
+            let depot = github.zip(workspace.as_ref());
+            let depot = depot.map(|(config, workspace)| Depot::new(&config, workspace.screen(), code_dir));
             let storage = files.storage()?;
             let store = if database_url.is_empty() { None } else { Some(Store::open(&database_url).await?) };
             let listener = TcpListener::bind(listen).await?;
@@ -309,7 +318,7 @@ async fn start(command: Command) -> Result<(), Failure> {
                 database = store.is_some(),
                 "Server 启动了"
             );
-            let tools = Tools { storage, workspace, door, store, mirror };
+            let tools = Tools { storage, workspace, door, store, mirror, depot };
             serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
             info!("Server 停下了");
             Ok(())

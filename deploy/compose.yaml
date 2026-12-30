@@ -24,11 +24,16 @@ services:
       A3_FILES_LINK_MINUTES: ${A3_FILES_LINK_MINUTES:-15}
     ports:
       - "127.0.0.1:8118:8118"
+    volumes:
+      - code:/var/lib/a3-118
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
+    mem_limit: 512m
     pids_limit: 256
     logging:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }
+
+volumes:
+  code:

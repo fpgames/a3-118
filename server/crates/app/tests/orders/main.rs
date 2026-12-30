@@ -1,9 +1,11 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
+mod code;
 mod control;
 
 use std::{
     collections::BTreeSet,
+    env,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -14,7 +16,7 @@ use std::{
 use a3_app::{Client, Pace, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_fake::{Database, Fault, GitHub, LOGIN, Machine, REPO, Script, TOKEN, delivered};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config, Door, LoginSettings, Mirror, Settings, Workspace};
+use a3_github::{Config, Depot, Door, LoginSettings, Mirror, Settings, Workspace};
 use a3_protocol::{Command, CommandKind, CommandOrder, NewsView, OrderState, OrderView, PlaceOrder};
 use a3_store::Store;
 use futures_util::StreamExt;
@@ -33,6 +35,7 @@ const PIPELINES: &str = r#"{"pipelines":{
         {"id":"do","name":"做","skill":"do"},
         {"id":"check","name":"检查","skill":"review","team":true,"back":"do"}]},
     "one":{"steps":[{"id":"do"}]},
+    "write":{"steps":[{"id":"do","name":"写代码","output":["code"]}]},
     "poster":{"steps":[{"id":"sketch"},{"id":"pick","name":"你挑一张","human":true,"back":"sketch"},{"id":"paint"}]}}}"#;
 
 fn machine_token() -> String {
@@ -89,7 +92,10 @@ impl<'a> Opening<'a> {
             LoginSettings { address: url.clone(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
         let door = Some(Door::new(&config, login).unwrap());
         let mirror = Some(Mirror::new(&config).unwrap());
-        let workspace = Some(Workspace::new(config).unwrap());
+        let workspace = Workspace::new(config.clone()).unwrap();
+        let code = env::temp_dir().join(format!("a3-118-code-{}", new_order_key()));
+        let depot = Some(Depot::new(&config, workspace.screen(), code));
+        let workspace = Some(workspace);
         let store = match self.database {
             Some(database) => Some(Store::open(&database.url).await.unwrap()),
             None => None,
@@ -105,7 +111,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, workspace, door, store, mirror };
+        let tools = Tools { storage: None, workspace, door, store, mirror, depot };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {

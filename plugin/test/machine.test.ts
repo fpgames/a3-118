@@ -66,6 +66,7 @@ class FakeLink implements Link {
     const failed = ["failed", "unfit"].includes(result.kind) && this.delivery.kind === "incomplete";
     return Promise.resolve(failed ? { kind: "taken" } : this.delivery);
   };
+  readonly code = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly offer = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly check = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly inputs = (): Promise<never> => Promise.reject(new Error("这里用不到"));

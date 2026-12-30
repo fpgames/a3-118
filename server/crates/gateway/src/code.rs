@@ -1,7 +1,8 @@
 use std::{fmt, sync::Arc};
 
+use a3_core::{Code, OrderId};
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     http::{HeaderMap, header::CONTENT_ENCODING},
     response::Response,
 };
@@ -20,12 +21,14 @@ pub struct CodeCall {
     pub wanted: Option<Body>,
 }
 
+type Take = dyn Fn(OrderId, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
 type Fetch = dyn Fn(CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> + Send + Sync;
 
 #[derive(Clone)]
 pub struct CodeSource {
     pub name: String,
     pub fetch: Arc<Fetch>,
+    pub take: Arc<Take>,
 }
 
 impl fmt::Debug for CodeSource {

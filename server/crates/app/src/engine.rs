@@ -4,15 +4,15 @@ use std::{
 };
 
 use a3_core::{
-    Action, Ask, Command, CommandKey, Event, Factory, File, MachineId, Offer, Order, OrderId, OrderKey,
-    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, Spec, Stage, Write,
+    Action, Ask, Command, CommandKey, Event, Factory, File, FileKind, MachineId, Offer, Order, OrderId,
+    OrderKey, Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, Spec, Stage, Write,
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
     Access, Arrange, Bench, Call, Doing, Following, HandedIn, InputLink, Keys, Link, Listening, Request,
     Shopfront, Shown, Standing, Station, Ticket, Trouble, Upload, fingerprint,
 };
-use a3_github::{Door, GitHubError, Mirror, Role, Workspace};
+use a3_github::{Depot, Door, GitHubError, Mirror, Role, Workspace};
 use a3_protocol::Catalog;
 use a3_store::{Batch, Saved, Store, StoreError};
 use tokio::{
@@ -58,6 +58,7 @@ pub struct Tools {
     pub door: Option<Door>,
     pub store: Option<Store>,
     pub mirror: Option<Mirror>,
+    pub depot: Option<Depot>,
 }
 
 pub struct Engine {
@@ -82,7 +83,7 @@ pub struct Engine {
 
 impl Engine {
     pub async fn open(access: &Access, world: World, tools: Tools) -> Result<Self, StoreError> {
-        let Tools { storage, workspace, door, mut store, mirror: _ } = tools;
+        let Tools { storage, workspace, door, mut store, mirror: _, depot: _ } = tools;
         let (mut saved, mut recent) = (Saved::default(), Vec::new());
         let keys = access.keys();
         let mut factory = Factory::new(access.machines().filter(|_| store.is_none()).cloned());
@@ -169,6 +170,13 @@ impl Engine {
             }
             Request::Prompted { run, machine, prompt, reply } => {
                 answer(reply, self.apply(Event::Prompted { run, machine, prompt }).await);
+            }
+            Request::MayPush { run, machine, session, reply } => {
+                answer(reply, self.factory.may_push(&run, &machine, &session));
+            }
+            Request::Pushed { run, machine, code, reply } => {
+                info!(%run, commits = code.commits, files = code.files, "推了代码");
+                answer(reply, self.apply(Event::Pushed { run, machine, code }).await);
             }
             Request::Inputs { run, machine, reply } => answer(reply, self.inputs(&run, &machine)),
             Request::Offer { run, machine, offers, reply } => {
@@ -438,7 +446,7 @@ impl Engine {
         let config = self.factory.config().and_then(|config| config.as_ref().ok());
         let steps = config.and_then(|config| config.find(pipeline)).map(|pipeline| pipeline.steps.as_slice());
         steps.unwrap_or_default().iter().any(|step| match &step.kind {
-            a3_core::StepKind::Session { output, .. } => !output.is_empty(),
+            a3_core::StepKind::Session { output, .. } => output.iter().any(|kind| *kind != FileKind::Code),
             a3_core::StepKind::Human => false,
         })
     }
@@ -599,7 +607,8 @@ impl Engine {
     fn handed_in(&self, run: RunId) -> Result<HandedIn, Trouble> {
         let found = self.factory.run(&run).ok_or(Refusal::UnknownRun(run))?;
         let absent = found.latest().filter(|file| !file.stored).map(|file| file.offer.name.clone());
-        Ok(HandedIn { absent: absent.collect(), missing: found.missing() })
+        let missing = found.missing().into_iter().filter(|kind| *kind != FileKind::Code);
+        Ok(HandedIn { absent: absent.collect(), missing: missing.collect() })
     }
 
     fn link(&mut self, run: &RunId, number: u32) -> Result<Link, Trouble> {
