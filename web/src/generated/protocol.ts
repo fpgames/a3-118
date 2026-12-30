@@ -2,11 +2,15 @@ import { z } from "zod";
 
 export const PROTOCOL = 3;
 
+export const RepoLink = z.object({ name: z.string(), path: z.string() });
+export type RepoLink = z.infer<typeof RepoLink>;
+
 export const Hello = z.object({
   protocol: z.int().nonnegative(),
   machine: z.string(),
   answer_limit_bytes: z.int().nonnegative(),
   open: z.array(z.string()),
+  repo: RepoLink.nullable().optional(),
 });
 export type Hello = z.infer<typeof Hello>;
 
@@ -43,6 +47,7 @@ export const Work = z.object({
   delivers: z.boolean(),
   team: z.boolean(),
   model: Model.nullable().optional(),
+  branch: z.string().nullable().optional(),
 });
 export type Work = z.infer<typeof Work>;
 
@@ -124,6 +129,13 @@ export const RunView = z.object({
 });
 export type RunView = z.infer<typeof RunView>;
 
+export const ProjectState = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("preparing") }),
+  z.object({ kind: z.literal("ready") }),
+  z.object({ kind: z.literal("broken"), reason: z.string() }),
+]);
+export type ProjectState = z.infer<typeof ProjectState>;
+
 export const Tuning = z.object({
   enabled: z.boolean(),
   slots: z.int().nonnegative(),
@@ -145,6 +157,7 @@ export const MachineView = z.object({
   online: z.boolean(),
   version: z.string().nullable().optional(),
   seen_at_ms: z.int().nonnegative().nullable().optional(),
+  project: ProjectState.nullable().optional(),
   tuning: Tuning,
   doing: z.array(Doing),
 });
@@ -277,7 +290,7 @@ export const PipelineView = z.object({
 });
 export type PipelineView = z.infer<typeof PipelineView>;
 
-export const Wait = z.enum(["no_machine", "not_taken", "paused", "away", "busy"]);
+export const Wait = z.enum(["no_machine", "not_taken", "paused", "away", "unready", "busy"]);
 export type Wait = z.infer<typeof Wait>;
 
 export const OrderState = z.discriminatedUnion("kind", [

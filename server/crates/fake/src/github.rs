@@ -109,6 +109,8 @@ impl GitHub {
         let repo = Repo { branches: main, page: 100, ..Repo::default() };
         let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
         let routes = Router::new()
+            .route("/someone/game.git/info/refs", get(code_branches))
+            .route("/someone/game.git/git-upload-pack", post(code_objects))
             .route("/user", get(user))
             .route("/login/oauth/authorize", get(authorize))
             .route("/login/oauth/access_token", post(pass))
@@ -354,7 +356,13 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
     if visiting || request.uri().path().starts_with("/login/") {
         return next.run(request).await;
     }
-    if bearer != format!("Bearer {TOKEN}") {
+    let code = format!("Basic {}", BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}")));
+    let allowed = if request.uri().path().starts_with("/someone/game.git/") {
+        bearer == code
+    } else {
+        bearer == format!("Bearer {TOKEN}")
+    };
+    if !allowed {
         return refuse(StatusCode::UNAUTHORIZED, "Bad credentials");
     }
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
@@ -604,6 +612,23 @@ async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(
     }
     repo.merge(number);
     Ok(Json(json!({ "merged": true })))
+}
+
+fn heard(headers: &HeaderMap) -> String {
+    let part =
+        |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).unwrap_or("无").to_owned();
+    format!("协议 {}，压缩 {}", part("git-protocol"), part("content-encoding"))
+}
+
+async fn code_branches(Query(asked): Asked, headers: HeaderMap) -> Response {
+    let kind = "application/x-git-upload-pack-advertisement";
+    let service = asked.get("service").cloned().unwrap_or_default();
+    ([("content-type", kind)], format!("{service} 的分支，{}", heard(&headers))).into_response()
+}
+
+async fn code_objects(headers: HeaderMap, body: String) -> Response {
+    let kind = "application/x-git-upload-pack-result";
+    ([("content-type", kind)], format!("要的是 {body}，{}", heard(&headers))).into_response()
 }
 
 async fn root(state: State<Shared>, asked: Asked, headers: HeaderMap) -> Response {

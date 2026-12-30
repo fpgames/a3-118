@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
-    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, RUN_LIMIT, RunId, SessionId,
-    Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, orders::Orders,
+    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, RUN_LIMIT, RunId,
+    SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -81,6 +81,7 @@ pub struct Work {
     pub delivers: bool,
     pub team: bool,
     pub model: Option<Model>,
+    pub order: Option<OrderId>,
 }
 
 pub type StepKey = (PipelineId, StepId);
@@ -114,6 +115,7 @@ pub enum Event {
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
+    Prepared { machine: MachineId, project: Project },
     Joined { machine: MachineId },
     Tuned { machine: MachineId, tuning: Tuning },
     Left { machine: MachineId },
@@ -226,6 +228,7 @@ type Change = Result<(Receipt, Vec<Action>), Refusal>;
 pub struct Factory {
     machines: BTreeMap<MachineId, Machine>,
     models: BTreeMap<StepKey, Model>,
+    projects: Option<BTreeMap<MachineId, Project>>,
     online: BTreeSet<MachineId>,
     away_since: BTreeMap<MachineId, u64>,
     config: Option<Result<Config, String>>,
@@ -252,6 +255,7 @@ impl Factory {
         Self {
             machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
             models: BTreeMap::new(),
+            projects: None,
             online: BTreeSet::new(),
             away_since: BTreeMap::new(),
             config: None,
@@ -263,6 +267,18 @@ impl Factory {
             retuned: BTreeSet::new(),
             rechosen: BTreeSet::new(),
         }
+    }
+
+    pub fn needs_the_project(&mut self) {
+        self.projects = Some(BTreeMap::new());
+    }
+
+    pub fn project(&self, machine: &MachineId) -> Option<&Project> {
+        self.projects.as_ref()?.get(machine)
+    }
+
+    fn is_ready(&self, machine: &MachineId) -> bool {
+        self.projects.is_none() || self.project(machine) == Some(&Project::Ready)
     }
 
     pub fn restore(&mut self, kept: Kept, now_ms: u64) -> Vec<Action> {
@@ -368,6 +384,9 @@ impl Factory {
             Event::Connected { machine, version } => self.connect(machine, version),
             Event::Disconnected { machine } => {
                 self.online.remove(&machine);
+                if let Some(projects) = &mut self.projects {
+                    projects.remove(&machine);
+                }
                 if let Some(known) = self.machines.get_mut(&machine) {
                     known.seen_at_ms = Some(now_ms);
                     self.retuned.insert(machine.clone());
@@ -402,6 +421,16 @@ impl Factory {
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
             Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
+            Event::Prepared { machine, project } => {
+                if !self.machines.contains_key(&machine) {
+                    return Err(Refusal::UnknownMachine(machine));
+                }
+                if let Some(projects) = &mut self.projects {
+                    projects.insert(machine.clone(), project);
+                    self.retuned.insert(machine);
+                }
+                Ok(done())
+            }
             Event::Joined { machine } => self.join(machine, now_ms),
             Event::Tuned { machine, tuning } => self.tune(machine, tuning),
             Event::Left { machine } => self.leave(machine),
@@ -543,6 +572,7 @@ impl Factory {
             ready
                 && suits(machine, order)
                 && self.online.contains(&machine.id)
+                && self.is_ready(&machine.id)
                 && taken(&machine.id) < machine.tuning.slots
         });
         free.map(|machine| &machine.id).min_by_key(|machine| taken(machine)).cloned()
@@ -563,8 +593,12 @@ impl Factory {
         if suitable.is_empty() {
             return Some(Wait::Paused);
         }
-        let online = suitable.iter().any(|machine| self.online.contains(&machine.id));
-        Some(if online { Wait::Busy } else { Wait::Away })
+        suitable.retain(|machine| self.online.contains(&machine.id));
+        if suitable.is_empty() {
+            return Some(Wait::Away);
+        }
+        let ready = suitable.iter().any(|machine| self.is_ready(&machine.id));
+        Some(if ready { Wait::Busy } else { Wait::Unready })
     }
 
     fn unfit(&mut self, id: &RunId, machine: &MachineId, reason: &str, now_ms: u64) -> Change {
@@ -848,6 +882,7 @@ fn work(run: &Run) -> Work {
         delivers: run.order.is_some(),
         team: run.team,
         model: run.model.clone(),
+        order: run.order,
     }
 }
 

@@ -1,8 +1,8 @@
 use a3_core::{
     Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast, File,
     FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
-    PipelineId, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId, StepKind,
-    Tuning, Verdict, Wait, Work,
+    PipelineId, Project, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId,
+    StepKind, Tuning, Verdict, Wait, Work,
 };
 use a3_protocol as wire;
 
@@ -17,6 +17,7 @@ pub(crate) fn work(work: Work) -> wire::Work {
         delivers: work.delivers,
         team: work.team,
         model: work.model.map(model),
+        branch: work.order.map(|OrderId(order)| format!("a3-118/{order}")),
     }
 }
 
@@ -204,6 +205,7 @@ fn waiting(wait: Wait) -> wire::Wait {
         Wait::NotTaken => wire::Wait::NotTaken,
         Wait::Paused => wire::Wait::Paused,
         Wait::Away => wire::Wait::Away,
+        Wait::Unready => wire::Wait::Unready,
         Wait::Busy => wire::Wait::Busy,
     }
 }
@@ -420,7 +422,23 @@ pub(crate) fn run(run: Run) -> wire::RunView {
     }
 }
 
-pub(crate) fn machine(Station { machine, online, doing }: Station) -> wire::MachineView {
+pub(crate) fn prepared(state: wire::ProjectState) -> Project {
+    match state {
+        wire::ProjectState::Preparing => Project::Preparing,
+        wire::ProjectState::Ready => Project::Ready,
+        wire::ProjectState::Broken { reason } => Project::Broken { reason },
+    }
+}
+
+fn project(project: Project) -> wire::ProjectState {
+    match project {
+        Project::Preparing => wire::ProjectState::Preparing,
+        Project::Ready => wire::ProjectState::Ready,
+        Project::Broken { reason } => wire::ProjectState::Broken { reason },
+    }
+}
+
+pub(crate) fn machine(Station { machine, online, project: state, doing }: Station) -> wire::MachineView {
     let Tuning { enabled, slots, pipelines, model: usual } = machine.tuning;
     let pipelines = pipelines.map(|only| only.iter().map(ToString::to_string).collect());
     let doing = doing.into_iter().map(|doing| {
@@ -432,6 +450,7 @@ pub(crate) fn machine(Station { machine, online, doing }: Station) -> wire::Mach
         online,
         version: machine.version,
         seen_at_ms: machine.seen_at_ms,
+        project: state.map(project),
         tuning: wire::Tuning { enabled, slots, pipelines, model: usual.map(model) },
         doing: doing.collect(),
     }

@@ -26,6 +26,8 @@ export interface RawCindy {
     readonly setModel: Call;
     readonly getTeam: Call;
   };
+  readonly targets: { readonly send: Call; readonly resolve: Call };
+  readonly host: { readonly call: (server: string, tool: string, args: Request) => Promise<unknown> };
 }
 
 export interface RawHost extends RawCindy {
@@ -80,6 +82,20 @@ const Team = z.object({
     }),
   ),
 });
+const Greeted = z.object({ taskId: z.string() });
+const Made = z.object({ project_path: z.string() });
+const Projects = z.object({
+  projects: z.array(
+    z.object({
+      working_dir: z.string(),
+      alias: z.string().nullish(),
+      hidden: z.boolean().catch(false),
+      exists: z.boolean().catch(true),
+    }),
+  ),
+});
+const Told = z.object({ content: z.array(z.object({ text: z.string() })) });
+const Refused = z.object({ ok: z.literal(false), data: z.object({ hint: z.string() }) });
 const Optional = z.string().nullish().catch(undefined);
 const Listed = z.object({
   id: z.string(),
@@ -137,6 +153,7 @@ const Block = z.object({ type: z.literal("text"), text: z.string() });
 
 const WORTH_ANOTHER_TRY = new Set(["TASK_BUSY", "HOST_NOT_READY"]);
 const LOOK_LIMIT_MS = 10_000;
+const GREETING = "这是工厂开的会话，活马上发过来。先什么都不用做，只回一个字：好";
 const REASON_LIMIT = 600;
 const ENGINES: Readonly<Record<string, Engine>> = {
   "claude-code": "claude_code",
@@ -190,8 +207,37 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       return listing(await inTime(look(sameOrigin, `/agent-models${query}`)));
     },
     preferences: async () => preferences(await inTime(look(sameOrigin, "/model-preferences"))),
-    createSession: async (requestKey, title, model) => {
+    hasProject: async (project) => {
+      const target = { kind: "project", id: project };
+      try {
+        await ask(raw.targets.resolve, { target }, z.unknown(), "找项目");
+        return true;
+      } catch (error) {
+        if (error instanceof CindyError && error.code === "TARGET_UNAVAILABLE") return false;
+        throw error;
+      }
+    },
+    cloneProject: async (url, name) => {
+      const { projects } = await helper(raw, "list_projects", {}, Projects, "看项目");
+      const made = projects.find((one) => one.alias === name && one.exists && !one.hidden);
+      if (made) return made.working_dir;
+      const request = { repository_url: url, name };
+      return (await helper(raw, "create_project", request, Made, "拉项目")).project_path;
+    },
+    hideProject: async (project) => {
+      await helper(raw, "remove_project", { working_dir: project }, z.unknown(), "移走旧项目");
+    },
+    createSession: async (requestKey, title, model, place) => {
       const route = model === undefined ? {} : { route: routeOf(model) };
+      if (place) {
+        const target = { kind: "project", id: place.project };
+        const apart = { useWorktree: true, baseRef: `origin/${place.branch}` };
+        const greeting = { requestKey, title, text: GREETING, permissionMode: "auto" };
+        const request = { target, ...greeting, ...apart, ...route };
+        const { taskId } = await ask(raw.targets.send, request, Greeted, "在项目里开会话");
+        const task = await ask(raw.tasks.get, { taskId }, Task, "找会话");
+        return { id: task.taskId, revision: task.revision };
+      }
       const request = { requestKey, title, isolatedWorkspace: true, permissionMode: "auto", ...route };
       const task = await ask(raw.tasks.create, request, Task, "开会话");
       return { id: task.taskId, revision: task.revision };
@@ -248,6 +294,26 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       if (!response.ok) throw new Error(`记录没有存下来，状态 ${response.status}`);
     },
   };
+}
+
+async function helper<T extends z.ZodType>(
+  raw: RawCindy,
+  tool: string,
+  args: Request,
+  shape: T,
+  doing: string,
+): Promise<z.infer<T>> {
+  const call = (request: Request) => raw.host.call("cindy_helper", tool, request);
+  const { content } = await ask(call, args, Told, doing);
+  let answer: unknown;
+  try {
+    answer = JSON.parse(content.map(({ text }) => text).join(""));
+  } catch {
+    throw new CindyError("UNREADABLE", `${doing}时读不懂 Cindy 的回答`, false);
+  }
+  const refused = Refused.safeParse(answer);
+  if (refused.success) throw new CindyError("REFUSED", `${doing}失败：${refused.data.data.hint}`, true);
+  return understand(shape, answer, doing);
 }
 
 async function look(sameOrigin: SameOrigin, path: string): Promise<unknown> {

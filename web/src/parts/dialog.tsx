@@ -4,11 +4,12 @@ import { useEffect, useRef } from "preact/hooks";
 interface DialogProps {
   readonly title: string;
   readonly danger?: boolean;
+  readonly wide?: boolean;
   readonly onClose: () => void;
   readonly children: ComponentChildren;
 }
 
-export function Dialog({ title, danger = false, onClose, children }: DialogProps) {
+export function Dialog({ title, danger = false, wide = false, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -20,7 +21,7 @@ export function Dialog({ title, danger = false, onClose, children }: DialogProps
   return (
     <dialog
       ref={ref}
-      class={danger ? "danger" : ""}
+      class={`${danger ? "danger" : ""} ${wide ? "wide" : ""}`}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();

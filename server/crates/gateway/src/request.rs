@@ -1,7 +1,7 @@
 use a3_core::{
     Ask, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model, Offer,
-    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Proposal, Receipt, Refusal, Run, RunId, SessionId,
-    Spec, StepId, StepKey, Tuning, Wait, Work,
+    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Proposal, Receipt, Refusal, Run, RunId,
+    SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -127,6 +127,7 @@ pub struct Doing {
 pub struct Station {
     pub machine: Machine,
     pub online: bool,
+    pub project: Option<Project>,
     pub doing: Vec<Doing>,
 }
 
@@ -147,6 +148,7 @@ pub enum Arrange {
     Leave { machine: MachineId, reply: oneshot::Sender<Result<Receipt, Refusal>> },
     Choose { step: StepKey, model: Option<Model>, reply: oneshot::Sender<Result<Receipt, Refusal>> },
     Look { machine: MachineId, reply: oneshot::Sender<Result<Catalog, Trouble>> },
+    Prepared { machine: MachineId, project: Project, reply: oneshot::Sender<Result<Receipt, Refusal>> },
     Looked { machine: MachineId, look: String, catalog: Catalog, reply: oneshot::Sender<Receipt> },
 }
 

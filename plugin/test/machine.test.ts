@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
-import type { Catalog, RunResult, Work } from "../src/generated/protocol.ts";
+import type { Catalog, ProjectState, RunResult, Work } from "../src/generated/protocol.ts";
 import type { Delivery, Heard, Link, LinkState } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
 import { FakeCindy, entry, model, open } from "./fake-cindy.ts";
@@ -16,6 +16,8 @@ class FakeLink implements Link {
   readonly dropped: string[] = [];
   readonly looks: string[] = [];
   readonly shown: [string, Catalog][] = [];
+  readonly states: ProjectState[] = [];
+  repo: { url: string; name: string } | undefined;
   open: readonly string[] | undefined;
   canAttach = true;
   readonly results: [string, RunResult][] = [];
@@ -31,7 +33,10 @@ class FakeLink implements Link {
     const heard = { works, dropped: this.dropped.splice(0), looks: this.looks.splice(0) };
     const open = this.open;
     this.open = undefined;
-    return Promise.resolve(open === undefined ? heard : { ...heard, open });
+    const repo = this.repo;
+    this.repo = undefined;
+    const place = repo === undefined ? {} : { repo };
+    return Promise.resolve({ ...heard, ...place, ...(open === undefined ? {} : { open }) });
   };
   readonly attach = (run: string, session: string): Promise<boolean> => {
     if (this.canAttach) this.attached.push(`${run} ${session}`);
@@ -39,6 +44,10 @@ class FakeLink implements Link {
   };
   readonly show = (look: string, catalog: Catalog): Promise<boolean> => {
     this.shown.push([look, catalog]);
+    return Promise.resolve(true);
+  };
+  readonly prepared = (state: ProjectState): Promise<boolean> => {
+    this.states.push(state);
     return Promise.resolve(true);
   };
   readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
@@ -501,4 +510,77 @@ test("模型太多时只去掉说明和藏起来的，不会发不出去", async
   const catalog = link.shown[0]?.[1];
   expect(catalog?.places[0]?.models).toHaveLength(600);
   expect(new TextEncoder().encode(JSON.stringify(catalog)).length).toBeLessThan(256 * 1024);
+});
+
+const REPO = { url: "https://a3-118.example.com/git/k1/game.git", name: "game" };
+const breathe = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+test("连上以后自己拉项目，好了才说好了，重开不重复拉", async () => {
+  link.repo = REPO;
+  await steps(1);
+  expect(link.states).toEqual([{ kind: "preparing" }]);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  expect(cindy.saved).toEqual({ runs: {}, home: { url: REPO.url, project: "/projects/game-factory-1" } });
+  link.coming.push({ run: "r1", text: "做", delivers: true, branch: "a3-118/12" });
+  await steps(1);
+  expect(cindy.places.get("s-1")).toEqual({ project: "/projects/game-factory-1", branch: "a3-118/12" });
+  expect(cindy.saved).toMatchObject({ home: { url: REPO.url } });
+  link.repo = REPO;
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  restart();
+  link.repo = REPO;
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  expect(cindy.cloned).toEqual([REPO.url]);
+});
+
+test("拉不下来就说清楚，隔一会儿再试，越隔越久", async () => {
+  const offline = new CindyError("REFUSED", "拉项目失败：连不上", true);
+  cindy.cloneTroubles.push(offline, offline);
+  link.repo = REPO;
+  const waits = [0, 5_000, 10_000];
+  for (const wait of waits.slice(0, 2)) {
+    now += wait;
+    await steps(1);
+    await breathe();
+    await steps(1);
+    expect(link.states.at(-1)).toEqual({ kind: "broken", reason: "拉项目失败：连不上" });
+    now += 4_999 * (wait === 0 ? 1 : 2);
+    await steps(1);
+    await breathe();
+    await steps(1);
+    now -= 4_999 * (wait === 0 ? 1 : 2);
+  }
+  expect(cindy.cloned).toEqual([]);
+  now += 10_000;
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+});
+
+test("换了接入码就换一份项目，旧的从侧边栏移走；项目被删了就重新拉", async () => {
+  const settle = async (): Promise<void> => {
+    await steps(1);
+    await breathe();
+    await steps(1);
+  };
+  link.repo = REPO;
+  await settle();
+  const fresh = { ...REPO, url: REPO.url.replace("k1", "k2") };
+  link.repo = fresh;
+  await settle();
+  expect([...cindy.projects.values()]).toEqual([fresh.url]);
+  expect(cindy.saved).toMatchObject({ home: { url: fresh.url } });
+  cindy.projects.clear();
+  restart();
+  link.repo = fresh;
+  await settle();
+  expect(cindy.cloned).toEqual([REPO.url, fresh.url, fresh.url]);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
 });

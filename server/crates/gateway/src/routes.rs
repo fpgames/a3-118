@@ -7,6 +7,7 @@ use a3_core::{
 use a3_protocol as wire;
 use axum::{
     Json, Router,
+    body::Body as Bytes,
     extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
@@ -24,6 +25,7 @@ use axum::{
 };
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
+use subtle::ConstantTimeEq;
 use tokio::{sync::oneshot, time::timeout};
 use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
 use tower_http::{
@@ -33,6 +35,7 @@ use tower_http::{
 
 use crate::{
     Access, Arrange, Call, Following, Listening, Request, Requests, Standing, Surroundings, Told, Trouble,
+    code::{CodeCall, CodeSource, READ},
     convert,
     login::{Passes, forget},
     reply::Problem,
@@ -53,6 +56,7 @@ struct Gate {
     passes: Passes,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     random: Arc<dyn Fn() -> String + Send + Sync>,
+    code: Option<CodeSource>,
 }
 
 struct Admin;
@@ -69,7 +73,7 @@ struct Owner(Person);
 type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub fn router(access: Access, requests: Requests, surroundings: Surroundings) -> Router {
-    let Surroundings { now_ms, random, web, files } = surroundings;
+    let Surroundings { now_ms, random, web, files, code } = surroundings;
     let passes = Passes::new(access.admin());
     let api = Router::new()
         .route("/healthz", get(async || "ok"))
@@ -97,6 +101,9 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/machines/{machine}/code", post(rekey))
         .route("/v1/machines/{machine}/models", get(look))
         .route("/v1/looks/{look}", post(looked))
+        .route("/v1/project", post(prepared))
+        .route("/git/{key}/{repo}/info/refs", get(branches))
+        .route("/git/{key}/{repo}/git-upload-pack", post(objects))
         .route("/v1/workshop", get(workshop))
         .route("/v1/workshop/models", put(choose))
         .route("/v1/workshop/pipelines", post(save))
@@ -106,7 +113,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/workshop/skills/{name}", get(skill))
         .route("/v1/admin/say", post(say))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(Gate { access: Arc::new(access), requests, passes, now_ms, random });
+        .with_state(Gate { access: Arc::new(access), requests, passes, now_ms, random, code });
     let site = match web {
         None => api,
         Some(web) => {
@@ -217,6 +224,9 @@ async fn listen(
         text.len() <= VERSION_LIMIT && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
     };
     let version = version.filter(plain);
+    let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
+    let code = gate.code.as_ref().zip(key);
+    let repo = code.map(|(code, key)| wire::RepoLink { name: code.name.clone(), path: code.path(&key) });
     let Listening { backlog, coming } =
         gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
     let hello = wire::Hello {
@@ -224,6 +234,7 @@ async fn listen(
         machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
         open: backlog.iter().map(|work| work.run.to_string()).collect(),
+        repo,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
     let calls = stream::iter(backlog.into_iter().map(|work| Call::Do(Box::new(work))))
@@ -621,4 +632,50 @@ async fn skill(
     let id = StepId::parse(&name)?;
     let text = gate.ask(|reply| Request::Skill { name: id, reply }).await??;
     Ok(Json(wire::SkillText { name, text: text.ok_or(Problem::NoSkill)? }))
+}
+
+async fn prepared(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    body: Body<wire::ProjectState>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let project = convert::prepared(body?.0);
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Prepared { machine, project, reply })).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+#[derive(Deserialize)]
+struct Service {
+    service: Option<String>,
+}
+
+impl Gate {
+    fn code_for(&self, key: &str) -> Result<&CodeSource, Problem> {
+        let mine = |known: &String| bool::from(self.passes.git_key(known).as_bytes().ct_eq(key.as_bytes()));
+        let known = self.access.keys().all().iter().any(mine);
+        self.code.as_ref().filter(|_| known).ok_or(Problem::Unauthorized)
+    }
+}
+
+async fn branches(
+    State(gate): State<Gate>,
+    Path((key, _)): Path<(String, String)>,
+    Query(Service { service }): Query<Service>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let code = gate.code_for(&key)?;
+    if service.as_deref() != Some(READ) {
+        return Err(Problem::ReadOnly);
+    }
+    Ok((code.fetch)(CodeCall::new(&headers, None)).await?)
+}
+
+async fn objects(
+    State(gate): State<Gate>,
+    Path((key, _)): Path<(String, String)>,
+    headers: HeaderMap,
+    wanted: Bytes,
+) -> Result<Response, Problem> {
+    let code = gate.code_for(&key)?;
+    Ok((code.fetch)(CodeCall::new(&headers, Some(wanted))).await?)
 }

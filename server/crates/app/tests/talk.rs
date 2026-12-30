@@ -41,7 +41,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let tools = Tools { storage: None, workspace: None, door: None, store: None };
+        let tools = Tools { storage: None, workspace: None, door: None, store: None, mirror: None };
         let setup = Setup { access, world: World::real(), tools, web: None };
         let task = tokio::spawn(serve(listener, setup, async {
             stopped.await.unwrap();
@@ -144,7 +144,8 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
             expects: Vec::new(),
             delivers: false,
             team: false,
-            model: None
+            model: None,
+            branch: None
         }
     );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;

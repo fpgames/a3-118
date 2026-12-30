@@ -82,7 +82,15 @@ pub enum Wait {
     NotTaken,
     Paused,
     Away,
+    Unready,
     Busy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Project {
+    Preparing,
+    Ready,
+    Broken { reason: String },
 }
 
 impl Model {

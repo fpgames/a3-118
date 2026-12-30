@@ -1,12 +1,23 @@
 import { z } from "zod";
 import {
+  Catalog,
   EventView,
+  Joined,
+  MachineView,
   Me,
   OrderView,
+  Proposal,
+  ResultReply,
   Shop,
+  SkillText,
+  Workshop,
+  type Chosen,
   type Command,
   type CommandOrder,
+  type JoinMachine,
   type PlaceOrder,
+  type SavePipeline,
+  type Tuning,
 } from "../generated/protocol.ts";
 
 export type Answer<T> =
@@ -22,10 +33,30 @@ export interface Api {
   readonly events: (number: number) => Promise<Answer<EventView[]>>;
   readonly place: (order: PlaceOrder) => Promise<Answer<OrderView>>;
   readonly command: (number: number, key: string, command: Command) => Promise<Answer<OrderView>>;
+  readonly machines: () => Promise<Answer<MachineView[]>>;
+  readonly join: (machine: string) => Promise<Answer<Joined>>;
+  readonly rekey: (machine: string) => Promise<Answer<Joined>>;
+  readonly tune: (machine: string, tuning: Tuning) => Promise<Answer<ResultReply>>;
+  readonly remove: (machine: string) => Promise<Answer<ResultReply>>;
+  readonly models: (machine: string) => Promise<Answer<Catalog>>;
+  readonly workshop: () => Promise<Answer<Workshop>>;
+  readonly choose: (chosen: Chosen) => Promise<Answer<ResultReply>>;
+  readonly save: (pipeline: SavePipeline) => Promise<Answer<Proposal>>;
+  readonly drop: (pipeline: string) => Promise<Answer<Proposal>>;
+  readonly accept: (proposal: number) => Promise<Answer<ResultReply>>;
+  readonly withdraw: (proposal: number) => Promise<Answer<ResultReply>>;
+  readonly skills: () => Promise<Answer<string[]>>;
+  readonly skill: (name: string) => Promise<Answer<SkillText>>;
   readonly leave: () => Promise<void>;
 }
 
-const Complaint = z.object({ message: z.string() });
+const Complaint = z.object({ code: z.string().optional(), message: z.string() });
+const NOT_YOURS = "admin_only";
+const AGAIN = "登录过期了，刷新页面重新登录";
+
+export const why = (
+  answer: { readonly kind: "outside" } | { readonly kind: "failed"; readonly reason: string },
+): string => (answer.kind === "failed" ? answer.reason : AGAIN);
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const LENGTH = 12;
 
@@ -39,19 +70,21 @@ export function createApi(send: typeof fetch): Api {
     shape: T,
     path: string,
     body?: unknown,
+    method = "POST",
   ): Promise<Answer<z.infer<T>>> => {
     const headers = { "Content-Type": "application/json" };
-    const init = body === undefined ? {} : { method: "POST", headers, body: JSON.stringify(body) };
+    const init = body === undefined ? {} : { method, headers, body: JSON.stringify(body) };
     let reply: Response;
     try {
       reply = await send(path, init);
     } catch {
       return { kind: "failed", reason: "连不上工厂，看看网络" };
     }
-    if (reply.status === 401 || reply.status === 403) return { kind: "outside" };
     const content: unknown = await reply.json().catch(() => undefined);
+    const complaint = Complaint.safeParse(content);
+    const outside = reply.status === 401 || (reply.status === 403 && complaint.data?.code !== NOT_YOURS);
+    if (outside) return { kind: "outside" };
     if (!reply.ok) {
-      const complaint = Complaint.safeParse(content);
       return {
         kind: "failed",
         reason: complaint.success ? complaint.data.message : `工厂回了 ${reply.status}`,
@@ -62,7 +95,23 @@ export function createApi(send: typeof fetch): Api {
       ? { kind: "ok", value: read.data }
       : { kind: "failed", reason: "工厂更新过了，刷新一下页面" };
   };
+  const machine = (name: string): string => `/v1/machines/${encodeURIComponent(name)}`;
+  const proposal = (number: number): string => `/v1/workshop/proposals/${number}`;
   return {
+    machines: () => ask(z.array(MachineView), "/v1/machines"),
+    join: (name) => ask(Joined, "/v1/machines", { machine: name } satisfies JoinMachine),
+    rekey: (name) => ask(Joined, `${machine(name)}/code`, {}),
+    tune: (name, tuning) => ask(ResultReply, machine(name), tuning, "PUT"),
+    remove: (name) => ask(ResultReply, machine(name), {}, "DELETE"),
+    models: (name) => ask(Catalog, `${machine(name)}/models`),
+    workshop: () => ask(Workshop, "/v1/workshop"),
+    choose: (chosen) => ask(ResultReply, "/v1/workshop/models", chosen, "PUT"),
+    save: (pipeline) => ask(Proposal, "/v1/workshop/pipelines", pipeline),
+    drop: (id) => ask(Proposal, `/v1/workshop/pipelines/${encodeURIComponent(id)}`, {}, "DELETE"),
+    accept: (number) => ask(ResultReply, proposal(number), {}),
+    withdraw: (number) => ask(ResultReply, proposal(number), {}, "DELETE"),
+    skills: () => ask(z.array(z.string()), "/v1/workshop/skills"),
+    skill: (name) => ask(SkillText, `/v1/workshop/skills/${encodeURIComponent(name)}`),
     me: () => ask(Me, "/v1/me"),
     shop: () => ask(Shop, "/v1/shop"),
     orders: () => ask(z.array(OrderView), "/v1/orders"),

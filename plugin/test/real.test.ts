@@ -19,6 +19,8 @@ const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unuse
     getTeam: unused,
     ...tasks,
   },
+  targets: { send: unused, resolve: unused },
+  host: { call: unused },
 });
 
 test("找回答时会往后翻页，只认最后那条的编号", async () => {
@@ -230,4 +232,57 @@ test("查得到主会话和协同各用的什么模型", async () => {
     { session: "w1", runtime, broken: true },
     { session: "w1", runtime, broken: false },
   ]);
+});
+
+const helper = (answers: Readonly<Record<string, unknown>>, asked: unknown[] = []): RawCindy["host"] => ({
+  call: (server, tool, args) => {
+    asked.push([server, tool, args]);
+    return Promise.resolve({ content: [{ type: "text", text: JSON.stringify(answers[tool]) }] });
+  },
+});
+
+test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {
+  const [asked, name, url]: [unknown[], string, string] = [[], "game-factory", "https://x/git/k/game.git"];
+  const made = { ok: true, project_path: "/projects/game-factory" };
+  const other = { working_dir: "/projects/game", alias: "game", hidden: false, exists: true };
+  const answers = { list_projects: { ok: true, projects: [other] }, create_project: made };
+  const cindy = realCindy({ ...raw({}), host: helper(answers, asked) }, unused);
+  expect(await cindy.cloneProject(url, name)).toBe("/projects/game-factory");
+  expect(asked.at(-1)).toEqual(["cindy_helper", "create_project", { repository_url: url, name }]);
+  const known = { ...other, working_dir: "/projects/mine", alias: name };
+  const again = realCindy({ ...raw({}), host: helper({ list_projects: { projects: [known] } }) }, unused);
+  expect(await again.cloneProject(url, name)).toBe("/projects/mine");
+  const hint = "Could not clone repository";
+  const refused = { list_projects: { projects: [] }, create_project: { ok: false, data: { hint } } };
+  const lost = realCindy({ ...raw({}), host: helper(refused) }, unused);
+  await expect(lost.cloneProject(url, name)).rejects.toMatchObject({
+    retryable: true,
+    message: `拉项目失败：${hint}`,
+  });
+});
+
+test("在项目里开会话：单独一份工作目录，从这张单的分支开始", async () => {
+  const asked: unknown[] = [];
+  const get = () => Promise.resolve({ taskId: "t1", revision: 7 });
+  const targets = {
+    send: (request: unknown) => {
+      asked.push(request);
+      return Promise.resolve({ taskId: "t1", accepted: true, delivery: "queue" });
+    },
+    resolve: () => Promise.reject(Object.assign(new Error("没了"), { code: "TARGET_UNAVAILABLE" })),
+  };
+  const cindy = realCindy({ ...raw({ get }), targets }, unused);
+  const place = { project: "/projects/game", branch: "a3-118/12" };
+  expect(await cindy.createSession("k", "工厂 #12", model(), place)).toEqual({ id: "t1", revision: 7 });
+  expect(asked).toMatchObject([
+    {
+      target: { kind: "project", id: "/projects/game" },
+      requestKey: "k",
+      permissionMode: "auto",
+      useWorktree: true,
+      baseRef: "origin/a3-118/12",
+      route: { model: "coast-3" },
+    },
+  ]);
+  expect(await cindy.hasProject("/projects/game")).toBe(false);
 });

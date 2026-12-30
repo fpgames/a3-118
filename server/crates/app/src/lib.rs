@@ -2,6 +2,7 @@ mod clerk;
 mod client;
 mod engine;
 mod feed;
+mod mirror;
 mod serve;
 mod world;
 

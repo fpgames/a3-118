@@ -18,6 +18,22 @@ pub struct Hello {
     pub machine: String,
     pub answer_limit_bytes: usize,
     pub open: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<RepoLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RepoLink {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProjectState {
+    Preparing,
+    Ready,
+    Broken { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -37,6 +53,8 @@ pub struct Work {
     pub team: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -389,6 +407,7 @@ pub enum Wait {
     NotTaken,
     Paused,
     Away,
+    Unready,
     Busy,
 }
 
@@ -574,6 +593,8 @@ pub struct MachineView {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectState>,
     pub tuning: Tuning,
     pub doing: Vec<Doing>,
 }
@@ -709,6 +730,7 @@ pub struct Protocol {
     pub shop: Shop,
     pub event_view: EventView,
     pub me: Me,
+    pub project_state: ProjectState,
     pub look: Look,
     pub catalog: Catalog,
     pub tuning: Tuning,

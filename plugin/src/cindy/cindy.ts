@@ -42,6 +42,11 @@ export interface Worker {
   readonly broken: boolean;
 }
 
+export interface Place {
+  readonly project: string;
+  readonly branch: string;
+}
+
 export interface Session {
   readonly id: string;
   readonly revision: number;
@@ -73,7 +78,15 @@ export interface Cindy {
   readonly post: (url: string, body: string) => Promise<Reply>;
   readonly models: (device?: string) => Promise<Listing>;
   readonly preferences: () => Promise<Preferences>;
-  readonly createSession: (requestKey: string, title: string, model?: Model) => Promise<Session>;
+  readonly hasProject: (project: string) => Promise<boolean>;
+  readonly cloneProject: (url: string, name: string) => Promise<string>;
+  readonly hideProject: (project: string) => Promise<void>;
+  readonly createSession: (
+    requestKey: string,
+    title: string,
+    model?: Model,
+    place?: Place,
+  ) => Promise<Session>;
   readonly setModel: (session: Session, model: Model) => Promise<Session>;
   readonly runtimeOf: (session: string) => Promise<Runtime>;
   readonly workers: (session: string) => Promise<readonly Worker[]>;

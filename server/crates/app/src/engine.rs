@@ -12,7 +12,7 @@ use a3_gateway::{
     Access, Arrange, Bench, Call, Doing, Following, HandedIn, InputLink, Keys, Link, Listening, Request,
     Shopfront, Shown, Standing, Station, Ticket, Trouble, Upload, fingerprint,
 };
-use a3_github::{Door, GitHubError, Role, Workspace};
+use a3_github::{Door, GitHubError, Mirror, Role, Workspace};
 use a3_protocol::Catalog;
 use a3_store::{Batch, Saved, Store, StoreError};
 use tokio::{
@@ -57,6 +57,7 @@ pub struct Tools {
     pub workspace: Option<Workspace>,
     pub door: Option<Door>,
     pub store: Option<Store>,
+    pub mirror: Option<Mirror>,
 }
 
 pub struct Engine {
@@ -81,7 +82,7 @@ pub struct Engine {
 
 impl Engine {
     pub async fn open(access: &Access, world: World, tools: Tools) -> Result<Self, StoreError> {
-        let Tools { storage, workspace, door, mut store } = tools;
+        let Tools { storage, workspace, door, mut store, mirror: _ } = tools;
         let (mut saved, mut recent) = (Saved::default(), Vec::new());
         let keys = access.keys();
         let mut factory = Factory::new(access.machines().filter(|_| store.is_none()).cloned());
@@ -92,6 +93,9 @@ impl Engine {
             let kept = &saved.kept;
             info!(orders = kept.orders.len(), runs = kept.runs.len(), "从数据库读回来了");
             keys.replace(saved.keys);
+        }
+        if workspace.is_some() {
+            factory.needs_the_project();
         }
         let actions = factory.restore(saved.kept, (world.now_ms)());
         if let Some(workspace) = &workspace {
@@ -261,6 +265,10 @@ impl Engine {
             Arrange::Choose { step, model, reply } => {
                 answer(reply, self.apply(Event::Chosen { step, model }).await);
             }
+            Arrange::Prepared { machine, project, reply } => {
+                info!(%machine, ?project, "项目的情况");
+                answer(reply, self.apply(Event::Prepared { machine, project }).await);
+            }
             Arrange::Look { machine, reply } => self.look(machine, reply),
             Arrange::Looked { machine, look, catalog, reply } => {
                 let asked = self.looking.remove(&look);
@@ -295,6 +303,7 @@ impl Engine {
         let stations = self.factory.machines().map(|(machine, online)| Station {
             machine: machine.clone(),
             online,
+            project: self.factory.project(&machine.id).cloned(),
             doing: self.factory.orders().filter_map(|order| self.doing(order, &machine.id)).collect(),
         });
         stations.collect()

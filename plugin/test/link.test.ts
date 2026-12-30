@@ -214,3 +214,13 @@ test("工厂要看模型时，用它给的编号交回去", async () => {
   reply = { kind: "replied", status: 401, body: "{}" };
   expect(await link.show("l1", { places: [] })).toBe(false);
 });
+
+test("报到时告诉项目从哪里拉，拉好了说一声", async () => {
+  const hello = HELLO.replace('"open":["r1"]', '"open":[],"repo":{"name":"game","path":"/git/k/game.git"}');
+  coming.push(hello);
+  expect(await link.next(0)).toMatchObject({
+    repo: { url: `https://${SERVER}/git/k/game.git`, name: "game" },
+  });
+  expect(await link.prepared({ kind: "ready" })).toBe(true);
+  expect(calls.at(-1)).toContain(`https://${SERVER}/v1/project`);
+});

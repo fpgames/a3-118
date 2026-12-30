@@ -75,6 +75,14 @@ impl Keys {
         self.0.write().unwrap_or_else(PoisonError::into_inner).remove(machine);
     }
 
+    pub(crate) fn key(&self, machine: &MachineId) -> Option<String> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).get(machine).cloned()
+    }
+
+    pub(crate) fn all(&self) -> Vec<String> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+    }
+
     fn holder(&self, code: &str) -> Option<MachineId> {
         let given = fingerprint(code);
         let keys = self.0.read().unwrap_or_else(PoisonError::into_inner);

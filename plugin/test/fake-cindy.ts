@@ -4,6 +4,7 @@ import {
   type Entry,
   type HostRun,
   type Listing,
+  type Place,
   type Preferences,
   type Runtime,
   type Worker,
@@ -59,6 +60,9 @@ type Sessions = Pick<
   Cindy,
   | "models"
   | "preferences"
+  | "hasProject"
+  | "cloneProject"
+  | "hideProject"
   | "createSession"
   | "getSession"
   | "setModel"
@@ -104,15 +108,38 @@ export class FakeCindy implements Sessions {
       return { ...known };
     });
 
+  readonly projects = new Map<string, string>();
+  readonly places = new Map<string, Place>();
+  readonly cloned: string[] = [];
+  readonly cloneTroubles: CindyError[] = [];
+
+  readonly hasProject = (project: string): Promise<boolean> => Promise.resolve(this.projects.has(project));
+
+  readonly cloneProject = (url: string, name: string): Promise<string> => {
+    const trouble = this.cloneTroubles.shift();
+    if (trouble) return Promise.reject(trouble);
+    this.cloned.push(url);
+    const project = `/projects/${name}-${this.cloned.length}`;
+    this.projects.set(project, url);
+    return Promise.resolve(project);
+  };
+
+  readonly hideProject = (project: string): Promise<void> => {
+    this.projects.delete(project);
+    return Promise.resolve();
+  };
+
   readonly createSession = (
     requestKey: string,
     _title?: string,
     chosen?: Model,
+    place?: Place,
   ): Promise<{ id: string; revision: number }> =>
     this.answer(() => {
       const id = this.created.get(requestKey) ?? `s-${this.sessions.size + 1}`;
       this.created.set(requestKey, id);
       if (chosen) this.use(id, chosen);
+      if (place) this.places.set(id, place);
       const session = this.sessions.get(id) ?? { id, revision: 1 };
       this.sessions.set(id, session);
       return { ...session };

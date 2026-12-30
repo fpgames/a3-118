@@ -130,11 +130,19 @@ impl Hands {
                     heard = rest.to_owned();
                     match event.as_str() {
                         "work" => self.answer(&http, data).await,
+                        "hello" => self.prepare(&http, &data).await,
                         "look" => self.look(&http, &data).await,
                         _ => {}
                     }
                 }
             }
+        }
+    }
+
+    async fn prepare(&self, http: &reqwest::Client, hello: &Value) {
+        if hello.get("repo").is_some() {
+            let url = format!("{}/v1/project", self.server);
+            drop(http.post(url).bearer_auth(&self.token).json(&json!({ "kind": "ready" })).send().await);
         }
     }
 

@@ -11,7 +11,7 @@ pub use factory::{
     Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Run, RunState, StepKey, Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
-pub use machine::{Engine, Fast, Machine, Model, Tuning, Wait};
+pub use machine::{Engine, Fast, Machine, Model, Project, Tuning, Wait};
 pub use name::{CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RunId, SessionId, StepId};
 pub use news::{Entry, News, NewsKind};
 pub use order::{

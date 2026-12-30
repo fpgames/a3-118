@@ -17,6 +17,8 @@ pub(crate) enum Problem {
     NotAllowed,
     #[error("只有仓库的管理员能改")]
     AdminOnly,
+    #[error("从工厂只能拉代码，不能推")]
+    ReadOnly,
     #[error("没有这个 Skill")]
     NoSkill,
     #[error("Server 正在停下")]
@@ -37,7 +39,7 @@ impl Problem {
     fn kind(&self) -> (StatusCode, ErrorCode) {
         match self {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
-            Self::NotAllowed => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
+            Self::NotAllowed | Self::ReadOnly => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
             Self::AdminOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
             Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
             Self::Stopping | Self::Trouble(Trouble::Store) => {

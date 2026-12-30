@@ -13,7 +13,9 @@
   "showTaskPreferences": false,
   "agent": {
     "tasks": true,
-    "modelPreferences": true
+    "targets": true,
+    "modelPreferences": true,
+    "hostTools": ["control"]
   },
   "network": {
     "hosts": [],

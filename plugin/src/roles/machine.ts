@@ -5,6 +5,7 @@ import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
 import { briefing, lacking, nudge } from "./hand-in.ts";
 import * as models from "./models.ts";
+import { Home, createProject } from "./project.ts";
 
 const Note = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opened"), session: z.string(), revision: z.number() }),
@@ -21,7 +22,7 @@ const Note = z.discriminatedUnion("kind", [
 ]);
 type Note = z.infer<typeof Note>;
 type Asked = Extract<Note, { kind: "asked" }>;
-const Notebook = z.object({ runs: z.record(z.string(), Note) });
+const Notebook = z.object({ runs: z.record(z.string(), Note), home: Home.optional().catch(undefined) });
 
 interface Waiting {
   readonly work: Work;
@@ -33,6 +34,9 @@ export interface MachineNeeds {
     Cindy,
     | "models"
     | "preferences"
+    | "hasProject"
+    | "cloneProject"
+    | "hideProject"
     | "createSession"
     | "getSession"
     | "setModel"
@@ -72,11 +76,14 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
+  const project = createProject({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
+  let home: Home | undefined;
 
-  const remember = async (next: ReadonlyMap<string, Note>): Promise<void> => {
-    await cindy.save({ runs: Object.fromEntries(next) });
+  const remember = async (next: ReadonlyMap<string, Note>, place = home): Promise<void> => {
+    await cindy.save({ runs: Object.fromEntries(next), ...(place ? { home: place } : {}) });
     notes = next;
+    home = place;
   };
 
   const recall = async (): Promise<ReadonlyMap<string, Note>> => {
@@ -84,6 +91,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const saved = await cindy.load();
     const book = Notebook.safeParse(saved);
     notes = new Map(book.success ? Object.entries(book.data.runs) : []);
+    home = book.data?.home;
     return notes;
   };
 
@@ -132,10 +140,21 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     return session;
   };
 
-  const openSession = async ({ run, session, team, model }: Work): Promise<Session> => {
+  const prepare = async (): Promise<void> => {
+    await recall();
+    const { save, tell } = project.step(home);
+    if (save) await remember(await recall(), save);
+    if (tell) await link.prepared(tell);
+  };
+
+  const openSession = async ({ run, session, team, model, branch }: Work): Promise<Session> => {
     const own = team ? undefined : (model ?? undefined);
-    if (typeof session !== "string")
-      return open(run, await cindy.createSession(`${run}-open`, `工厂 ${run}`, own));
+    if (typeof session !== "string") {
+      const directory = project.directory();
+      const place = directory && branch ? { project: directory, branch } : undefined;
+      const title = branch ? `工厂 #${branch.split("/").at(-1) ?? ""}` : `工厂 ${run}`;
+      return open(run, await cindy.createSession(`${run}-open`, title, own, place));
+    }
     const known = await cindy.getSession(session);
     return open(run, own === undefined ? known : await cindy.setModel(known, own));
   };
@@ -294,7 +313,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     step: async () => {
       await catchUp();
       const busy = waiting.size > 0 || (await recall()).size > 0;
-      const { works, dropped, looks, open } = await link.next(busy ? BUSY_WAIT_MS : IDLE_WAIT_MS);
+      const heard = await link.next(busy || project.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
+      const { works, dropped, looks, open, repo } = heard;
+      if (repo) project.want(repo);
       for (const look of looks) void show(look);
       const known = [...waiting.keys(), ...(await recall()).keys()];
       const gone = open === undefined ? [] : known.filter((run) => !open.includes(run));
@@ -303,6 +324,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       }
       await abandon([...dropped, ...gone]);
       if (link.state().kind !== "online") return;
+      await prepare();
       for (const one of [...waiting.values()]) await ask(one);
       await catchUp();
       for (const [run, note] of await recall()) {

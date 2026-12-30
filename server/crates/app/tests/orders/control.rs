@@ -447,3 +447,87 @@ async fn whoever_looks_at_the_page_hears_that_the_factory_changed() {
     drop(machine);
     hears("机器下线").await;
 }
+
+struct Line {
+    parts: std::pin::Pin<Box<dyn futures_util::Stream<Item = Vec<u8>> + Send>>,
+}
+
+impl Line {
+    async fn open(server: &Server, code: &str) -> (Self, String) {
+        let reply = browser().get(format!("{}/v1/work", server.url)).bearer_auth(code).send().await.unwrap();
+        let parts = reply.bytes_stream().filter_map(async |part| part.ok().map(|part| part.to_vec()));
+        let mut line = Self { parts: Box::pin(parts) };
+        let mut heard = String::new();
+        while !heard.contains("\n\n") {
+            heard.push_str(str::from_utf8(&line.parts.next().await.unwrap()).unwrap());
+        }
+        let hello = heard.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+        let hello: Value = serde_json::from_str(hello).unwrap();
+        assert_eq!(hello.pointer("/repo/name"), Some(&json!("game")));
+        (line, hello.pointer("/repo/path").and_then(Value::as_str).unwrap().to_owned())
+    }
+}
+
+#[tokio::test]
+async fn a_machine_gets_no_work_until_the_project_is_there() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let number = server.place("one").await;
+    server.waiting(number, "away").await;
+    let (_line, _) = Line::open(&server, &machine_token()).await;
+    server.waiting(number, "unready").await;
+    let say = async |state: Value| {
+        let machine = format!("Bearer {}", machine_token());
+        let (status, _) = server.call_as(&machine, "", Method::POST, "/v1/project", state).await;
+        assert_eq!(status, StatusCode::OK);
+    };
+    say(json!({ "kind": "broken", "reason": "硬盘满了" })).await;
+    let station = server.station("mac-7").await;
+    assert_eq!(station.get("project"), Some(&json!({ "kind": "broken", "reason": "硬盘满了" })));
+    server.waiting(number, "unready").await;
+    say(json!({ "kind": "ready" })).await;
+    server.until(number, "开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+}
+
+#[tokio::test]
+async fn machines_fetch_the_code_through_the_factory_and_only_read() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let (line, path) = Line::open(&server, &machine_token()).await;
+    assert!(path.starts_with("/git/a3g_") && path.ends_with("/game.git"), "{path}");
+    let git = async |path: &str, body: Option<&'static str>| {
+        let url = format!("{}{path}", server.url);
+        let request = match body {
+            None => browser().get(url),
+            Some(body) => browser().post(url).header("content-encoding", "gzip").body(body),
+        };
+        let reply = request.header("git-protocol", "version=2").send().await.unwrap();
+        let kind = reply.headers().get("content-type").map(|kind| kind.to_str().unwrap().to_owned());
+        (reply.status(), kind.unwrap_or_default(), reply.text().await.unwrap())
+    };
+    let (status, kind, text) = git(&format!("{path}/info/refs?service=git-upload-pack"), None).await;
+    assert_eq!((status, kind.as_str()), (StatusCode::OK, "application/x-git-upload-pack-advertisement"));
+    assert_eq!(text, "git-upload-pack 的分支，协议 version=2，压缩 无");
+    let (status, kind, text) = git(&format!("{path}/git-upload-pack"), Some("main")).await;
+    assert_eq!((status, kind.as_str()), (StatusCode::OK, "application/x-git-upload-pack-result"));
+    assert_eq!(text, "要的是 main，协议 version=2，压缩 gzip");
+    let pushing = git(&format!("{path}/info/refs?service=git-receive-pack"), None).await;
+    assert_eq!(pushing.0, StatusCode::FORBIDDEN);
+    assert_ne!(git(&format!("{path}/git-receive-pack"), Some("x")).await.0, StatusCode::OK);
+    let forged = path.replace("a3g_", "a3g_0");
+    assert_eq!(
+        git(&format!("{forged}/info/refs?service=git-upload-pack"), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let old = format!("{path}/info/refs?service=git-upload-pack");
+    let fresh = text_of(&server.done(Method::POST, "/v1/machines/mac-7/code", Value::Null).await);
+    assert_eq!(git(&old, None).await.0, StatusCode::UNAUTHORIZED, "换了接入码，原来的地址就不能用了");
+    drop(line);
+    let (_line, path) = Line::open(&server, &fresh).await;
+    assert_eq!(git(&format!("{path}/info/refs?service=git-upload-pack"), None).await.0, StatusCode::OK);
+}
+
+fn text_of(joined: &Value) -> String {
+    text(joined, "code")
+}

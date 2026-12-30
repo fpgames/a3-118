@@ -8,7 +8,7 @@ use regex::Regex;
 const NAME_EDGE: &str = "[^A-Za-z0-9_-]";
 
 const SECRETS: [&str; 6] = [
-    r"\ba3m_[a-z0-9]{30,}",
+    r"\ba3[mg]_[a-z0-9]{30,}",
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     r"\b(?:AKIA|ASIA|LTAI|AKID)[A-Za-z0-9]{12,}",

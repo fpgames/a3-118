@@ -12,6 +12,7 @@ import {
   Work,
   type Catalog,
   type Offer,
+  type ProjectState,
   type RunResult,
 } from "../generated/protocol.ts";
 import { parseEvents, type ServerEvent } from "./sse.ts";
@@ -30,6 +31,7 @@ export interface Heard {
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
   readonly open?: readonly string[];
+  readonly repo?: { readonly url: string; readonly name: string };
 }
 
 export type Answer<T> =
@@ -45,6 +47,7 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
+  readonly prepared: (state: ProjectState) => Promise<boolean>;
 }
 
 export interface LinkNeeds {
@@ -125,7 +128,9 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
         answerLimitBytes = hello.answer_limit_bytes;
         failures = 0;
         become({ kind: "online", server, machine: hello.machine });
-        return { ...NOTHING, open: hello.open };
+        const { open, repo } = hello;
+        if (!repo) return { ...NOTHING, open };
+        return { ...NOTHING, open, repo: { url: `https://${server}${repo.path}`, name: repo.name } };
       }
       case "work":
         return { ...NOTHING, works: [read(Work, data)] };
@@ -146,14 +151,15 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     const heardAtMs = heard.text === "" ? current.heardAtMs : nowMs();
     line = { ...current, cursor: heard.cursor, rest, heardAtMs };
     const parts = events.map((event) => take(current.server, event));
-    const open = parts.findLast((part) => part.open !== undefined)?.open;
+    const hello = parts.findLast((part) => part.open !== undefined);
     if (heard.closed) await fail(current.server, "Server 断开了连接");
     else if (nowMs() - heardAtMs > SILENCE_MS) await fail(current.server, "太久没有收到 Server 的消息");
     return {
       works: parts.flatMap((part) => part.works),
       dropped: parts.flatMap((part) => part.dropped),
       looks: parts.flatMap((part) => part.looks),
-      ...(open === undefined ? {} : { open }),
+      ...(hello?.open === undefined ? {} : { open: hello.open }),
+      ...(hello?.repo === undefined ? {} : { repo: hello.repo }),
     };
   };
 
@@ -220,6 +226,7 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     inputs: (run) => ask(`runs/${encodeURIComponent(run)}/inputs`, {}, Inputs),
     attach: async (run, session) =>
       (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+    prepared: async (project) => (await ask("project", project, ResultReply)).ok,
     show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,
   };
 }

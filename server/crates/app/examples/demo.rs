@@ -11,11 +11,11 @@ use std::{
 };
 
 use a3_app::{Client, Setup, Tools, World, new_order_key, serve};
-use a3_fake::{Database, GitHub, LOGIN, REPO, TOKEN};
+use a3_fake::{Database, GitHub, LOGIN, REPO, TOKEN, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config, Door, LoginSettings, Settings, Workspace};
-use a3_protocol::{OrderState, OrderView, PlaceOrder, Tickets, Work};
+use a3_github::{Config, Door, LoginSettings, Mirror, Settings, Workspace};
+use a3_protocol::{Look, OrderState, OrderView, PlaceOrder, Tickets, Work};
 use a3_store::Store;
 use axum::{
     Router,
@@ -140,21 +140,32 @@ impl Machine {
     async fn work(self: Arc<Self>) {
         loop {
             sleep(MOMENT).await;
-            let request = self.http.get(format!("{URL}/v1/work")).bearer_auth(&self.token);
+            let request = self.http.get(format!("{URL}/v1/work?version=0.5.0")).bearer_auth(&self.token);
             let Ok(reply) = request.send().await else { continue };
             let mut parts = pin!(reply.bytes_stream());
             let mut heard = String::new();
             while let Some(Ok(part)) = parts.next().await {
                 heard.push_str(str::from_utf8(&part).unwrap());
                 while let Some((block, rest)) = heard.split_once("\n\n") {
-                    let work = block
-                        .contains("event: work")
-                        .then(|| block.lines().find_map(|line| line.strip_prefix("data: ")).unwrap())
-                        .map(|data| serde_json::from_str::<Work>(data).unwrap());
-                    heard = rest.to_owned();
-                    if let Some(work) = work {
-                        tokio::spawn(self.clone().answer(work));
+                    let field = |name: &str| block.lines().find_map(|line| line.strip_prefix(name));
+                    let data = field("data: ").unwrap_or("null");
+                    match field("event: ") {
+                        Some("work") => {
+                            tokio::spawn(self.clone().answer(serde_json::from_str(data).unwrap()));
+                        }
+                        Some("hello") => {
+                            let request = self.http.post(format!("{URL}/v1/project"));
+                            let ready = request.bearer_auth(&self.token).json(&json!({ "kind": "ready" }));
+                            ready.send().await.unwrap();
+                        }
+                        Some("look") => {
+                            let look: Look = serde_json::from_str(data).unwrap();
+                            let request = self.http.post(format!("{URL}/v1/looks/{}", look.look));
+                            request.bearer_auth(&self.token).json(&catalog()).send().await.unwrap();
+                        }
+                        _ => {}
                     }
+                    heard = rest.to_owned();
                 }
             }
         }
@@ -166,7 +177,8 @@ impl Machine {
     }
 
     async fn answer(self: Arc<Self>, work: Work) {
-        let Work { run, session, team, .. } = work;
+        let Work { run, session, team, model, .. } = work;
+        let used = model.map_or_else(|| "River 快版".to_owned(), |model| model.name);
         let main = session.unwrap_or_else(|| format!("s-{run}"));
         self.post(&format!("{run}/session"), &json!({ "session": main })).await;
         let order = self.order(&run).await;
@@ -181,7 +193,7 @@ impl Machine {
         let pull = (!team && verdict == "passed").then_some("## 做了什么\n\n演示");
         let body = json!({
             "kind": "delivered", "session": session, "verdict": verdict,
-            "note": note, "checks": checks, "pull": pull,
+            "note": note, "checks": checks, "pull": pull, "used": used,
         });
         self.post(&format!("{run}/result"), &body).await;
     }
@@ -312,7 +324,7 @@ async fn main() {
     put_example(&github, &example, &example);
     github.allow(LOGIN, "admin");
 
-    let access = Access::parse(&admin, &format!("mac-7={token}")).unwrap();
+    let access = Access::parse(&admin, &format!("mac-7={token},studio-2={}", "s".repeat(40))).unwrap();
     let config = Config::parse(Settings {
         repo: REPO.to_owned(),
         token: TOKEN.to_owned(),
@@ -326,12 +338,14 @@ async fn main() {
     let login =
         LoginSettings { address: URL.to_owned(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
     let door = Some(Door::new(&config, login).unwrap());
+    let mirror = Some(Mirror::new(&config).unwrap());
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
     let tools = Tools {
         storage: Some(storage().await),
         workspace: Some(Workspace::new(config).unwrap()),
         door,
         store,
+        mirror,
     };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);

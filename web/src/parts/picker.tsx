@@ -1,12 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
 import type { Choice } from "../model/order.ts";
-
-const MOVES: Readonly<Record<string, (at: number, last: number) => number>> = {
-  ArrowDown: (at, last) => Math.min(at + 1, last),
-  ArrowUp: (at) => Math.max(at - 1, 0),
-  Home: () => 0,
-  End: (_, last) => last,
-};
+import { Menu } from "./menu.tsx";
 
 interface PickerProps {
   readonly choices: readonly Choice[];
@@ -15,96 +8,33 @@ interface PickerProps {
 }
 
 export function Picker({ choices, chosen, choose }: PickerProps) {
-  const [open, setOpen] = useState(false);
-  const [box, trigger, list] = [
-    useRef<HTMLDivElement>(null),
-    useRef<HTMLButtonElement>(null),
-    useRef<HTMLDivElement>(null),
-  ];
   const name = choices.find((one) => one.id === chosen)?.name ?? "选一条流水线";
   const waiting = choices.reduce((sum, one) => sum + one.waiting, 0);
-  const options = (): readonly HTMLElement[] => [
-    ...(list.current?.querySelectorAll<HTMLElement>("[role=option]") ?? []),
-  ];
-  const close = (): void => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return undefined;
-    options()
-      .find((option) => option.ariaSelected === "true")
-      ?.focus();
-    const leave = ({ target }: Event): void => {
-      if (target instanceof Node && box.current?.contains(target) !== true) setOpen(false);
-    };
-    document.addEventListener("pointerdown", leave);
-    document.addEventListener("focusin", leave);
-    return () => {
-      document.removeEventListener("pointerdown", leave);
-      document.removeEventListener("focusin", leave);
-    };
-  }, [open]);
+  const options = choices.map((one) => ({
+    id: one.id,
+    view: (
+      <>
+        <span>
+          <b>{one.name}</b>
+          {one.when !== "" && <small>{one.when}</small>}
+          <small class="route">{one.route}</small>
+        </span>
+        {one.waiting > 0 && <em>{one.waiting}</em>}
+        {one.busy > 0 && <i>{one.busy} 张在做</i>}
+      </>
+    ),
+  }));
   return (
-    <div
-      class="picker"
-      ref={box}
-      onKeyDown={(event) => {
-        if (!open) return;
-        const all = options();
-        const next = MOVES[event.key]?.(
-          all.findIndex((option) => option === document.activeElement),
-          all.length - 1,
-        );
-        if (event.key !== "Escape" && next === undefined) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (next === undefined) close();
-        else all[next]?.focus();
-      }}
+    <Menu
+      label="流水线"
+      spoken={`流水线：${name}${waiting > 0 ? `，有 ${waiting} 张等你处理` : ""}`}
+      options={options}
+      chosen={chosen}
+      choose={choose}
     >
-      <button
-        ref={trigger}
-        type="button"
-        class="picked"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={`流水线：${name}${waiting > 0 ? `，有 ${waiting} 张等你处理` : ""}`}
-        onClick={() => {
-          setOpen(!open);
-        }}
-      >
-        <small>流水线</small>
-        <b>{name}</b>
-        {waiting > 0 && <em>{waiting}</em>}
-        <svg class="down" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M3 5.5l5 5 5-5" />
-        </svg>
-      </button>
-      {open && (
-        <div class="options" role="listbox" aria-label="流水线" ref={list}>
-          {choices.map((one) => (
-            <button
-              key={one.id}
-              type="button"
-              role="option"
-              aria-selected={one.id === chosen}
-              onClick={() => {
-                close();
-                choose(one.id);
-              }}
-            >
-              <span>
-                <b>{one.name}</b>
-                {one.when !== "" && <small>{one.when}</small>}
-                <small class="route">{one.route}</small>
-              </span>
-              {one.waiting > 0 && <em>{one.waiting}</em>}
-              {one.busy > 0 && <i>{one.busy} 张在做</i>}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+      <small>流水线</small>
+      <b>{name}</b>
+      {waiting > 0 && <em>{waiting}</em>}
+    </Menu>
   );
 }
