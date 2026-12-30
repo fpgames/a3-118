@@ -18,6 +18,8 @@ pub enum NameError {
     Command,
     #[error("GitHub 用户名的格式不对")]
     Person,
+    #[error("项目要写成「主人/仓库」")]
+    Repo,
     #[error("文件名不能带文件夹、引号和换行，不能以点开头，最多 200 字节")]
     File,
     #[error("md5 要写成 32 位十六进制")]
@@ -84,14 +86,32 @@ name!(Person, Person, |text| {
     (1..=64).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_[]".contains(&byte))
 });
+name!(RepoId, Repo, |text| {
+    let part = |text: &str| {
+        (1..=100).contains(&text.len())
+            && !text.starts_with('.')
+            && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    };
+    text.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name))
+});
 name!(SessionId, Session, |text| {
     (1..=128).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.'))
 });
 
+impl RepoId {
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+
+    pub fn name(&self) -> &str {
+        self.0.split_once('/').map_or("", |(_, name)| name)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MachineId, OrderKey, RunId, SessionId};
+    use super::{MachineId, OrderKey, RepoId, RunId, SessionId};
 
     #[test]
     fn names_only_accept_their_own_shape() {
@@ -108,6 +128,10 @@ mod tests {
         assert!(OrderKey::parse("order-7f3k9qabcdef").is_ok());
         assert!(OrderKey::parse("run-7f3k9qabcdef").is_err());
         assert!(SessionId::parse("1e2f-44_a:b.c").is_ok());
+        assert_eq!(RepoId::parse("some-one/my.game").unwrap().name(), "my.game");
+        for bad in ["", "game", "a/b/c", "a/..", "a b/c", "/game", "someone/"] {
+            assert!(RepoId::parse(bad).is_err(), "{bad}");
+        }
         for bad in ["", "a b", "a\nb", &"a".repeat(129)] {
             assert!(SessionId::parse(bad).is_err(), "{bad}");
         }
