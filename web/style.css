@@ -164,13 +164,16 @@ a {
 .picked {
   position: relative;
   max-width: 100%;
-  font: 30px/52px var(--title);
-  color: var(--ink);
+  font: 27px/50px var(--title);
+  color: var(--white);
   white-space: nowrap;
-  transition: transform 0.12s;
+  --picked-edge: var(--card-edge);
 }
 .picked:hover {
-  transform: scale(1.03);
+  --picked-edge: var(--white);
+}
+.picked[aria-expanded="true"] {
+  --picked-edge: var(--primary);
 }
 .picked .plate {
   max-width: 100%;
@@ -190,8 +193,8 @@ a {
   width: 18px;
   height: 18px;
   fill: none;
-  stroke: currentColor;
-  stroke-width: 3.2;
+  stroke: var(--spark);
+  stroke-width: 2.6;
   transition: transform 0.12s;
 }
 .picked[aria-expanded="true"] .down {

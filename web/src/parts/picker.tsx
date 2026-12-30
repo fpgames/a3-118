@@ -76,7 +76,9 @@ export function Picker({ choices, chosen, choose }: PickerProps) {
           setOpen(!open);
         }}
       >
-        <Plate paints={[{ shape: tabPlate, fill: "var(--primary)" }]}>
+        <Plate
+          paints={[{ shape: tabPlate, fill: "var(--glass-panel)", line: "var(--picked-edge)", width: 1.6 }]}
+        >
           <Slant>{name}</Slant>
           <svg class="down" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2 5l6 6 6-6" />
