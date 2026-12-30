@@ -400,6 +400,7 @@ dialog .options {
   scrollbar-color: var(--mid) transparent;
 }
 .lane {
+  container-type: inline-size;
   min-width: 0;
   padding: 0 10px 14px;
   min-height: calc(100vh - 150px);
@@ -439,9 +440,8 @@ dialog .options {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  align-items: start;
 }
 .card {
   --tone: var(--spark);
@@ -560,6 +560,38 @@ dialog .options {
 }
 .returned {
   color: var(--pink);
+}
+
+@container (min-width: 480px) {
+  .card.pictured {
+    display: grid;
+    grid-template: "top top" auto "image name" auto "image note" 1fr "image cells" auto "image foot" auto / 252px minmax(
+        0,
+        1fr
+      );
+  }
+  .pictured .card-top {
+    grid-area: top;
+  }
+  .pictured h3 {
+    grid-area: name;
+  }
+  .pictured p {
+    grid-area: note;
+    align-self: start;
+  }
+  .pictured .cells {
+    grid-area: cells;
+  }
+  .pictured .card-foot {
+    grid-area: foot;
+  }
+  .card.pictured img {
+    grid-area: image;
+    width: 240px;
+    height: 150px;
+    margin: 12px 0 12px 12px;
+  }
 }
 
 .title {

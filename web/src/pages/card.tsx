@@ -12,7 +12,7 @@ export function Card({ order, nowMs }: CardProps) {
   const last = order.attempts.at(-1)?.at_ms ?? order.placed_at_ms;
   return (
     <a
-      class={`card ${mood(order)}`}
+      class={`card ${mood(order)} ${image === undefined ? "" : "pictured"}`}
       href={`/o/${order.number}`}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey) return;
