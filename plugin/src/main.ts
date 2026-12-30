@@ -14,6 +14,7 @@ const ToolCall = z.object({
   tool: z.string(),
   args: z.unknown(),
 });
+const Context = z.object({ session_context: z.object({ session_id: z.string() }) });
 
 z.config({ jitless: true });
 
@@ -34,7 +35,10 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
 };
 
 async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
-  const reply = await useTool(link, tool, args).catch((error: unknown) => {
+  const context = Context.safeParse(args);
+  const session = context.success ? context.data.session_context.session_id : undefined;
+  const { settled, alive } = machine;
+  const reply = await useTool({ link, session, settled, alive }, tool, args).catch((error: unknown) => {
     console.error(`${tool} 出错了`, error);
     return { ok: false, message: "插件出错了，再试一次" };
   });

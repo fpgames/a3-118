@@ -3,8 +3,8 @@
   "id": "a3-118",
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
-  "whenToUse": "工厂派来的活写着必须交图片、视频、模型或文档，要交成品时",
-  "version": "0.3.0",
+  "whenToUse": "工厂派来的活里写着要交图片、视频、模型、文档，或者要调用 deliver 交结论时",
+  "version": "0.4.0",
   "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",
@@ -83,6 +83,90 @@
         },
         "required": ["run"]
       }
+    },
+    {
+      "name": "get_files",
+      "description": "看前面的节点交了哪些文件，拿到每个文件的临时下载命令。只在工厂派来的活里用。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          }
+        },
+        "required": ["run"]
+      }
+    },
+    {
+      "name": "deliver",
+      "description": "交这个节点的结论：通过、没通过，或者做不了。把结论、说明和检查结果发给用户自己填的工厂 Server，会写到工作仓库的 GitHub 上。做完工厂派来的活时必须调用，光回答不算。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["passed", "rejected", "blocked"],
+            "description": "passed 通过，rejected 没通过，blocked 缺东西做不了"
+          },
+          "note": {
+            "type": "string",
+            "description": "做了什么，或者为什么没通过、缺什么。写给人看，两三句话"
+          },
+          "checks": {
+            "type": "array",
+            "description": "查过的每一项。没查的写 untested 和原因",
+            "items": {
+              "type": "object",
+              "properties": {
+                "what": {
+                  "type": "string",
+                  "description": "查了什么"
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": ["passed", "failed", "untested"]
+                },
+                "note": {
+                  "type": "string",
+                  "description": "看到了什么，或者为什么没查"
+                }
+              },
+              "required": ["what", "verdict"]
+            }
+          },
+          "pull": {
+            "type": "string",
+            "description": "PR 说明的全文。任务单里要的时候才写"
+          }
+        },
+        "required": ["run", "verdict", "note"]
+      }
+    },
+    {
+      "name": "not_yet",
+      "description": "告诉工厂这个节点还在做，或者在等协同会话，先别催。只在工厂派来的活里用。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          }
+        },
+        "required": ["run"]
+      }
     }
-  ]
+  ],
+  "sessionContext": true
 }

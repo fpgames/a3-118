@@ -111,6 +111,7 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Send { machine: MachineId, work: Work },
+    Drop { machine: MachineId, run: RunId },
     Start { order: OrderId },
     Write(Write),
 }
@@ -297,7 +298,7 @@ impl Factory {
 
     pub fn apply(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.change(event, now_ms)?;
-        self.abandon(now_ms);
+        actions.extend(self.abandon(now_ms));
         let ready = self.orders.queued().into_iter().filter(|id| self.machine_for(*id).is_some());
         actions.extend(ready.map(|order| Action::Start { order }));
         Ok((receipt, actions))
@@ -376,15 +377,18 @@ impl Factory {
         }
     }
 
-    fn abandon(&mut self, now_ms: u64) {
+    fn abandon(&mut self, now_ms: u64) -> Vec<Action> {
+        let mut dropped = Vec::new();
         for run in self.runs.values_mut().filter(|run| run.state.is_open()) {
             let Some(order) = run.order.and_then(|id| self.orders.get(id)) else { continue };
             let still = matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id);
             if !still {
                 run.state = RunState::Failed { at_ms: now_ms, reason: ABANDONED.to_owned() };
                 self.touched.insert(run.id.clone());
+                dropped.push(Action::Drop { machine: run.machine.clone(), run: run.id.clone() });
             }
         }
+        dropped
     }
 
     fn machine_for(&self, id: OrderId) -> Option<MachineId> {

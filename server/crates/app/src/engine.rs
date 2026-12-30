@@ -5,11 +5,12 @@ use std::{
 
 use a3_core::{
     Action, Ask, Command, CommandKey, Event, Factory, File, MachineId, Offer, Order, OrderId, OrderKey,
-    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, Spec, Work, Write,
+    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, Spec, Write,
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
-    Following, HandedIn, InputLink, Link, Listening, Request, Shopfront, Standing, Ticket, Trouble, Upload,
+    Call, Following, HandedIn, InputLink, Link, Listening, Request, Shopfront, Standing, Ticket, Trouble,
+    Upload,
 };
 use a3_github::{Door, GitHubError, Role, Workspace};
 use a3_store::{Batch, Saved, Store, StoreError};
@@ -27,7 +28,7 @@ const HIDDEN: &str = "原因里有不能公开的内容，到那台电脑的会�
 
 struct Line {
     number: u64,
-    work: mpsc::Sender<Work>,
+    calls: mpsc::Sender<Call>,
     watcher: AbortHandle,
 }
 
@@ -409,20 +410,20 @@ impl Engine {
         for action in actions {
             match action {
                 Action::Send { work, .. } => backlog.push(work),
-                other @ (Action::Start { .. } | Action::Write(_)) => others.push(other),
+                other @ (Action::Start { .. } | Action::Write(_) | Action::Drop { .. }) => others.push(other),
             }
         }
-        let (work, coming) = mpsc::channel(LINE_DEPTH);
+        let (calls, coming) = mpsc::channel(LINE_DEPTH);
         self.opened += 1;
         let number = self.opened;
-        let far_end = work.clone();
+        let far_end = calls.clone();
         let name = machine.clone();
         let watcher = self.gone.spawn(async move {
             far_end.closed().await;
             (name, number)
         });
         info!(%machine, backlog = backlog.len(), "机器连上了");
-        if let Some(old) = self.lines.insert(machine, Line { number, work, watcher }) {
+        if let Some(old) = self.lines.insert(machine, Line { number, calls, watcher }) {
             old.watcher.abort();
         }
         self.act(others).await;
@@ -458,8 +459,14 @@ impl Engine {
         let mut waiting = VecDeque::from(actions);
         while let Some(action) = waiting.pop_front() {
             match action {
+                Action::Drop { machine, run } => {
+                    if let Some(line) = self.lines.get(&machine) {
+                        drop(line.calls.try_send(Call::Drop(run)));
+                    }
+                }
                 Action::Send { machine, work } => {
-                    let sent = self.lines.get(&machine).is_some_and(|line| line.work.try_send(work).is_ok());
+                    let line = self.lines.get(&machine);
+                    let sent = line.is_some_and(|line| line.calls.try_send(Call::Do(work)).is_ok());
                     if !sent {
                         warn!(%machine, "发不过去，等它重新连上再发");
                         if let Some(line) = self.lines.remove(&machine) {

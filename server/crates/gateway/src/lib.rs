@@ -8,7 +8,7 @@ mod routes;
 pub use access::{Access, AccessError, Secret};
 pub use login::Surroundings;
 pub use request::{
-    Following, HandedIn, InputLink, Link, Listening, Request, Requests, Shopfront, Standing, Ticket, Trouble,
-    Upload,
+    Call, Following, HandedIn, InputLink, Link, Listening, Request, Requests, Shopfront, Standing, Ticket,
+    Trouble, Upload,
 };
 pub use routes::router;

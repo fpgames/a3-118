@@ -6,6 +6,7 @@ pub const PROTOCOL: u32 = 2;
 pub mod event {
     pub const HELLO: &str = "hello";
     pub const WORK: &str = "work";
+    pub const DROPPED: &str = "dropped";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
 }
@@ -15,6 +16,12 @@ pub struct Hello {
     pub protocol: u32,
     pub machine: String,
     pub answer_limit_bytes: usize,
+    pub open: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Dropped {
+    pub run: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -451,6 +458,7 @@ pub struct Failure {
 #[derive(JsonSchema)]
 pub struct Protocol {
     pub hello: Hello,
+    pub dropped: Dropped,
     pub work: Work,
     pub result: RunResult,
     pub result_reply: ResultReply,

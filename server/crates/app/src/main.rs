@@ -217,7 +217,12 @@ struct GitHub {
     sign_key: String,
     #[arg(long = "github-api", env = "A3_GITHUB_API", default_value = "https://api.github.com")]
     api: String,
-    #[arg(long = "github-web", env = "A3_GITHUB_WEB", default_value = "https://github.com")]
+    #[arg(
+        id = "github_web",
+        long = "github-web",
+        env = "A3_GITHUB_WEB",
+        default_value = "https://github.com"
+    )]
     web: String,
 }
 
@@ -440,4 +445,16 @@ async fn asked_to_stop() {
 #[cfg(not(unix))]
 async fn asked_to_stop() {
     signal::ctrl_c().await.expect("启动时系统允许登记信号");
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::Cli;
+
+    #[test]
+    fn the_command_line_is_put_together_correctly() {
+        Cli::command().debug_assert();
+    }
 }

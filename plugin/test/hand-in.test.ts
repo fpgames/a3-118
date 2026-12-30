@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { HandedIn, Offer, Tickets } from "../src/generated/protocol.ts";
-import type { Answer, Link } from "../src/link/link.ts";
+import type { HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
+import type { Answer, Delivery, Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
 
 const FILE: Offer = { name: "灯.glb", bytes: 3, md5: "0".repeat(32) };
@@ -18,14 +18,25 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     submit: unused,
     offer: () => Promise.resolve(offered),
     check: () => Promise.resolve(checked),
+    inputs: unused,
+    attach: unused,
   };
 }
+
+const settled: string[] = [];
+const alive: string[] = [];
+const use = (link: Link, tool: string, args: unknown, session: string | undefined = "s-1") =>
+  useTool(
+    { link, session, settled: (run) => settled.push(run), alive: (run) => alive.push(run) },
+    tool,
+    args,
+  );
 
 const down = { ok: false, reason: "连不上" } as const;
 
 test("不用交文件的活，什么都不多说", () => {
-  expect(briefing({ run: "r1", text: "你好" })).toBe("");
-  expect(briefing({ run: "r1", text: "你好", expects: [] })).toBe("");
+  expect(briefing({ run: "r1", text: "你好", delivers: false, team: false })).toBe("");
+  expect(briefing({ run: "r1", text: "你好", expects: [], delivers: false, team: false })).toBe("");
 });
 
 test("报上文件，拿到能直接用的上传命令", async () => {
@@ -34,7 +45,7 @@ test("报上文件，拿到能直接用的上传命令", async () => {
     { number: 2, name: "图.png" },
   ];
   const link = linkWith({ ok: true, value: { files } }, down);
-  expect(await useTool(link, "hand_in", { run: "r1", files: [FILE] })).toMatchObject({
+  expect(await use(link, "hand_in", { run: "r1", files: [FILE] })).toMatchObject({
     ok: true,
     result: {
       files: [
@@ -56,7 +67,7 @@ test("核对后说清楚还差什么", async () => {
   ] as const;
   for (const [{ absent, missing }, ok, text] of cases) {
     const value = { absent: [...absent], missing: [...missing] };
-    const reply = await useTool(linkWith(down, { ok: true, value }), "hand_in_done", { run: "r1" });
+    const reply = await use(linkWith(down, { ok: true, value }), "hand_in_done", { run: "r1" });
     expect(reply.ok).toBe(ok);
     expect(JSON.stringify(reply)).toContain(text);
   }
@@ -64,12 +75,51 @@ test("核对后说清楚还差什么", async () => {
 
 test("参数不对、连不上、没有这个工具，都说明原因", async () => {
   const link = linkWith(down, down);
-  expect(await useTool(link, "hand_in", { run: "r1", files: [] })).toMatchObject({ ok: false });
-  expect(await useTool(link, "hand_in_done", {})).toMatchObject({ ok: false });
-  expect(await useTool(link, "hand_in", { run: "r1", files: [FILE] })).toEqual({
+  expect(await use(link, "hand_in", { run: "r1", files: [] })).toMatchObject({ ok: false });
+  expect(await use(link, "hand_in_done", {})).toMatchObject({ ok: false });
+  expect(await use(link, "hand_in", { run: "r1", files: [FILE] })).toEqual({
     ok: false,
     message: "连不上",
   });
-  expect(await useTool(link, "hand_in_done", { run: "r1" })).toEqual({ ok: false, message: "连不上" });
-  expect(await useTool(link, "other", {})).toMatchObject({ ok: false });
+  expect(await use(link, "hand_in_done", { run: "r1" })).toEqual({ ok: false, message: "连不上" });
+  expect(await use(link, "other", {})).toMatchObject({ ok: false });
+});
+
+test("交结论：带上是哪个会话，收下了才算交完", async () => {
+  const asked: [string, RunResult][] = [];
+  let delivery: Delivery = { kind: "taken" };
+  const link: Link = {
+    ...linkWith(down, down),
+    submit: (run, result) => {
+      asked.push([run, result]);
+      return Promise.resolve(delivery);
+    },
+  };
+  const checks = [{ what: "亮不亮", verdict: "untested", note: "没有灯泡" }];
+  const args = { run: "r1", verdict: "passed", note: "画好了", checks, session_context: { session_id: "x" } };
+  expect(await use(link, "deliver", args)).toMatchObject({ ok: true });
+  expect(asked).toEqual([
+    ["r1", { kind: "delivered", session: "s-1", verdict: "passed", note: "画好了", checks }],
+  ]);
+  expect(settled).toEqual(["r1"]);
+  delivery = { kind: "refused", reason: "这个节点要由协同会话来交" };
+  expect(await use(link, "deliver", args)).toEqual({ ok: false, message: "这个节点要由协同会话来交" });
+  delivery = { kind: "later" };
+  expect(await use(link, "deliver", args)).toMatchObject({ ok: false });
+  expect(settled).toEqual(["r1"]);
+  const nobody = { link, session: undefined, settled: () => undefined, alive: () => undefined };
+  expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
+  expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
+});
+
+test("看前面交的文件、说还没做完", async () => {
+  const file = { name: "灯.png", bytes: 3, md5: "0".repeat(32), url: "https://files.example.com/a?x=1" };
+  const link: Link = {
+    ...linkWith(down, down),
+    inputs: () => Promise.resolve({ ok: true, value: { files: [file] } }),
+  };
+  const reply = await use(link, "get_files", { run: "r1" });
+  expect(JSON.stringify(reply)).toContain('curl -sS -o \\"灯.png\\" \\"https://files.example.com/a?x=1\\"');
+  expect(await use(link, "not_yet", { run: "r1" })).toMatchObject({ ok: true });
+  expect(alive).toEqual(["r1"]);
 });

@@ -5,9 +5,15 @@ use a3_core::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[derive(Debug)]
+pub enum Call {
+    Do(Work),
+    Drop(RunId),
+}
+
+#[derive(Debug)]
 pub struct Listening {
     pub backlog: Vec<Work>,
-    pub coming: mpsc::Receiver<Work>,
+    pub coming: mpsc::Receiver<Call>,
 }
 
 #[derive(Debug, thiserror::Error)]

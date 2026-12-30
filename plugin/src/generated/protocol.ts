@@ -6,8 +6,12 @@ export const Hello = z.object({
   protocol: z.int().nonnegative(),
   machine: z.string(),
   answer_limit_bytes: z.int().nonnegative(),
+  open: z.array(z.string()),
 });
 export type Hello = z.infer<typeof Hello>;
+
+export const Dropped = z.object({ run: z.string() });
+export type Dropped = z.infer<typeof Dropped>;
 
 export const FileKind = z.enum(["image", "video", "model", "document", "other"]);
 export type FileKind = z.infer<typeof FileKind>;

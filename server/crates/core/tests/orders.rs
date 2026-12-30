@@ -84,6 +84,7 @@ struct Shop {
     sent: Vec<Work>,
     writes: Vec<Write>,
     news: Vec<NewsKind>,
+    dropped: Vec<RunId>,
 }
 
 impl Shop {
@@ -97,7 +98,8 @@ impl Shop {
 
     fn empty() -> Self {
         let factory = Factory::new([mac()]);
-        let mut shop = Self { factory, runs: 0, now_ms: 0, sent: vec![], writes: vec![], news: vec![] };
+        let mut shop =
+            Self { factory, runs: 0, now_ms: 0, sent: vec![], writes: vec![], news: vec![], dropped: vec![] };
         shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
         shop.does(Event::Connected { machine: mac() });
         shop
@@ -118,6 +120,7 @@ impl Shop {
                     self.tries(Event::Started { order, run: run(self.runs) }).unwrap();
                 }
                 Action::Write(write) => self.writes.push(write),
+                Action::Drop { run, .. } => self.dropped.push(run),
             }
         }
         Ok(receipt)
@@ -420,6 +423,7 @@ fn pausing_holds_the_next_step_and_cancelling_lets_go() {
     shop.command(3, Command::Cancel).unwrap();
     assert_eq!(shop.writes.last(), Some(&Write::Cancel { order: OrderId(12), pull: Some(13) }));
     assert!(!shop.factory.run(&run(2)).unwrap().state.is_open());
+    assert_eq!(shop.dropped, [run(2)]);
     assert_eq!(shop.delivers(says(Verdict::Passed, "worker", "好了")), Ok(Receipt::AlreadyDone));
     shop.does(Event::Cancelled { order: OrderId(12) });
     assert_eq!((shop.order().stage.clone(), shop.order().can()), (Stage::Cancelled, vec![]));
@@ -663,6 +667,7 @@ impl Trial {
         for action in actions {
             match action {
                 Action::Write(write) => self.waiting.push(write),
+                Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
                 Action::Send { work, .. } => {
                     let main = work.session.clone().unwrap_or_else(|| session("main"));
                     self.sent.retain(|sent| sent.run != work.run);

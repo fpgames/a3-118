@@ -31,7 +31,7 @@ use tower_http::{
 };
 
 use crate::{
-    Access, Following, Listening, Request, Requests, Standing, Surroundings, convert,
+    Access, Call, Following, Listening, Request, Requests, Standing, Surroundings, convert,
     login::{Passes, forget},
     reply::Problem,
 };
@@ -163,18 +163,27 @@ async fn listen(
     Machine(machine): Machine,
     State(gate): State<Gate>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Problem> {
+    let name = machine.to_string();
+    let Listening { backlog, coming } = gate.ask(|reply| Request::Listen { machine, reply }).await??;
     let hello = wire::Hello {
         protocol: wire::PROTOCOL,
-        machine: machine.to_string(),
+        machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
+        open: backlog.iter().map(|work| work.run.to_string()).collect(),
     };
-    let Listening { backlog, coming } = gate.ask(|reply| Request::Listen { machine, reply }).await??;
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
-    let work = stream::iter(backlog).chain(ReceiverStream::new(coming)).map(|work| {
-        let work = convert::work(work);
-        Event::default().event(wire::event::WORK).id(work.run.clone()).json_data(work)
+    let calls = stream::iter(backlog.into_iter().map(Call::Do)).chain(ReceiverStream::new(coming));
+    let calls = calls.map(|call| match call {
+        Call::Do(work) => {
+            let work = convert::work(work);
+            Event::default().event(wire::event::WORK).id(work.run.clone()).json_data(work)
+        }
+        Call::Drop(run) => {
+            let dropped = wire::Dropped { run: run.to_string() };
+            Event::default().event(wire::event::DROPPED).json_data(dropped)
+        }
     });
-    let events = stream::iter([hello]).chain(work).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
+    let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(HEARTBEAT)))
 }
 

@@ -7,10 +7,13 @@ import { afterEach, expect, test } from "vitest";
 import { z } from "zod";
 import type { Cindy } from "../src/cindy/cindy.ts";
 import { FileLink, RunView, SayReply, type FileKind } from "../src/generated/protocol.ts";
-import { createLink, type LinkState } from "../src/link/link.ts";
+import { createLink, type Link, type LinkState } from "../src/link/link.ts";
 import { useTool } from "../src/roles/hand-in.ts";
 import { createMachine } from "../src/roles/machine.ts";
 import { FakeCindy } from "./fake-cindy.ts";
+
+const use = (link: Link, tool: string, args: unknown) =>
+  useTool({ link, session: "s-1", settled: () => undefined, alive: () => undefined }, tool, args);
 
 const PROGRAM = `server/target/debug/a3-118${process.platform === "win32" ? ".exe" : ""}`;
 const [ADMIN, MAC] = ["a".repeat(40), "m".repeat(40)];
@@ -171,7 +174,7 @@ test.skipIf(NOT_BUILT)("和真的 Server 说两句话，中间断开重连", { t
   cindy.finish(second, "你说了你好");
   await after.until(async () => (await admin(RunView, `/v1/runs/${second}`)).state.kind === "finished");
   const view = await admin(RunView, `/v1/runs/${second}`);
-  expect(view.state).toMatchObject({ result: { kind: "answered", session: "s-1", answer: "你说了你好" } });
+  expect(view.state).toMatchObject({ result: { kind: "answered", answer: "你说了你好" } });
   expect(cindy.sessions.size).toBe(1);
 });
 
@@ -205,7 +208,7 @@ test.skipIf(NOT_BUILT)("会话做出文件，直接传到存储，少一样会�
   const handIn = async (name: string, text: string) => {
     const body = Buffer.from(text);
     const md5 = createHash("md5").update(body).digest("hex");
-    const reply = await useTool(link, "hand_in", { run, files: [{ name, bytes: body.length, md5 }] });
+    const reply = await use(link, "hand_in", { run, files: [{ name, bytes: body.length, md5 }] });
     if (!reply.ok) throw new Error(reply.message);
     const command = Commands.parse(reply.result).files[0]?.upload ?? "";
     const headers = new Headers();
@@ -215,13 +218,13 @@ test.skipIf(NOT_BUILT)("会话做出文件，直接传到存储，少一样会�
     return (await fetch(url, { method: "PUT", headers, body })).status;
   };
   expect(await handIn("正面 1.png", "一张图")).toBe(200);
-  const half = await useTool(link, "hand_in_done", { run });
+  const half = await use(link, "hand_in_done", { run });
   expect(half.ok).toBe(false);
   expect(JSON.stringify(half)).toContain("还缺：文档");
   cindy.finish(run, "好了");
   await until(() => cindy.sent.has(`host-${run}-remind-1`));
   expect(await handIn("说明.md", "# 说明")).toBe(200);
-  expect(await useTool(link, "hand_in_done", { run })).toMatchObject({ ok: true });
+  expect(await use(link, "hand_in_done", { run })).toMatchObject({ ok: true });
   cindy.finish(`${run}-remind-1`, "补上了");
   await until(async () => (await admin(RunView, `/v1/runs/${run}`)).state.kind === "finished");
   const view = await admin(RunView, `/v1/runs/${run}`);
