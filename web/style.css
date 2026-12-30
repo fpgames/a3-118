@@ -227,6 +227,13 @@ a {
 .big:disabled {
   color: var(--disabled);
 }
+.big .mark {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.45em;
+  vertical-align: -0.2em;
+  fill: currentColor;
+}
 .small {
   height: 44px;
   padding: 0 20px;

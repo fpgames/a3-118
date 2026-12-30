@@ -3,6 +3,7 @@ import type { Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
 import { pipelines, tabs } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
+import { GitHubMark } from "../parts/github.tsx";
 import { go, usePath } from "../parts/hooks.ts";
 import { Plate, Slant } from "../parts/plate.tsx";
 import { tabPlate } from "../parts/shape.ts";
@@ -54,7 +55,7 @@ function Door() {
           location.assign("/login");
         }}
       >
-        用 GitHub 登录
+        <GitHubMark />用 GitHub 登录
       </Big>
     </main>
   );
