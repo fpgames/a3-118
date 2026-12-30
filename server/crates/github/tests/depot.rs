@@ -236,3 +236,19 @@ async fn an_order_without_a_branch_gets_nothing() {
     let told = Command::new("git").current_dir(yard.root.join("remote")).args(["branch", "--list"]).output();
     assert!(!String::from_utf8_lossy(&told.unwrap().stdout).contains("a3-118/13"));
 }
+
+#[tokio::test]
+async fn an_author_made_up_from_the_name_of_the_computer_is_sent_back() {
+    let yard = Yard::new();
+    for host in ["studio.local", "studio", "studio.(none)"] {
+        yard.start_over();
+        yard.write("a.txt", "一\n");
+        yard.git(&["add", "-A"]);
+        let made_up = format!("user.email=someone@{host}");
+        yard.git(&["-c", &made_up, "commit", "-q", "-m", "一"]);
+        let reason = yard.refused().await;
+        assert!(reason.contains("作者邮箱") && !reason.contains("studio"), "{reason}");
+    }
+    yard.git(&["commit", "-q", "--amend", "--no-edit", "--reset-author"]);
+    assert_eq!(yard.push().await.unwrap().commits, 1);
+}

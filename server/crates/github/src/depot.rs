@@ -18,6 +18,10 @@ const MAIN: &str = "refs/a3-118/main";
 const CHECKS: &str = ".github/workflows/";
 const POINTER: &str = "version https://git-lfs.github.com/spec/";
 const LEFTOVERS: [&str; 3] = ["out", "in", ".claude"];
+const HOSTS: [&str; 5] = [".local", ".lan", ".internal", ".localdomain", ".(none)"];
+const NAMELESS: &str = "提交的作者邮箱是 git 拿电脑名凑的，会带出机器名。先在这个仓库里配上 \
+                        git config user.name A3-118 和 git config user.email a3-118@users.noreply.github.com，\
+                        再用 git rebase origin/HEAD --exec \"git commit --amend --no-edit --reset-author\" 把提交改过来，重新打包";
 const REDO: &str = "这些内容在提交里，后面再补一个提交也去不掉。改好以后用 git commit --amend 或者 git rebase \
                     把那个提交本身改掉，再重新打包";
 
@@ -100,6 +104,7 @@ impl Depot {
         }
         let code = self.measure(tip, coming).await?;
         self.look_at_places(coming).await?;
+        self.look_at_authors(tip, coming).await?;
         self.look_at_messages(tip, coming).await?;
         self.look_at_lines(tip, coming).await?;
         let to = format!("{coming}:refs/heads/{name}");
@@ -176,6 +181,19 @@ impl Depot {
                     "{path} 不是这件活的改动，是工厂和 Cindy 放东西的文件夹，不能提交。{REDO}"
                 )));
             }
+        }
+        Ok(())
+    }
+
+    async fn look_at_authors(&self, tip: &str, coming: &str) -> Result<(), CodeError> {
+        let (old, main) = (format!("^{tip}"), format!("^{MAIN}"));
+        let emails = self.text(&["log", "--format=%ae%n%ce", coming, &old, &main]).await?;
+        let made_up = |email: &&str| {
+            let host = email.rsplit('@').next().unwrap_or_default();
+            !host.contains('.') || HOSTS.iter().any(|end| host.ends_with(end))
+        };
+        if emails.lines().any(|email| made_up(&email)) {
+            return Err(refused(NAMELESS));
         }
         Ok(())
     }

@@ -70,7 +70,7 @@ const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_N
 const FOLDER = "里面先放一个 .gitignore，内容是一个 *，这样 git 不会管它";
 
 const committing = (run: string): string => `
-1. 在当前目录里改。只改这件活要改的，照项目自己的规矩跑过检查，再用 git commit 提交。
+1. 在当前目录里改。只改这件活要改的，照项目自己的规矩跑过检查，再用 git commit 提交。git config user.email 是空的，就先在这个仓库里配上：git config user.name A3-118，git config user.email a3-118@users.noreply.github.com。
 2. 不要 git push，你没有权限，由工厂来推。
 3. 建一个 out 文件夹，${FOLDER}。
 4. 打包：git bundle create out/code.bundle HEAD --not --remotes
