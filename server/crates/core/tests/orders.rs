@@ -1051,6 +1051,13 @@ fn only_the_machine_doing_the_work_can_say_its_session_asks() {
     let mut shop = Shop::new("strict");
     let run = shop.sent[0].run.clone();
     let prompt = Some(card(PromptKind::Approval, "main"));
-    let refused = shop.tries(Event::Prompted { run: run.clone(), machine: win(), prompt });
-    assert_eq!(refused, Err(Refusal::NotYours(run)));
+    let refused = shop.tries(Event::Prompted { run: run.clone(), machine: win(), prompt: prompt.clone() });
+    assert_eq!(refused, Err(Refusal::NotYours(run.clone())));
+
+    shop.now_ms += 180 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "在做 do");
+    let late = shop.tries(Event::Prompted { run, machine: mac(), prompt });
+    assert_eq!(late, Ok(Receipt::AlreadyDone), "上一次执行的卡片不算这一次的");
 }
