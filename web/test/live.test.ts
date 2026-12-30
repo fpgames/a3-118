@@ -98,11 +98,12 @@ describe("界面跟着工厂走", () => {
   });
 
   test("重新取全部的时候来了新变化，旧的不会盖掉新的", async () => {
-    const { live, hear, server, inside } = world([order(1)]);
+    const { live, hear, server, inside, asked } = world([order(1)]);
     await live.start();
     hear().reset();
     server.set(1, order(1, { title: "改过的" }));
     hear().news(news(2, 1));
+    await expect.poll(() => asked).toEqual([1, 1]);
     await settle();
     expect(inside().orders.get(1)?.title).toBe("改过的");
   });

@@ -338,7 +338,18 @@ fn who_may_deliver_what_is_checked() {
     assert_eq!(shop.delivers(Outcome::Delivered(vague)), Err(Refusal::BadChecks));
     shop.passes("main");
     assert_eq!(shop.delivers(says(Verdict::Passed, "main", "我替它说通过")), Err(Refusal::NotByMain));
+    assert_eq!(shop.delivers(says(Verdict::Rejected, "main", "我替它说不行")), Err(Refusal::NotByMain));
     shop.passes("worker");
+}
+
+#[test]
+fn the_main_session_says_so_when_no_worker_can_be_opened() {
+    let mut shop = Shop::new("review");
+    shop.passes("main");
+    shop.delivers(says(Verdict::Blocked, "main", "协同会话开不了：来源不可用")).unwrap();
+    shop.writes_down();
+    let Stage::Stopped { reason, .. } = &shop.order().stage else { panic!("应该停下来") };
+    assert!(reason.contains("协同会话开不了：来源不可用"), "{reason}");
 }
 
 #[test]

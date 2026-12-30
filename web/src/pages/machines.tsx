@@ -170,6 +170,7 @@ function Code({ code, online, machine }: CodeProps) {
       <ol class="guide">
         <li>在那台电脑的 Cindy 里装上 A3-118 插件。</li>
         <li>打开插件的设置，把下面两样填进去，点「连接」。</li>
+        <li>剩下的它自己来：把项目拉下来，在 Cindy 里建好，然后开始接活。</li>
       </ol>
       {copy("Server 地址", location.host)}
       {copy("接入码", code)}

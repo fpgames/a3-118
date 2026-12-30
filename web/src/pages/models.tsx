@@ -32,6 +32,7 @@ interface ModelsProps {
   readonly close: () => void;
 }
 
+const BORROWED = "这个来源不是那台电脑自己的。Cindy 不替它自动审批，要跑命令的步骤会停下来等人点。";
 const SPEEDS = { off: "关", on: "开", ultra: "最快" } as const;
 
 export function Models({ api, machines, machine, chosen, without, choose, close }: ModelsProps) {
@@ -210,6 +211,7 @@ function Tune({ choice, change }: { readonly choice: Choice; readonly change: (c
         {item.source}
         {item.about !== "" && ` · ${item.about}`}
       </p>
+      {item.place.kind !== "own" && <p class="problem">{BORROWED}</p>}
       <Field name="引擎">
         <Segments
           label="引擎"

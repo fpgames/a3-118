@@ -301,14 +301,17 @@ async fn work_moves_to_another_machine_when_the_first_one_lacks_the_model() {
     let (github, database) = (workshop().await, Database::new().await);
     let server = Server::with(&github, &database).await;
     server.choose("one", "do", LUNA).await;
-    let code = server.join("win-1").await;
     let poor = server.acting(|_| vec![json!({ "kind": "unfit", "reason": "没有这个来源" })]);
     server.online("mac-7", true).await;
     let number = server.place("one").await;
+    assert!(server.stopped(number).await.contains("没有机器能用"));
+    let code = server.join("win-1").await;
+    server.command(number, Command::Retry { note: "图在群里".to_owned() }).await;
     server.waiting(number, "away").await;
     let rich = Machine::diligent(&server.url, &code);
     server.ready(number).await;
-    assert_eq!((poor.seen().len(), rich.seen().len()), (1, 1));
+    assert_eq!((poor.seen().len(), rich.seen().len()), (2, 1));
+    assert!(text(&rich.seen()[0], "text").contains("下单人补充：图在群里"), "换机器时不能丢了下单人的话");
 }
 
 #[tokio::test]
@@ -474,7 +477,7 @@ async fn a_machine_gets_no_work_until_the_project_is_there() {
     let server = Server::with(&github, &database).await;
     let number = server.place("one").await;
     server.waiting(number, "away").await;
-    let (_line, _) = Line::open(&server, &machine_token()).await;
+    let (line, _) = Line::open(&server, &machine_token()).await;
     server.waiting(number, "unready").await;
     let say = async |state: Value| {
         let machine = format!("Bearer {}", machine_token());
@@ -487,6 +490,33 @@ async fn a_machine_gets_no_work_until_the_project_is_there() {
     server.waiting(number, "unready").await;
     say(json!({ "kind": "ready" })).await;
     server.until(number, "开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+    let second = server.place("one").await;
+    server.until(second, "开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+    drop(line);
+    server.online("mac-7", false).await;
+    let (_line, _) = Line::open(&server, &machine_token()).await;
+    let third = server.place("one").await;
+    server.waiting(third, "unready").await;
+}
+
+#[tokio::test]
+async fn an_order_moves_on_when_its_machine_is_removed() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let first = server.machine();
+    let number = server.place("poster").await;
+    server.until(number, "等人看", |order| order.state == OrderState::Asking).await;
+    drop(first);
+    server.online("mac-7", false).await;
+    let code = server.join("win-1").await;
+    let second = Machine::diligent(&server.url, &code);
+    server.online("win-1", true).await;
+    server.command(number, Command::Approve { note: String::new() }).await;
+    server.waiting(number, "away").await;
+    server.done(Method::DELETE, "/v1/machines/mac-7", Value::Null).await;
+    server.ready(number).await;
+    let seen = second.seen();
+    assert_eq!((seen.len(), seen[0].get("session")), (1, None), "换了机器就开新会话");
 }
 
 #[tokio::test]

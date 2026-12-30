@@ -10,12 +10,12 @@
 
 | 模块 | 从哪看起 |
 |---|---|
-| `crates/core` | `factory.rs`，派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪。`news.rs`，有哪些事件。只是计算 |
+| `crates/core` | `factory.rs`，派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
-| `crates/github` | `workspace.rs`，读写工作仓库。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录 |
+| `crates/github` | `workspace.rs`，读写工作仓库。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |
 | `crates/protocol` | `lib.rs`，和插件往来的全部类型。改完运行 `npm run types` |
-| `crates/gateway` | `routes.rs`，接口。`access.rs`，认出机器和管理口令。`login.rs`，认出登录的人 |
+| `crates/gateway` | `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码的入口。`login.rs`，认出登录的人 |
 | `crates/app` | `engine.rs`，主循环。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
 | `crates/fake` | 测试用的假 GitHub 和假机器 |
 
