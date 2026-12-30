@@ -154,7 +154,7 @@ function Guide({ close }: GuideProps) {
   return (
     <Dialog title="加一台机器" onClose={close}>
       <ol class="guide">
-        <li>在那台电脑的 Cindy 里装上 A3-118 插件，打开它的设置。</li>
+        <li>那台电脑先装好 Git，再在 Cindy 里装上 A3-118 插件，打开它的设置。</li>
         <li>填下面这个地址，点「连接」。它会显示一个短号。</li>
         <li>回到这一页，核对短号一样，点「同意」。</li>
       </ol>
