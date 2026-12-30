@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT body FROM unopened",
+  "query": "SELECT body FROM orders WHERE repo = $1 ORDER BY number",
   "describe": {
     "columns": [
       {
@@ -9,18 +9,20 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "unopened",
+            "table": "orders",
             "name": "body"
           }
         }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "d99bdeaca06649bfcbb6ea8c20816d7fa57da57c01cd0ffba50918c6d80abeb8"
+  "hash": "eeb6c744ee143e9a258d223355808b000c73dbea96fc1f344ef9c2af94079b77"
 }

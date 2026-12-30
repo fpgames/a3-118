@@ -1,15 +1,15 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT body FROM orders ORDER BY number",
+  "query": "SELECT body AS \"body!\" FROM machines WHERE body IS NOT NULL",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "body",
+        "name": "body!",
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "orders",
+            "table": "machines",
             "name": "body"
           }
         }
@@ -19,8 +19,8 @@
       "Left": []
     },
     "nullable": [
-      false
+      true
     ]
   },
-  "hash": "69920f5573855e56700d4140834e684f60289c540dc80587de314ab30d0810d8"
+  "hash": "16d9b7af08b0bc3ee11c7aec857682399625ab5a7553ef50eafb35e296aad79c"
 }

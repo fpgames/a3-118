@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO unopened (key, body, repo) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET body = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8eed19581abc25a6ebdb5d39e3e788d63bdbf427aa094837c5a605445febe18f"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE unopened SET repo = $1 WHERE repo = ''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "abbe49226f71f63369571b3840881f217fd8401bb708dc5066595299f377bf30"
+}
