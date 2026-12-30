@@ -82,6 +82,7 @@ async fn what_is_saved_comes_back_after_reopening() {
         entries: &entries,
     };
     store.save(&first).await.unwrap();
+    assert_eq!(store.load().await.unwrap().placing, std::slice::from_ref(&placing));
     let again = [entry(2), entry(3)];
     let second = Batch {
         orders: vec![&ready],

@@ -443,6 +443,23 @@ fn a_machine_that_stays_away_stops_its_orders() {
 }
 
 #[test]
+fn a_machine_that_never_returns_after_a_restart_stops_its_orders() {
+    let mut shop = Shop::new("strict");
+    let Disk { orders, placing, runs } = std::mem::take(&mut shop.saved);
+    shop.saved = Disk { orders: orders.clone(), placing: placing.clone(), runs: runs.clone() };
+    shop.factory = Factory::new([mac(), win()]);
+    shop.now_ms = 60 * MINUTE_MS;
+    let (orders, placing, runs) = (orders.into_values(), placing.into_values(), runs.into_values());
+    shop.factory.restore(orders.collect(), placing.collect(), runs.collect(), shop.now_ms);
+    shop.now_ms += 9 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms += MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 那台电脑离线超过 10 分钟");
+}
+
+#[test]
 fn a_step_that_never_ends_is_stopped_and_the_machine_lets_go() {
     let mut shop = Shop::new("strict");
     shop.now_ms += 179 * MINUTE_MS;

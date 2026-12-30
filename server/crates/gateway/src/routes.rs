@@ -141,11 +141,7 @@ impl FromRequestParts<Gate> for Member {
         let known =
             gate.passes.person(&parts.headers, now_ms).filter(|_| !Access::has_bearer(&parts.headers));
         let person = known.ok_or(Problem::Unauthorized)?;
-        let role = match gate.passes.role(&person, now_ms) {
-            Some(role) => role,
-            None => gate.learn(&person, now_ms).await?,
-        };
-        match role {
+        match gate.standing(&person, now_ms).await? {
             Standing::Outsider => Err(Problem::NotAllowed),
             Standing::Writer => Ok(Self { person, admin: false }),
             Standing::Admin => Ok(Self { person, admin: true }),
@@ -154,6 +150,19 @@ impl FromRequestParts<Gate> for Member {
 }
 
 impl Gate {
+    async fn standing(&self, person: &Person, now_ms: u64) -> Result<Standing, Problem> {
+        match self.passes.role(person, now_ms) {
+            Some(role) => Ok(role),
+            None => self.learn(person, now_ms).await,
+        }
+    }
+
+    async fn still_lets_in(&self, visitor: Option<&Person>) -> bool {
+        let Some(person) = visitor else { return true };
+        let standing = self.standing(person, (self.now_ms)()).await;
+        standing.is_ok_and(|standing| standing != Standing::Outsider)
+    }
+
     async fn learn(&self, person: &Person, now_ms: u64) -> Result<Standing, Problem> {
         let role = self.ask(|reply| Request::Standing { person: person.clone(), reply }).await??;
         self.passes.learn(person, role, now_ms);
@@ -323,7 +332,7 @@ async fn shop(_: Member, State(gate): State<Gate>) -> Result<Json<wire::Shop>, P
 }
 
 async fn events(
-    _: Member,
+    Member { person, .. }: Member,
     State(gate): State<Gate>,
     headers: HeaderMap,
     Query(After { after }): Query<After>,
@@ -332,8 +341,12 @@ async fn events(
     let after = seen.or(after);
     let Following { backlog, coming } = gate.ask(|reply| Request::Follow { after, reply }).await?;
     let reset = backlog.is_none().then(|| Event::default().event(wire::event::RESET).data("{}"));
+    let visitor = (!gate.access.is_admin(&headers)).then_some(person);
     let coming = BroadcastStream::new(coming)
-        .take_while(|entry| ready(entry.is_ok()))
+        .take_while(move |entry| {
+            let (complete, gate, visitor) = (entry.is_ok(), gate.clone(), visitor.clone());
+            async move { complete && gate.still_lets_in(visitor.as_ref()).await }
+        })
         .filter_map(|entry| ready(entry.ok()));
     let news = stream::iter(backlog.unwrap_or_default()).chain(coming).map(|entry: Entry| {
         let seq = entry.seq.to_string();

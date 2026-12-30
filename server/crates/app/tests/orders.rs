@@ -1,6 +1,13 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use a3_app::{Client, Pace, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_fake::{Database, Fault, GitHub, LOGIN, Machine, REPO, Script, TOKEN, delivered};
@@ -54,11 +61,12 @@ struct Opening<'a> {
     database: Option<&'a Database>,
     token: &'a str,
     sign_key: String,
+    later_ms: Arc<AtomicU64>,
 }
 
 impl<'a> Opening<'a> {
     fn new(github: &'a GitHub) -> Self {
-        Self { github, database: None, token: TOKEN, sign_key: sign_key() }
+        Self { github, database: None, token: TOKEN, sign_key: sign_key(), later_ms: Arc::default() }
     }
 
     async fn open(self) -> Server {
@@ -90,7 +98,10 @@ impl<'a> Opening<'a> {
             longest_wait: quick,
             tick: Duration::from_secs(1),
         };
-        let world = World { pace, ..World::real() };
+        let real = World::real();
+        let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
+        let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
+        let world = World { pace, now_ms, ..real };
         let tools = Tools { storage: None, workspace, door, store };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
@@ -165,12 +176,38 @@ impl Server {
         self.until(number, "PR 转正", |order| order.state == OrderState::Ready).await
     }
 
+    async fn enter(&self, github: &GitHub, person: &str) -> (String, String) {
+        let http = browser();
+        let get = async |path: &str, cookie: &str| {
+            let reply =
+                http.get(format!("{}{path}", self.url)).header("cookie", cookie).send().await.unwrap();
+            let header = |name| {
+                let value = reply.headers().get(name).map(|value| value.to_str().unwrap().to_owned());
+                value.unwrap_or_default()
+            };
+            (header(LOCATION), header(SET_COOKIE).split(';').next().unwrap().to_owned())
+        };
+        let (way, remembered) = get("/login", "").await;
+        assert!(
+            way.starts_with(&format!("{}/login/oauth/authorize?client_id=app-id", github.url))
+                && !way.contains("scope")
+        );
+        let state = way.rsplit_once("state=").unwrap().1;
+        let back = format!("/login/callback?code=code-{person}&state={state}");
+        assert_eq!(get(&back, "").await.0, "/?login=again");
+        get(&back, &remembered).await
+    }
+
     async fn stopped(&self, number: u64) -> String {
         let order =
             self.until(number, "停下来", |order| matches!(order.state, OrderState::Stopped { .. })).await;
         let OrderState::Stopped { reason } = order.state else { panic!() };
         reason
     }
+}
+
+fn browser() -> reqwest::Client {
+    reqwest::Client::builder().redirect(Policy::none()).build().unwrap()
 }
 
 async fn workshop() -> GitHub {
@@ -589,31 +626,11 @@ async fn only_people_who_can_write_to_the_repository_get_in() {
         github.allow(person, permission);
     }
     let server = Server::start(&github).await;
-    let http = reqwest::Client::builder().redirect(Policy::none()).build().unwrap();
+    let http = browser();
     let get = async |path: &str, cookie: &str| {
         http.get(format!("{}{path}", server.url)).header("cookie", cookie).send().await.unwrap()
     };
-    let cookie = |reply: &reqwest::Response| {
-        let cookie = reply.headers().get(SET_COOKIE).map(|cookie| cookie.to_str().unwrap().to_owned());
-        cookie.unwrap_or_default().split(';').next().unwrap().to_owned()
-    };
-    let place =
-        |reply: &reqwest::Response| reply.headers().get(LOCATION).unwrap().to_str().unwrap().to_owned();
-    let enter = async |person: &str| {
-        let sent = get("/login", "").await;
-        let (remembered, way) = (cookie(&sent), place(&sent));
-        assert!(
-            way.starts_with(&format!("{}/login/oauth/authorize?client_id=app-id", github.url))
-                && !way.contains("scope")
-        );
-        let state = way.rsplit_once("state=").unwrap().1.to_owned();
-        assert_eq!(
-            place(&get(&format!("/login/callback?code=code-{person}&state={state}"), "").await),
-            "/?login=again"
-        );
-        let back = get(&format!("/login/callback?code=code-{person}&state={state}"), &remembered).await;
-        (place(&back), cookie(&back))
-    };
+    let enter = async |person: &str| server.enter(&github, person).await;
     assert_eq!(enter("reader").await, ("/?login=denied".to_owned(), String::new()));
     assert_eq!(enter("nobody").await.0, "/?login=denied");
     let (to, writer) = enter("writer-1").await;
@@ -648,6 +665,49 @@ async fn only_people_who_can_write_to_the_repository_get_in() {
     let say =
         http.post(format!("{}/v1/admin/say", server.url)).header("cookie", &writer).json(&json!({})).send();
     assert_eq!(say.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn losing_the_permission_closes_every_door_within_five_minutes() {
+    let github = workshop().await;
+    github.allow("writer-1", "write");
+    let later_ms = Arc::<AtomicU64>::default();
+    let server = Opening { later_ms: later_ms.clone(), ..Opening::new(&github) }.open().await;
+    let (_, pass) = server.enter(&github, "writer-1").await;
+    let http = browser();
+    let get = async |path: &str| {
+        http.get(format!("{}{path}", server.url)).header("cookie", &pass).send().await.unwrap()
+    };
+    let mut news = Box::pin(get("/v1/events").await.bytes_stream());
+    let mut heard = String::new();
+    let number = server.place("one").await;
+    timeout(SOON, async {
+        while !heard.contains(r#""kind":"queued""#) {
+            heard.push_str(str::from_utf8(&news.next().await.unwrap().unwrap()).unwrap());
+        }
+    })
+    .await
+    .expect("能写入的时候听得到");
+
+    github.allow("writer-1", "read");
+    later_ms.store(5 * 60 * 1000, Ordering::Relaxed);
+    let other = server.place("one").await;
+    let mut after = String::new();
+    timeout(SOON, async {
+        while let Some(part) = news.next().await {
+            after.push_str(str::from_utf8(&part.unwrap()).unwrap());
+        }
+    })
+    .await
+    .expect("收回权限以后，听着的也要断开");
+    assert!(!after.contains(&format!(r#""order":{other}"#)), "{after}");
+    for path in ["/v1/me", "/v1/orders", &format!("/v1/orders/{number}"), "/v1/events"] {
+        assert_eq!(get(path).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let order = CommandOrder { key: new_command_key().to_string(), command: Command::Cancel };
+    let cancel = http.post(format!("{}/v1/orders/{number}/commands", server.url));
+    let refused = cancel.header("cookie", &pass).json(&order).send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
