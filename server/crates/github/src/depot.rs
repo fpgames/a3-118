@@ -173,6 +173,9 @@ impl Depot {
         let known = self.text(&["ls-tree", "--name-only", "-z", MAIN]).await?;
         let known: Vec<_> = known.split('\0').collect();
         for path in changed.split('\0').filter(|path| !path.is_empty()) {
+            if let Err(leak) = self.screen.check_code(path) {
+                return Err(refused(format!("有个文件的名字里有{}。{REDO}", leak.said())));
+            }
             if path.starts_with(CHECKS) {
                 return Err(refused(format!("{path} 是 GitHub 的自动检查，要人自己改，工厂不推")));
             }
@@ -201,10 +204,10 @@ impl Depot {
 
     async fn look_at_messages(&self, tip: &str, coming: &str) -> Result<(), CodeError> {
         let (old, main) = (format!("^{tip}"), format!("^{MAIN}"));
-        let messages = self.text(&["log", "--format=%B", coming, &old, &main]).await?;
+        let messages = self.text(&["log", "--format=%an%n%cn%n%B", coming, &old, &main]).await?;
         messages.lines().try_for_each(|line| {
             let leak = self.screen.check_code(line).err();
-            leak.map_or(Ok(()), |leak| Err(refused(format!("提交说明里有{}。{REDO}", leak.said()))))
+            leak.map_or(Ok(()), |leak| Err(refused(format!("提交说明或者作者名里有{}。{REDO}", leak.said()))))
         })
     }
 

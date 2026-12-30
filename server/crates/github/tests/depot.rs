@@ -187,7 +187,7 @@ async fn secrets_and_private_places_never_leave() {
     yard.start_over();
     yard.write("src/a.rs", "第一行\n");
     yard.commit("在 mac-7 上写的");
-    assert!(yard.refused().await.contains("提交说明里有机器名"));
+    assert!(yard.refused().await.contains("提交说明或者作者名里有机器名"));
 }
 
 #[tokio::test]
@@ -281,4 +281,19 @@ async fn writing_it_another_way_does_not_get_it_through() {
     yard.write("README.md", "100%25 &amp; a\\/b &#20320; https:\\/\\/a.example.com\\/home\n");
     yard.commit("平常的写法");
     assert_eq!(yard.push().await.unwrap().files, 1);
+}
+
+#[tokio::test]
+async fn names_of_files_and_authors_are_looked_at_too() {
+    let yard = Yard::new();
+    yard.write("notes/mac-7.md", "一\n");
+    yard.commit("一");
+    let reason = yard.refused().await;
+    assert!(reason.contains("有个文件的名字里有机器名"), "{reason}");
+    yard.start_over();
+    yard.write("a.txt", "一\n");
+    yard.git(&["add", "-A"]);
+    yard.git(&["-c", "user.name=mac-7", "commit", "-q", "-m", "一"]);
+    let reason = yard.refused().await;
+    assert!(reason.contains("作者名里有机器名"), "{reason}");
 }

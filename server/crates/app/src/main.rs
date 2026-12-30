@@ -429,6 +429,7 @@ fn describe(file: &FileView) -> String {
 fn print(view: &RunView) -> Result<(), Failure> {
     let mut out = stdout().lock();
     writeln!(out, "执行编号  {}", view.run)?;
+    writeln!(out, "机器      {}", view.machine)?;
     for file in &view.files {
         writeln!(out, "文件      {}", describe(file))?;
     }
