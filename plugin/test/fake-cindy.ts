@@ -128,6 +128,8 @@ export class FakeCindy implements Sessions {
     return Promise.resolve(project);
   };
 
+  readonly saveFile = (): Promise<never> => Promise.reject(new Error("存文件由插件的工具去做"));
+
   readonly hideProject = (project: string): Promise<void> => {
     this.projects.delete(project);
     return Promise.resolve();

@@ -290,3 +290,23 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
   ]);
   expect(await cindy.hasProject("/projects/game")).toBe(false);
 });
+
+test("请 Cindy 把文件直接存进会话的文件夹", async () => {
+  const asked: unknown[] = [];
+  const answers: unknown[] = [
+    { ok: true, status: 200, file: { file_name: "灯-1.png", bytes: 3, mime_type: "image/png" } },
+    { ok: true, status: 403, body: "<Error/>" },
+    { ok: false, message: "票据无效" },
+  ];
+  const fetch = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve(answers.shift());
+  };
+  const cindy = realCindy(raw({}, fetch), unused);
+  const save = () => cindy.saveFile("c-1", "https://files.example.com/a", "t-1", "灯.png");
+  expect(await save()).toEqual({ kind: "saved", name: "灯-1.png", bytes: 3 });
+  expect(await save()).toEqual({ kind: "failed", reason: "存储回了 403" });
+  expect(await save()).toEqual({ kind: "failed", reason: "票据无效" });
+  const saveTo = { token: "t-1", filename: "灯.png" };
+  expect(asked[0]).toMatchObject({ callId: "c-1", as: "file", saveTo });
+});

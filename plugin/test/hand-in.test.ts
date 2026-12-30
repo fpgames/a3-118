@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
+import type { Saved } from "../src/cindy/cindy.ts";
 import type { Answer, Delivery, Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
 import type { Inspected } from "../src/roles/machine.ts";
@@ -27,6 +28,7 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
 }
 
 let inspected: Inspected = { ok: true };
+let saving = (_url: string, _ticket: string, name: string): Saved => ({ kind: "saved", name, bytes: 3 });
 const settled: string[] = [];
 const alive: string[] = [];
 const use = (link: Link, tool: string, args: unknown, session: string | undefined = "s-1") =>
@@ -34,6 +36,7 @@ const use = (link: Link, tool: string, args: unknown, session: string | undefine
     {
       link,
       session,
+      save: (url, ticket, name) => Promise.resolve(saving(url, ticket, name)),
       inspect: () => Promise.resolve(inspected),
       settled: (run) => settled.push(run),
       alive: (run) => alive.push(run),
@@ -125,7 +128,9 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   expect(await use(link, "deliver", args)).toMatchObject({ ok: true });
   expect(asked.at(-1)).toMatchObject(["r1", { used: "Coast 3" }]);
   const inspect = () => Promise.resolve(inspected);
-  const nobody = { link, session: undefined, inspect, settled: () => undefined, alive: () => undefined };
+  const save = () => Promise.reject(new Error("用不到"));
+  const quiet = { settled: () => undefined, alive: () => undefined };
+  const nobody = { link, session: undefined, save, inspect, ...quiet };
   expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
   expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
 });
@@ -136,9 +141,27 @@ test("看前面交的文件、说还没做完", async () => {
     ...linkWith(down, down),
     inputs: () => Promise.resolve({ ok: true, value: { files: [file] } }),
   };
-  const reply = await use(link, "get_files", { run: "r1" });
-  expect(JSON.stringify(reply)).toContain('curl -sS -o \\"灯.png\\" \\"https://files.example.com/a?x=1\\"');
-  expect(JSON.stringify(reply)).toContain("申请联网权限");
+  const blind = await use(link, "get_files", { run: "r1" });
+  expect(blind).toMatchObject({ ok: false });
+  expect(JSON.stringify(blind)).toContain("save_dir");
+
+  const args = { run: "r1", save_deposit: { token: "t-1", dir_name: "in" } };
+  const asked: unknown[] = [];
+  saving = (url, ticket, name) => {
+    asked.push([url, ticket, name]);
+    return { kind: "saved", name: "灯-1.png", bytes: 3 };
+  };
+  const kept = { result: { files: [{ name: "灯.png", saved: "灯-1.png" }] } };
+  expect(await use(link, "get_files", args)).toMatchObject(kept);
+  expect(asked).toEqual([[file.url, "t-1", "灯.png"]]);
+
+  saving = (_url, _ticket, name) => ({ kind: "saved", name, bytes: 2 });
+  expect(JSON.stringify(await use(link, "get_files", args))).toContain("只存下来一部分");
+  saving = () => ({ kind: "failed", reason: "票据写满了" });
+  const reply = JSON.stringify(await use(link, "get_files", args));
+  expect(reply).toContain("票据写满了");
+  expect(reply).toContain('curl -sS -o \\"灯.png\\" \\"https://files.example.com/a?x=1\\"');
+  expect(reply).toContain("require_escalated");
   expect(await use(link, "not_yet", { run: "r1" })).toMatchObject({ ok: true });
   expect(alive).toEqual(["r1"]);
 });

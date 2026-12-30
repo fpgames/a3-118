@@ -106,20 +106,23 @@ export function Pipelines(props: PipelinesProps) {
       )}
       <div class="workshop">
         <nav class="pipes" aria-label="流水线">
-          {[...listed, ...pipelines].map((one) => (
-            <button
-              key={one.id}
-              type="button"
-              aria-current={one.id === id}
-              onClick={() => {
-                go(`/pipelines/${one.id}`);
-              }}
-            >
-              <b>{(drafts[one.id]?.pipeline ?? one).name || "还没起名"}</b>
-              <small>{one.steps.map((step) => step.name || "没起名").join(" → ")}</small>
-              {(drafts[one.id] ?? listed.includes(one)) && <em>没保存</em>}
-            </button>
-          ))}
+          {[...listed, ...pipelines].map((one) => {
+            const { name, steps } = drafts[one.id]?.pipeline ?? one;
+            return (
+              <button
+                key={one.id}
+                type="button"
+                aria-current={one.id === id}
+                onClick={() => {
+                  go(`/pipelines/${one.id}`);
+                }}
+              >
+                <b>{name || "还没起名"}</b>
+                <small>{steps.map((step) => step.name || "没起名").join(" → ")}</small>
+                {(drafts[one.id] ?? listed.includes(one)) && <em>没保存</em>}
+              </button>
+            );
+          })}
         </nav>
         {draft && (
           <Bench

@@ -72,7 +72,7 @@ const BROKEN_MS = 60_000;
 const ASK_EVERY_MS = 20_000;
 const HELD_MS = 2 * 60_000;
 const HELD =
-  "会话停下来等人点确认，工厂里没有人点。去那台电脑的 Cindy 里看它要做什么，或者给这一步换一个引擎再重试";
+  "会话停下来等人点确认，工厂里没有人点。别人分享的、别的电脑上的模型常会这样，换成那台电脑自己的来源再重试。不是的话，去那台电脑的 Cindy 里看它要做什么";
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;

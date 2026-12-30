@@ -9,6 +9,7 @@ import {
   type Ticket,
   type Work,
 } from "../generated/protocol.ts";
+import type { Saved } from "../cindy/cindy.ts";
 import type { Delivery, Link } from "../link/link.ts";
 import type { Inspected } from "./machine.ts";
 
@@ -22,6 +23,7 @@ const KIND_NAMES: Readonly<Record<FileKind, string>> = {
 
 const HandIn = z.object({ run: z.string(), files: z.array(Offer).min(1) });
 const About = z.object({ run: z.string() });
+const Fetching = About.extend({ save_deposit: z.object({ token: z.string() }).optional() });
 const Deliver = z.object({
   run: z.string(),
   verdict: Verdict,
@@ -33,16 +35,21 @@ const Deliver = z.object({
 export type ToolReply =
   { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly message: string };
 
+export type Save = (url: string, ticket: string, name: string) => Promise<Saved>;
+
 export interface ToolNeeds {
   readonly link: Link;
   readonly session: string | undefined;
+  readonly save: Save;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
 }
 
 const ONLINE =
-  "这些命令要联网。报 Could not resolve host 或连不上，多半是你的运行环境默认不让联网：申请联网权限，再跑同一条命令，不要因此说做不了";
+  "这些命令要联网。报 Could not resolve host 或连不上，是你的运行环境默认不让联网，不是链接坏了：申请权限再跑同一条命令（Codex 是给命令加上 sandbox_permissions: require_escalated），不要因此说做不了";
+const WHERE =
+  "先在工作目录里建一个 in 文件夹，再用 ghost_call 调一次 get_files，顶层的 save_dir 填这个文件夹的绝对路径。文件会直接存进去，不用自己下载";
 
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");
 
@@ -63,8 +70,11 @@ const delivering = (run: string): string => `
 - checks：查过的每一项和结论，passed、failed 或 untested。没查的写 untested 和原因，不能当成通过。
 - pull：任务单里要 PR 说明时才写，写完整的。
 
-它不收就照原因改好再交。前面的节点交过文件时，调用 get_files 看，run 也填 ${run}。
-还没做完、在等协同时，不用交。`;
+它不收就照原因改好再交。还没做完、在等协同时，不用交。
+
+前面的节点交过文件时，这样拿：${WHERE}。run 也填 ${run}。
+
+工作目录里没跟踪的 in、out 和 .claude 文件夹是工厂和 Cindy 放的，不算改了仓库，不用清理。`;
 
 export function briefing({ run, expects, delivers }: Work): string {
   const parts: string[] = [];
@@ -88,8 +98,19 @@ function upload({ upload }: Ticket): string {
   return `curl -sS -o /dev/null -w "%{http_code}" -T "FILE" ${headers} "${upload.url}"`;
 }
 
-function download({ name, bytes, md5, url }: Input): unknown {
-  return { name, bytes, md5, download: `curl -sS -o "${name}" "${url}"` };
+async function fetched(save: Save, ticket: string, { name, bytes, url }: Input): Promise<unknown> {
+  const saved = await save(url, ticket, name);
+  const whole = saved.kind === "saved" && saved.bytes === bytes;
+  if (whole) return { name, saved: saved.name };
+  const trouble = saved.kind === "saved" ? "只存下来一部分" : saved.reason;
+  return { name, trouble, download: `curl -sS -o "${name}" "${url}"` };
+}
+
+async function fetchAll(save: Save, ticket: string, files: readonly Input[]): Promise<ToolReply> {
+  const done: unknown[] = [];
+  for (const file of files) done.push(await fetched(save, ticket, file));
+  const note = `都在 save_dir 里，直接打开看。写着 trouble 的没存成，用它的命令自己下。${ONLINE}`;
+  return { ok: true, result: { files: done, note } };
 }
 
 function verdict({ absent, missing }: HandedIn): ToolReply {
@@ -114,7 +135,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, inspect, settled, alive } = needs;
+  const { link, session, save, inspect, settled, alive } = needs;
   switch (tool) {
     case "hand_in": {
       const asked = HandIn.safeParse(args);
@@ -133,12 +154,15 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       return answer.ok ? verdict(answer.value) : { ok: false, message: answer.reason };
     }
     case "get_files": {
-      const asked = About.safeParse(args);
+      const asked = Fetching.safeParse(args);
       if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
-      const answer = await link.inputs(asked.data.run);
+      const { run, save_deposit } = asked.data;
+      const answer = await link.inputs(run);
       if (!answer.ok) return { ok: false, message: answer.reason };
-      const files = answer.value.files.map(download);
-      return { ok: true, result: { files, note: files.length > 0 ? ONLINE : "前面没有交过文件" } };
+      const { files } = answer.value;
+      if (files.length === 0) return { ok: true, result: { files, note: "前面没有交过文件" } };
+      if (!save_deposit) return { ok: false, message: `前面交了 ${files.length} 个文件。${WHERE}` };
+      return fetchAll(save, save_deposit.token, files);
     }
     case "deliver": {
       const asked = Deliver.safeParse(args);

@@ -17,6 +17,7 @@ const use = (link: Link, tool: string, args: unknown) =>
     {
       link,
       session: "s-1",
+      save: () => Promise.reject(new Error("用不到")),
       inspect: () => Promise.resolve({ ok: true }),
       settled: () => undefined,
       alive: () => undefined,

@@ -244,6 +244,21 @@ async fn the_models_of_a_machine_are_asked_for_when_someone_wants_to_see_them() 
 }
 
 #[tokio::test]
+async fn a_model_name_that_cannot_be_public_is_left_out() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let _machine = server.acting(|work| {
+        let mut body = delivered(work, "passed", "做好了");
+        body.as_object_mut().unwrap().insert("used".to_owned(), "mac-7 自己的模型".into());
+        vec![body]
+    });
+    let number = server.place("one").await;
+    let done = server.ready(number).await;
+    assert_eq!(done.attempts[0].used, None);
+    assert!(github.comments(number).iter().all(|said| !said.contains("自己的模型")));
+}
+
+#[tokio::test]
 async fn the_chosen_model_goes_with_the_work_and_is_never_swapped() {
     let (github, database) = (workshop().await, Database::new().await);
     let server = Server::with(&github, &database).await;

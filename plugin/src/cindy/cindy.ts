@@ -70,12 +70,17 @@ export type Reply =
   | { readonly kind: "replied"; readonly status: number; readonly body: string }
   | { readonly kind: "unreachable"; readonly reason: string };
 
+export type Saved =
+  | { readonly kind: "saved"; readonly name: string; readonly bytes: number }
+  | { readonly kind: "failed"; readonly reason: string };
+
 export interface Cindy {
   readonly server: () => Promise<string | null>;
   readonly open: (url: string) => Promise<Opened>;
   readonly read: (connection: string, cursor: number, waitMs: number) => Promise<Heard>;
   readonly close: (connection: string) => Promise<void>;
   readonly post: (url: string, body: string) => Promise<Reply>;
+  readonly saveFile: (call: string, url: string, ticket: string, name: string) => Promise<Saved>;
   readonly models: (device?: string) => Promise<Listing>;
   readonly preferences: () => Promise<Preferences>;
   readonly hasProject: (project: string) => Promise<boolean>;

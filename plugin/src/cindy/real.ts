@@ -42,6 +42,7 @@ export type SameOrigin = (
 
 const CONNECTION = "server";
 const REQUEST_TIMEOUT_MS = 30_000;
+const SAVE_TIMEOUT_MS = 300_000;
 const PAGE_SIZE = 100;
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const PAGE_LIMIT = 100;
@@ -51,6 +52,11 @@ const Connections = z.array(
   z.object({ key: z.string(), connections: z.array(z.object({ host: z.string() })) }),
 );
 const Stream = z.object({ ok: z.literal(true), status: z.number(), connectionId: z.string().optional() });
+const OnDisk = z.object({
+  ok: z.literal(true),
+  status: z.number(),
+  file: z.object({ file_name: z.string(), bytes: z.number() }).optional(),
+});
 const Part = z.object({
   ok: z.literal(true),
   events: z.array(
@@ -203,6 +209,15 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       if (trouble.success) return { kind: "unreachable", reason: trouble.data.message };
       const reply = understand(Text, answer, "发送");
       return { kind: "replied", status: reply.status, body: reply.body };
+    },
+    saveFile: async (callId, url, token, filename) => {
+      const saving = { as: "file", saveTo: { token, filename }, timeoutMs: SAVE_TIMEOUT_MS };
+      const answer = await raw.fetch({ url, callId, ...saving });
+      const trouble = Trouble.safeParse(answer);
+      if (trouble.success) return { kind: "failed", reason: trouble.data.message };
+      const { status, file } = understand(OnDisk, answer, "存文件");
+      if (!file) return { kind: "failed", reason: `存储回了 ${status}` };
+      return { kind: "saved", name: file.file_name, bytes: file.bytes };
     },
     models: async (device) => {
       const query = device === undefined ? "" : `?agent_device_id=${encodeURIComponent(device)}`;

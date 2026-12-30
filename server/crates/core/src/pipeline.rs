@@ -262,8 +262,10 @@ fn laid_out(value: &Value, depth: usize) -> String {
     };
     match value {
         Value::Object(fields) if depth > LINES => {
-            let parts: Vec<_> =
-                fields.iter().map(|(name, value)| format!("{}: {value}", json!(name))).collect();
+            let parts: Vec<_> = fields
+                .iter()
+                .map(|(name, value)| format!("{}: {}", json!(name), on_one_line(value)))
+                .collect();
             format!("{{ {} }}", parts.join(", "))
         }
         Value::Object(fields) if !fields.is_empty() => {
@@ -279,8 +281,13 @@ fn laid_out(value: &Value, depth: usize) -> String {
         | Value::Number(_)
         | Value::String(_)
         | Value::Array(_)
-        | Value::Object(_) => value.to_string(),
+        | Value::Object(_) => on_one_line(value),
     }
+}
+
+fn on_one_line(value: &Value) -> String {
+    let Value::Array(items) = value else { return value.to_string() };
+    format!("[{}]", items.iter().map(on_one_line).collect::<Vec<_>>().join(", "))
 }
 
 fn pipeline(
@@ -446,6 +453,7 @@ mod tests {
         assert!(same.contains(
             "\n        { \"id\": \"look\", \"name\": \"看\", \"human\": true, \"back\": \"do\" },\n"
         ));
+        assert!(same.contains(r#""output": ["image", "document"]"#), "{same}");
         dev.id = PipelineId::parse("copy").unwrap();
         dev.name = String::new();
         let unnamed = Config::with(Some(text), &dev).unwrap();

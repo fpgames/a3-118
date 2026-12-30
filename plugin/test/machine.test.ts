@@ -277,7 +277,8 @@ test("要交结论的活，光回答不算，交了才忘掉", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
   await steps(1);
   const text = cindy.sent.get("host-r1")?.text ?? "";
-  for (const part of ["deliver", "run 填 r1", "untested", "get_files"]) expect(text).toContain(part);
+  for (const part of ["deliver", "run 填 r1", "untested", "get_files", "save_dir", "不算改了仓库"])
+    expect(text).toContain(part);
   expect(link.attached).toEqual(["r1 s-1"]);
   cindy.finish("r1", "开了协同，正在等它");
   await steps(3);
