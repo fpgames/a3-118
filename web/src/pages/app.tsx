@@ -7,7 +7,6 @@ import { Big } from "../parts/button.tsx";
 import { GitHubMark } from "../parts/github.tsx";
 import { go, usePath } from "../parts/hooks.ts";
 import { Picker } from "../parts/picker.tsx";
-import { Slant } from "../parts/plate.tsx";
 import { Stage } from "../parts/stage.tsx";
 import { Board } from "./board.tsx";
 import { Detail } from "./detail.tsx";
@@ -163,9 +162,7 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
       {typeof view.shop.problem === "string" && (
         <section class="banner bad">
           <div>
-            <h2>
-              <Slant>现在不能下新订单</Slant>
-            </h2>
+            <h2>现在不能下新订单</h2>
             <p>{view.shop.problem}</p>
           </div>
         </section>

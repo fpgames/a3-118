@@ -7,10 +7,10 @@ import { Dialog } from "../parts/dialog.tsx";
 import { Picker } from "../parts/picker.tsx";
 
 const FIELDS = [
-  ["title", "一句话说要什么", 1],
-  ["want", "要做什么", 4],
-  ["skip", "不做什么", 2],
-  ["done", "怎么算做好", 3],
+  ["title", "一句话说要什么", 1, "会当成标题"],
+  ["want", "要做什么", 4, "写清楚要的东西是什么样"],
+  ["skip", "不做什么", 2, "没有就写「无」"],
+  ["done", "怎么算做好", 3, "检查的人会照着这里一条条看"],
 ] as const;
 type Field = (typeof FIELDS)[number][0];
 
@@ -48,11 +48,12 @@ export function Place({ api, pipelines, chosen, placed, close }: PlaceProps) {
     <Dialog title="下单" onClose={close}>
       <Picker choices={choices(pipelines, [])} chosen={pipeline} choose={setPipeline} />
       <p class="hint">{pipelines.find((one) => one.id === pipeline)?.when}</p>
-      {FIELDS.map(([field, name, rows]) => (
+      {FIELDS.map(([field, name, rows, example]) => (
         <label key={field}>
           {name}
           <textarea
             rows={rows}
+            placeholder={example}
             maxLength={field === "title" ? 60 : 2_000}
             value={words[field]}
             onInput={(event) => {
@@ -62,9 +63,9 @@ export function Place({ api, pipelines, chosen, placed, close }: PlaceProps) {
           />
         </label>
       ))}
-      <p class="hint">没有不做的就写「无」。这些会放到 GitHub 上，别写密钥和本机路径。</p>
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
+        <p>会放到 GitHub 上，别写密钥和本机路径。</p>
         <Big tone="secondary" onClick={close}>
           算了
         </Big>

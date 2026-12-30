@@ -3,6 +3,7 @@ import type { EventView, OrderView } from "../src/generated/protocol.ts";
 import {
   DONE,
   QUEUE,
+  ago,
   cells,
   choices,
   clock,
@@ -10,6 +11,7 @@ import {
   gist,
   lanes,
   pipelines,
+  progress,
   repo,
   size,
   status,
@@ -119,6 +121,28 @@ describe("卡片上的字", () => {
     expect(status(order(1, { paused: true }), 0)).toBe("暂停了");
     expect(clock(3_725_000)).toBe("1:02:05");
     expect(clock(-5)).toBe("0:00");
+  });
+
+  test.each<[string, Partial<OrderView>, string | undefined]>([
+    ["在等机器", {}, "第 1 步，共 3 步"],
+    ["停在第二步", { step: "pick", state: { kind: "asking" } }, "第 2 步，共 3 步"],
+    ["做完了", { state: { kind: "ready" } }, "3 步都做完了"],
+    ["那一步已经不在了", { step: "gone" }, "共 3 步"],
+    ["只有一步，不用说", { pipeline: { ...PIPELINE, steps: PIPELINE.steps.slice(0, 1) } }, undefined],
+  ])("%s，写明第几步", (_, more, expected) => {
+    expect(progress(order(1, more))).toBe(expected);
+  });
+
+  test.each([
+    [59_000, "刚刚"],
+    [60_000, "1 分钟前"],
+    [3_599_000, "59 分钟前"],
+    [3_600_000, "1 小时前"],
+    [86_399_000, "23 小时前"],
+    [259_200_000, "3 天前"],
+    [-5_000, "刚刚"],
+  ])("过了 %i 毫秒写成 %s", (passed, expected) => {
+    expect(ago(1_000_000_000, 1_000_000_000 + passed)).toBe(expected);
   });
 
   test("停下了就说原因，没停就说最近一次交了什么", () => {

@@ -79,6 +79,22 @@ export function moment(atMs: number, nowMs: number): string {
   return yesterday ? `昨天 ${time}` : `${at.getMonth() + 1}月${at.getDate()}日`;
 }
 
+export function ago(atMs: number, nowMs: number): string {
+  const minutes = Math.floor(Math.max(0, nowMs - atMs) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} 小时前` : `${Math.floor(hours / 24)} 天前`;
+}
+
+export function progress(order: OrderView): string | undefined {
+  const { steps } = order.pipeline;
+  if (steps.length < 2) return undefined;
+  if (order.state.kind === "ready" || order.state.kind === "merged") return `${steps.length} 步都做完了`;
+  const at = steps.findIndex((step) => step.id === order.step);
+  return at < 0 ? `共 ${steps.length} 步` : `第 ${at + 1} 步，共 ${steps.length} 步`;
+}
+
 export function status(order: OrderView, nowMs: number): string {
   const { state, paused } = order;
   if (paused && state.kind === "queued") return "暂停了";
@@ -97,9 +113,9 @@ export function status(order: OrderView, nowMs: number): string {
     case "asking":
       return "等你看";
     case "stopped":
-      return "停下了";
+      return "停下了，等你处理";
     case "ready":
-      return "做完了";
+      return "做完了，等你合并";
     case "cancelling":
       return "正在撤销";
     case "merged":

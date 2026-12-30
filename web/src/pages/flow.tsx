@@ -3,18 +3,8 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { OrderView } from "../generated/protocol.ts";
 import { cells, clock, lastOf, mood, verdict, type Cell } from "../model/order.ts";
 import { usePhone } from "../parts/hooks.ts";
-import { Shapes, Slant, useSize, type Paint } from "../parts/plate.tsx";
-import { nodePlate, outline } from "../parts/shape.ts";
 
-const PAINTS: Readonly<Record<Cell, readonly Paint[]>> = {
-  done: [{ shape: nodePlate, fill: "var(--plate)", line: "var(--teal)" }],
-  now: [
-    { shape: outline, line: "var(--primary)", width: 2 },
-    { shape: nodePlate, fill: "var(--primary)" },
-  ],
-  bad: [{ shape: nodePlate, fill: "var(--danger)", line: "var(--danger-edge)" }],
-  rest: [{ shape: nodePlate, fill: "var(--glass-hot)", line: "var(--node-rest)" }],
-};
+const SIGNS: Readonly<Partial<Record<Cell, string>>> = { done: "✓", bad: "!" };
 
 interface Arc {
   readonly path: string;
@@ -60,6 +50,7 @@ export function Flow({ order, nowMs, chosen, choose }: FlowProps) {
           {index > 0 && <i class="arrow" aria-hidden="true" />}
           <Node
             id={step.id}
+            place={index + 1}
             name={step.name}
             cell={cells(order)[index] ?? "rest"}
             about={say(order, step.id, step.human, step.team, nowMs)}
@@ -124,6 +115,7 @@ function arc(row: HTMLElement, pair: string, times: number, index: number, phone
 
 interface NodeProps {
   readonly id: string;
+  readonly place: number;
   readonly name: string;
   readonly about: string;
   readonly cell: Cell;
@@ -131,11 +123,9 @@ interface NodeProps {
   readonly choose: (step: string) => void;
 }
 
-function Node({ id, name, about, cell, chosen, choose }: NodeProps) {
-  const [ref, size] = useSize<HTMLButtonElement>();
+function Node({ id, place, name, about, cell, chosen, choose }: NodeProps) {
   return (
     <button
-      ref={ref}
       type="button"
       data-step={id}
       class={`node ${cell} ${chosen ? "chosen" : ""}`}
@@ -144,16 +134,11 @@ function Node({ id, name, about, cell, chosen, choose }: NodeProps) {
         choose(id);
       }}
     >
-      <Shapes size={size} paints={PAINTS[cell]} />
-      <b>
-        <Slant>{name}</Slant>
-      </b>
-      <small>{about}</small>
-      {cell === "done" && (
-        <svg class="tick" viewBox="0 0 34 34" aria-hidden="true">
-          <path d="M6 18l8 8L29 8" />
-        </svg>
-      )}
+      <i aria-hidden="true">{SIGNS[cell] ?? place}</i>
+      <span>
+        <b>{name}</b>
+        <small>{about}</small>
+      </span>
     </button>
   );
 }
