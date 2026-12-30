@@ -14,7 +14,7 @@
 |---|---|
 | `src/cindy` | `cindy.ts`，要用到 Cindy 的哪些能力。`real.ts`，唯一真的调用 Cindy 的地方 |
 | `src/link` | `link.ts`，连 Server、心跳、断线重连 |
-| `src/roles` | `machine.ts`，机器收活到交结果。`project.ts`，拉项目。`models.ts`，交模型清单、核对用的是不是指定的那个。`hand-in.ts`，会话用的工具：交文件、拿前面的文件、交结论 |
+| `src/roles` | `machine.ts`，机器收活到交结果。`project.ts`，拉项目。`models.ts`，交模型清单、核对用的是不是指定的那个。`hand-in.ts`，会话用的工具：取任务单、交文件、拿前面的文件、交代码、交结论 |
 | `src/settings` | 设置页，填 Server 地址和接入码 |
 | `src/generated` | 从 Server 生成的类型，不手改 |
 

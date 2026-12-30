@@ -8,7 +8,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::try_join_all;
 use reqwest::Method;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     Config, GitHubError,
@@ -212,9 +212,8 @@ impl Workspace {
                 Err(problem) => Err(problem.to_string()),
                 Ok(names) => {
                     let reading = names.into_iter().map(async |name| {
-                        let found = self.api.text(&at(&format!(".agents/skills/{name}/SKILL.md"))).await?;
-                        let skill = found.map(|text| template::without_front_matter(&text).to_owned());
-                        Ok::<_, GitHubError>(skill.map(|skill| (name, skill)))
+                        let found = self.skill_at(&home, &name, commit).await?;
+                        Ok::<_, GitHubError>(found.map(|found| (name, found.words().to_owned())))
                     });
                     let skills: BTreeMap<_, _> = try_join_all(reading).await?.into_iter().flatten().collect();
                     Pipelines::parse(&text, &skills).map_err(|problem| problem.to_string())
@@ -269,9 +268,9 @@ impl Workspace {
                     }
                 }
             }
-            Write::Attempt { order, pull, attempt, step, back, description } => {
-                if let Some(description) = description {
-                    self.describe(*order, *pull, description).await?;
+            Write::Attempt { order, pull, attempt, step, back, title, description } => {
+                if title.is_some() || description.is_some() {
+                    self.describe(*order, *pull, title.as_deref(), description.as_deref()).await?;
                 }
                 if attempt.verdict == Verdict::Rejected && attempt.by.is_some() {
                     self.turn(*order, *pull, PullState::Ready, DRAFT, PullState::Draft).await?;
@@ -574,13 +573,26 @@ impl Workspace {
         Ok(template::PULL.to_owned())
     }
 
-    async fn describe(&mut self, id: OrderId, pull: u64, description: &str) -> Result<(), GitHubError> {
+    async fn describe(
+        &mut self,
+        id: OrderId,
+        pull: u64,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<(), GitHubError> {
         let home = self.home().await?;
         let OrderId(order) = id;
-        let seal = self.seal.close(home.id, &Record::Pull { order });
-        let body = self.screen.pass(page::finished(id, description))?.sealed(&seal);
+        let mut change = Map::new();
+        if let Some(title) = title {
+            change.insert("title".to_owned(), self.screen.pass(title.trim())?.as_str().into());
+        }
+        if let Some(description) = description {
+            let seal = self.seal.close(home.id, &Record::Pull { order });
+            let body = self.screen.pass(page::finished(id, description))?.sealed(&seal);
+            change.insert("body".to_owned(), body.as_str().into());
+        }
         let path = format!("{}/pulls/{pull}", home.path);
-        self.api.send::<Value>(Method::PATCH, &path, &json!({ "body": body.as_str() })).await.map(|_| ())
+        self.api.send::<Value>(Method::PATCH, &path, &Value::Object(change)).await.map(|_| ())
     }
 
     async fn comment(&mut self, id: OrderId, attempt: &Attempt, text: String) -> Result<(), GitHubError> {

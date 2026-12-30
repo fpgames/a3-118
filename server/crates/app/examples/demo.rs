@@ -194,7 +194,8 @@ impl Machine {
             self.hand_in(&run, &files).await;
         }
         let session = if team { format!("w-{run}") } else { main };
-        let pull = (!team && verdict == "passed").then_some("## 做了什么\n\n演示");
+        let pull = (!team && verdict == "passed")
+            .then(|| format!("## 做了什么\n\n演示\n\nCloses #{}", order.number));
         let body = json!({
             "kind": "delivered", "session": session, "verdict": verdict,
             "note": note, "checks": checks, "pull": pull, "used": used,

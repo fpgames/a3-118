@@ -510,6 +510,9 @@ async fn pull(State(shared): State<Shared>, Path(number): Path<u64>) -> Reply {
 async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
     let mut repo = shared.repo();
     repo.change(number, |entry| {
+        if body.get("title").is_some() {
+            text(&body, "title").clone_into(&mut entry.title);
+        }
         if body.get("body").is_some() {
             text(&body, "body").clone_into(&mut entry.body);
         }

@@ -3,16 +3,16 @@ import {
   Check,
   Offer,
   Verdict,
-  type Code,
   type FileKind,
   type HandedIn,
   type Input,
+  type Pushed,
   type Ticket,
   type Work,
 } from "../generated/protocol.ts";
 import type { Saved } from "../cindy/cindy.ts";
 import { AWAY, type Answer, type Delivery, type Link } from "../link/link.ts";
-import type { Inspected, Waited } from "./machine.ts";
+import type { Inspected, Sheet, Waited } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   image: "图片",
@@ -31,6 +31,7 @@ const Deliver = z.object({
   verdict: Verdict,
   note: z.string().min(1),
   checks: z.array(Check).optional(),
+  title: z.string().min(1).optional(),
   pull: z.string().min(1).optional(),
 });
 
@@ -39,7 +40,7 @@ export type ToolReply =
 
 const Sending = About.extend({ dir_deposit: z.object({ token: z.string() }).optional() });
 
-export type Push = (run: string, session: string, ticket: string) => Promise<Answer<Code>>;
+export type Push = (run: string, session: string, ticket: string) => Promise<Answer<Pushed>>;
 export type Save = (url: string, ticket: string, name: string) => Promise<Saved>;
 
 export interface ToolNeeds {
@@ -48,6 +49,7 @@ export interface ToolNeeds {
   readonly save: Save;
   readonly push: Push;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
+  readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly wait: (run: string) => Promise<Waited>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -77,6 +79,11 @@ const committing = (run: string): string => `
 5. 用 ghost_call 调 A3-118 插件的 push_code，run 填 ${run}，顶层的 dir 填 out/code.bundle 的绝对路径。
 6. 它不收就照原因改，改完从第 4 步重新来。之后又有新提交，也从第 4 步再来一次。`;
 
+const PUSHED = "推上去了。还没交结论，做完再调用 deliver";
+
+const showing = (page: string): string =>
+  `PR 说明里要放图，就放这次提交里有的，写成 ![图上是什么](${page}/图在仓库里的路径?raw=true)。路径里的空格和中文要转成 %20 这样的写法。out 和 in 里的不会提交，图要放到项目自己放图的地方`;
+
 const uploading = (run: string): string => `
 1. 要交的文件都放进当前目录的 out 文件夹，${FOLDER}。不放中间文件，文件名看得出是什么。
 2. 算出每个文件的字节数和 md5（32 位十六进制）。
@@ -92,7 +99,7 @@ const delivering = (run: string): string => `
 - verdict：passed 是通过，rejected 是没通过，blocked 是缺东西做不了。
 - note：做了什么，或者为什么没通过、缺什么。写给人看，两三句话说清楚。
 - checks：查过的每一项和结论，passed、failed 或 untested。没查的写 untested 和原因，不能当成通过。
-- pull：任务单里要 PR 说明时才写，写完整的。
+- title、pull：PR 的标题和说明。任务单里要的时候才写，写完整的。
 
 它不收就照原因改好再交。还没做完、在等协同时，不用交。命令只读写当前目录里的东西，碰外面的会停下来等人点确认，后面的命令都跟着卡住。命令一直不返回，多半就是在等人点，工厂会去叫人，接着等，不算做不了。
 
@@ -108,6 +115,18 @@ export function briefing({ run, expects, delivers }: Work): string {
     parts.push(`这件活必须交：${names(files)}。每样至少一个，做完后这样交：\n${uploading(run)}`);
   if (delivers) parts.push(`## 怎么交结论\n${delivering(run)}`);
   return parts.map((part) => `\n\n---\n\n${part}`).join("");
+}
+
+export function handing(run: string): string {
+  return `
+
+## 任务单怎么给协同会话
+
+不用转述，它自己来取。协同会话的第一条任务只写这一句：
+
+> 用 ghost_call 调 A3-118 插件的 get_task，run 填 ${run}，照它给的任务单做。
+
+协同会话开不了，或者出错停下，才由主会话调用同一个插件的 deliver：run 填 ${run}，verdict 写 blocked，note 写报错的原话。在等协同时，不用交。`;
 }
 
 export function lacking(run: string, reason: string): string {
@@ -165,7 +184,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, save, push, inspect, wait, settled, alive } = needs;
+  const { link, session, save, push, inspect, sheet, wait, settled, alive } = needs;
   if (tool !== "not_yet" && !(await link.ready())) return { ok: false, message: AWAY };
   switch (tool) {
     case "hand_in": {
@@ -195,6 +214,13 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!save_deposit) return { ok: false, message: `前面交了 ${files.length} 个文件。${WHERE}` };
       return fetchAll(save, save_deposit.token, files);
     }
+    case "get_task": {
+      const asked = About.safeParse(args);
+      if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
+      if (session === undefined) return { ok: false, message: NO_SESSION };
+      const found = await sheet(asked.data.run, session);
+      return found.ok ? { ok: true, result: { task: found.text } } : { ok: false, message: found.reason };
+    }
     case "push_code": {
       const asked = Sending.safeParse(args);
       if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
@@ -203,9 +229,10 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!dir_deposit) return { ok: false, message: `没有收到代码包。做法是：\n${committing(run)}` };
       const answer = await push(run, session, dir_deposit.token);
       if (!answer.ok) return { ok: false, message: answer.reason };
-      const { commits, files, added, removed } = answer.value;
+      const { commits, files, added, removed, page } = answer.value;
       const size = `${commits} 个提交，${files} 个文件，加 ${added} 行，减 ${removed} 行`;
-      return { ok: true, result: { pushed: size, note: "推上去了。还没交结论，做完再调用 deliver" } };
+      const pictures = typeof page === "string" ? { pictures: showing(page) } : {};
+      return { ok: true, result: { pushed: size, note: PUSHED, ...pictures } };
     }
     case "deliver": {
       const asked = Deliver.safeParse(args);

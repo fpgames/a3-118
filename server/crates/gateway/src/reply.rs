@@ -85,6 +85,8 @@ impl Problem {
                 Refusal::MissingFiles(_) => (StatusCode::CONFLICT, ErrorCode::MissingFiles),
                 Refusal::NoCodeHere
                 | Refusal::NoDescription
+                | Refusal::BadTitle
+                | Refusal::Unlinked(_)
                 | Refusal::NotDelivered
                 | Refusal::NothingToDeliver
                 | Refusal::BadNote

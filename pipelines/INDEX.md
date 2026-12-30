@@ -13,5 +13,6 @@
 | `model` | 建模 → 挑毛病 → 录展示视频 | 每个节点交不一样的东西，后一个用前一个的成品 |
 | `drill` | 写一句话 → 故意退回一次 → 故意出错一次 | 试工厂用，看退回和出错停下来是什么样 |
 
+- 这些 Skill 只给工厂用，所以放在 `.a3-118/skills`。项目里大家都用的，留在 `.agents/skills` 就行，流水线也找得到。
 - Skill 只写手艺，不写流程。查重、开分支、提 PR 归 [server](../server/INDEX.md)。
-- 这里的 Skill 是例子。开发 A3-118 自己用的在 [.agents/skills/](../.agents/skills/dev/SKILL.md)，别放混。
+- 开发 A3-118 自己用的 Skill 在 [.agents/skills/](../.agents/skills/dev/SKILL.md)，别放混。

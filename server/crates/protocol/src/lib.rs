@@ -47,6 +47,8 @@ pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expects: Vec<FileKind>,
     pub delivers: bool,
@@ -296,6 +298,8 @@ pub enum RunResult {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Check>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         used: Option<String>,
@@ -506,6 +510,17 @@ pub struct Code {
     pub files: u32,
     pub added: u32,
     pub removed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Pushed {
+    pub commit: String,
+    pub commits: u32,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -783,6 +798,7 @@ pub struct Protocol {
     pub attach: Attach,
     pub prompted: Prompted,
     pub code: Code,
+    pub pushed: Pushed,
     pub inputs: Inputs,
     pub place_order: PlaceOrder,
     pub command_order: CommandOrder,

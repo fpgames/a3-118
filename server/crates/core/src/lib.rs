@@ -17,6 +17,7 @@ pub use news::{Entry, News, NewsKind};
 pub use order::{
     App, Attempt, Check, Checked, Code, Command, CommandKind, Delivery, Draft, Found, Held, MainSession,
     Order, OrderId, Placing, Prompt, PromptKind, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
+    closes,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
 
@@ -31,6 +32,7 @@ pub const NOTE_LIMIT: usize = 3_000;
 pub const CHECKS_LIMIT: usize = 50;
 pub const CHECK_LIMIT: usize = 600;
 pub const DESCRIPTION_LIMIT: usize = 50_000;
+pub const PULL_TITLE_LIMIT: usize = 200;
 pub const FILE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub const FILES_PER_RUN: usize = 200;
 pub const SLOTS: usize = 3;

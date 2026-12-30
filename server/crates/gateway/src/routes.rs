@@ -445,7 +445,7 @@ async fn push(
     State(gate): State<Gate>,
     Path(run): Path<String>,
     mut parts: Multipart,
-) -> Result<Json<wire::Code>, Problem> {
+) -> Result<Json<wire::Pushed>, Problem> {
     let run = RunId::parse(&run)?;
     let code = gate.code.clone().ok_or(Trouble::NoWorkspace)?;
     let (mut session, mut bundle) = (None, None);
@@ -466,7 +466,7 @@ async fn push(
     let pushed = (code.take)(order, bundle).await?;
     let told = pushed.clone();
     gate.ask(|reply| Request::Pushed { run, machine, code: told, reply }).await??;
-    Ok(Json(convert::code(pushed)))
+    Ok(Json(convert::pushed(pushed, &code.page)))
 }
 
 async fn inputs(

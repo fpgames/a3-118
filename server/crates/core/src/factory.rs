@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
-    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, Prompt, RUN_LIMIT,
-    RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write,
-    orders::Orders,
+    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId, Placing, Project,
+    Prompt, RUN_LIMIT, RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait,
+    Write, order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -80,6 +80,7 @@ pub struct Work {
     pub run: RunId,
     pub session: Option<SessionId>,
     pub text: String,
+    pub sheet: Option<String>,
     pub expects: BTreeSet<FileKind>,
     pub delivers: bool,
     pub team: bool,
@@ -205,6 +206,10 @@ pub enum Refusal {
     BadChecks,
     #[error("还没有 PR 说明，在 pull 里写一份，最多 {DESCRIPTION_LIMIT} 字节")]
     NoDescription,
+    #[error("PR 说明里没有单独一行「Closes {0}」。加在模板允许的地方，把项目自己的检查再跑一遍，再交")]
+    Unlinked(OrderId),
+    #[error("PR 标题只写一行，最多 {PULL_TITLE_LIMIT} 个字")]
+    BadTitle,
     #[error("这个节点要由协同会话来交，主会话不能替它交")]
     NotByMain,
     #[error("这个节点由主会话来交，协同会话把结果给主会话就行")]
@@ -852,13 +857,14 @@ impl Factory {
             }
             Outcome::Failed { session, reason } => {
                 let note = clip(&reason, NOTE_LIMIT);
-                let (checks, description) = (Vec::new(), None);
+                let (checks, title, description) = (Vec::new(), None, None);
                 let by = session.clone().unwrap_or_else(|| SessionId::parse("none").expect("合规"));
                 let blocked = Delivery {
                     session: by,
                     verdict: Verdict::Blocked,
                     note,
                     checks,
+                    title,
                     description,
                     used: None,
                 };
@@ -910,6 +916,14 @@ fn check(delivery: &Delivery) -> Result<(), Refusal> {
     if delivery.checks.len() > CHECKS_LIMIT || !delivery.checks.iter().all(fits) {
         return Err(Refusal::BadChecks);
     }
+    let odd = |title: &String| {
+        title.trim().is_empty()
+            || title.contains(char::is_control)
+            || title.chars().count() > PULL_TITLE_LIMIT
+    };
+    if delivery.title.as_ref().is_some_and(odd) {
+        return Err(Refusal::BadTitle);
+    }
     let too_long = |text: &String| text.trim().is_empty() || text.len() > DESCRIPTION_LIMIT;
     if delivery.description.as_ref().is_some_and(too_long) { Err(Refusal::NoDescription) } else { Ok(()) }
 }
@@ -924,6 +938,7 @@ fn work(run: &Run) -> Work {
         run: run.id.clone(),
         session: run.session.clone(),
         text: run.text.clone(),
+        sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
         delivers: run.order.is_some(),
         team: run.team,

@@ -4,7 +4,7 @@ use crate::{
     Action, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId,
     MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId,
     Placing, Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict,
-    Write, order::brief,
+    Write, order::brief, order::closes,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -99,6 +99,7 @@ impl Orders {
             main: None,
             unfit: BTreeSet::new(),
             template: String::new(),
+            title: None,
             description: None,
             described: false,
             forgiven: 0,
@@ -248,6 +249,9 @@ impl Orders {
             {
                 Err(Refusal::NoDescription)
             }
+            _ if delivery.description.as_ref().is_some_and(|text| !closes(id, text)) => {
+                Err(Refusal::Unlinked(id))
+            }
             _ => Ok(()),
         }
     }
@@ -266,12 +270,13 @@ impl Orders {
             return Vec::new();
         }
         let step = step.clone();
-        let Delivery { verdict, note, checks, description, used, .. } = delivery;
+        let Delivery { verdict, note, checks, title, description, used, .. } = delivery;
         let back = order
             .pipeline
             .step(&step)
             .and_then(|step| step.back.clone())
             .filter(|_| verdict == Verdict::Rejected);
+        order.title = title;
         if let Some(description) = description {
             order.description = Some(description);
             order.described = true;
@@ -322,6 +327,7 @@ impl Orders {
         let order = self.find(id)?;
         let last = order.attempts.last().filter(|last| last.run == *run && order.stage == Stage::Recording);
         let Some(last) = last.cloned() else { return Ok(ignored()) };
+        order.title = None;
         order.description = None;
         order.unfit.clear();
         let (stage, news) = advance(order, &last);
@@ -529,8 +535,8 @@ fn pending(order: &Order) -> Option<Action> {
                 order.pipeline.step(id).map_or_else(|| id.to_string(), |step| step.name.clone())
             };
             let (step, back) = (name(&attempt.step), attempt.back.as_ref().map(name));
-            let description = order.description.clone();
-            Some(Action::Write(Write::Attempt { order: id, pull, attempt, step, back, description }))
+            let (title, description) = (order.title.clone(), order.description.clone());
+            Some(Action::Write(Write::Attempt { order: id, pull, attempt, step, back, title, description }))
         }
         (Stage::Finishing, Some(pull)) => Some(Action::Write(Write::Ready { order: id, pull })),
         (Stage::Cancelling, pull) => Some(Action::Write(Write::Cancel { order: id, pull })),
@@ -631,6 +637,7 @@ fn rebuild(found: Found) -> Order {
         main: None,
         unfit: BTreeSet::new(),
         template: String::new(),
+        title: None,
         description: None,
         described,
         forgiven: 0,

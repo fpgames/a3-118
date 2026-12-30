@@ -38,14 +38,14 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
 async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
   const context = Context.safeParse(args);
   const session = context.success ? context.data.session_context.session_id : undefined;
-  const { inspect, wait, settled, alive } = machine;
+  const { inspect, sheet, wait, settled, alive } = machine;
   const save: Save = async (url, ticket, name) => {
     await cindy.send({ type: "tool-progress", callId });
     return host.saveFile(callId, url, ticket, name);
   };
   const push: Push = (run, session, ticket) =>
     link.code(run, (url) => host.uploadFile(callId, { url, ticket, field: "code", about: { session } }));
-  const needs = { link, session, save, push, inspect, wait, settled, alive };
+  const needs = { link, session, save, push, inspect, sheet, wait, settled, alive };
   const reply = await useTool(needs, tool, args).catch((error: unknown) => {
     console.error(`${tool} 出错了`, error);
     return { ok: false, message: "插件出错了，再试一次" };

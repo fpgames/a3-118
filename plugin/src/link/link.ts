@@ -1,13 +1,13 @@
 import { z } from "zod";
 import type { Cindy, Reply } from "../cindy/cindy.ts";
 import {
-  Code,
   Dropped,
   HandedIn,
   Hello,
   Inputs,
   Look,
   PROTOCOL,
+  Pushed,
   ResultReply,
   Tickets,
   Work,
@@ -50,7 +50,7 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
-  readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Code>>;
+  readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (state: ProjectState) => Promise<boolean>;
 }
@@ -252,7 +252,10 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
       (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
     code: async (run, send) => {
       if (state.kind !== "online") return OFFLINE;
-      return understood(await send(`https://${state.server}/v1/runs/${encodeURIComponent(run)}/code`), Code);
+      return understood(
+        await send(`https://${state.server}/v1/runs/${encodeURIComponent(run)}/code`),
+        Pushed,
+      );
     },
     prompted: async (run, prompt) => {
       const body = prompt === undefined ? {} : { prompt };

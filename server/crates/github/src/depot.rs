@@ -71,6 +71,10 @@ impl Depot {
         Self { home, remote, pass: None, screen, door: Arc::default() }
     }
 
+    pub fn page(&self) -> &str {
+        self.remote.strip_suffix(".git").unwrap_or(&self.remote)
+    }
+
     pub async fn push(&self, order: OrderId, bundle: &[u8]) -> Result<Code, CodeError> {
         let turn = self.door.lock().await;
         let name = branch(order);

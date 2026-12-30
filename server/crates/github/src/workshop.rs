@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use a3_core::{
     Config as Pipelines, ConfigError, Edit, Event, Person, Pipeline, PipelineId, Proposal, Skill, StepId,
@@ -15,7 +18,8 @@ use crate::{
 };
 
 const BRANCH: &str = "a3-118-config";
-const SKILLS: &str = ".agents/skills";
+const OWN_SKILLS: &str = ".a3-118/skills";
+const SHARED_SKILLS: &str = ".agents/skills";
 const WAYS: [&str; 3] = ["squash", "merge", "rebase"];
 const MERGE_TRIES: u32 = 4;
 const MERGE_PAUSE: Duration = Duration::from_millis(700);
@@ -47,11 +51,28 @@ struct Entry {
     created_at: String,
 }
 
+struct Rewritten {
+    name: String,
+    path: String,
+    text: String,
+}
+
 #[derive(Deserialize)]
 struct Folder {
     name: String,
     #[serde(rename = "type")]
     kind: String,
+}
+
+pub(crate) struct Found {
+    path: String,
+    text: String,
+}
+
+impl Found {
+    pub(crate) fn words(&self) -> &str {
+        template::without_front_matter(&self.text)
+    }
 }
 
 impl Workspace {
@@ -69,20 +90,35 @@ impl Workspace {
 
     pub async fn skills(&mut self) -> Result<Vec<String>, GitHubError> {
         let home = self.home().await?;
-        let path = format!("{}/contents/{SKILLS}?ref={}", home.path, home.branch);
-        let folders: Vec<Folder> = self.api.get(&path).await?.unwrap_or_default();
-        let usable = |folder: &Folder| folder.kind == "dir" && StepId::parse(&folder.name).is_ok();
-        Ok(folders.into_iter().filter(usable).map(|folder| folder.name).collect())
+        let mut names = BTreeSet::new();
+        for place in [OWN_SKILLS, SHARED_SKILLS] {
+            let path = format!("{}/contents/{place}?ref={}", home.path, home.branch);
+            let folders: Vec<Folder> = self.api.get(&path).await?.unwrap_or_default();
+            let usable = |folder: &Folder| folder.kind == "dir" && StepId::parse(&folder.name).is_ok();
+            names.extend(folders.into_iter().filter(usable).map(|folder| folder.name));
+        }
+        Ok(names.into_iter().collect())
     }
 
     pub async fn skill(&mut self, name: &StepId) -> Result<Option<String>, GitHubError> {
         let home = self.home().await?;
         let found = self.skill_at(&home, name.as_str(), &home.branch).await?;
-        Ok(found.map(|text| template::without_front_matter(&text).to_owned()))
+        Ok(found.map(|found| found.words().to_owned()))
     }
 
-    async fn skill_at(&self, home: &Home, name: &str, at: &str) -> Result<Option<String>, GitHubError> {
-        self.api.text(&format!("{}/contents/{}?ref={at}", home.path, skill_path(name))).await
+    pub(crate) async fn skill_at(
+        &self,
+        home: &Home,
+        name: &str,
+        at: &str,
+    ) -> Result<Option<Found>, GitHubError> {
+        for place in [OWN_SKILLS, SHARED_SKILLS] {
+            let path = skill_path(place, name);
+            if let Some(text) = self.api.text(&format!("{}/contents/{path}?ref={at}", home.path)).await? {
+                return Ok(Some(Found { path, text }));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn propose(
@@ -118,13 +154,13 @@ impl Workspace {
         if current.as_deref() == Some(&config) && files.is_empty() {
             return Err(EditError::Same);
         }
-        let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
+        let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
         let title = self.screen.pass(title).map_err(GitHubError::from)?;
         let body = self.screen.pass(page::proposal(edit, &names, by)).map_err(GitHubError::from)?;
         let mut tree = vec![blob(CONFIG, self.screen.pass(config).map_err(GitHubError::from)?.as_str())];
-        for (name, text) in files {
+        for Rewritten { path, text, .. } in files {
             let text = self.screen.pass(text).map_err(GitHubError::from)?;
-            tree.push(blob(&skill_path(&name), text.as_str()));
+            tree.push(blob(&path, text.as_str()));
         }
         self.push(&home, &tip, title.as_str(), &tree).await?;
         let body = json!({
@@ -149,7 +185,7 @@ impl Workspace {
         tip: &str,
         pipeline: &Pipeline,
         skills: &[Skill],
-    ) -> Result<Vec<(String, String)>, EditError> {
+    ) -> Result<Vec<Rewritten>, EditError> {
         let mut files = Vec::new();
         for Skill { name, text } in skills {
             if StepId::parse(name).is_err() {
@@ -159,16 +195,17 @@ impl Workspace {
                 return Err(EditError::EmptySkill(name.clone()));
             }
             let earlier = self.skill_at(home, name, tip).await?;
-            let head = earlier.as_deref().and_then(template::front_matter).map_or_else(
+            let head = earlier.as_ref().and_then(|found| template::front_matter(&found.text)).map_or_else(
                 || {
                     let what = format!("工厂流水线「{}」用的做法", pipeline.name);
                     format!("---\nname: {name}\ndescription: {}\n---", json!(what))
                 },
                 ToOwned::to_owned,
             );
-            let whole = format!("{head}\n\n{}\n", text.trim());
-            if earlier.as_deref().map(template::without_front_matter) != Some(text.trim()) {
-                files.push((name.clone(), whole));
+            if earlier.as_ref().map(Found::words) != Some(text.trim()) {
+                let text = format!("{head}\n\n{}\n", text.trim());
+                let path = earlier.map_or_else(|| skill_path(OWN_SKILLS, name), |found| found.path);
+                files.push(Rewritten { name: name.clone(), path, text });
             }
         }
         Ok(files)
@@ -184,7 +221,7 @@ impl Workspace {
         let names = Pipelines::skills(config)?.into_iter().filter(|name| !changed.contains_key(name));
         let reading = names.map(async |name| {
             let found = self.skill_at(home, &name, tip).await?;
-            Ok::<_, GitHubError>(found.map(|text| (name, template::without_front_matter(&text).to_owned())))
+            Ok::<_, GitHubError>(found.map(|found| (name, found.words().to_owned())))
         });
         let mut skills: BTreeMap<_, _> = try_join_all(reading).await?.into_iter().flatten().collect();
         skills.extend(changed);
@@ -257,8 +294,8 @@ impl Workspace {
     }
 }
 
-fn skill_path(name: &str) -> String {
-    format!("{SKILLS}/{name}/SKILL.md")
+fn skill_path(place: &str, name: &str) -> String {
+    format!("{place}/{name}/SKILL.md")
 }
 
 fn blob(path: &str, content: &str) -> Value {

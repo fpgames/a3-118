@@ -13,6 +13,7 @@ pub(crate) fn work(work: Work) -> wire::Work {
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
         text: work.text,
+        sheet: work.sheet,
         expects: work.expects.into_iter().map(kind).collect(),
         delivers: work.delivers,
         team: work.team,
@@ -300,6 +301,12 @@ pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
     wire::EventView { seq, order, at_ms: news.at_ms, news: kind }
 }
 
+pub(crate) fn pushed(code: Code, page: &str) -> wire::Pushed {
+    let Code { commit, commits, files, added, removed } = code;
+    let page = Some(format!("{page}/blob/{commit}"));
+    wire::Pushed { commit, commits, files, added, removed, page }
+}
+
 pub(crate) fn code(code: Code) -> wire::Code {
     let Code { commit, commits, files, added, removed } = code;
     wire::Code { commit, commits, files, added, removed }
@@ -416,7 +423,7 @@ pub(crate) fn outcome(result: wire::RunResult) -> Result<Outcome, NameError> {
             Outcome::Answered { session: SessionId::parse(&session)?, answer }
         }
         wire::RunResult::Unfit { reason } => Outcome::Unfit { reason },
-        wire::RunResult::Delivered { session, verdict, note, checks, pull, used } => {
+        wire::RunResult::Delivered { session, verdict, note, checks, title, pull, used } => {
             let verdict = match verdict {
                 wire::Verdict::Passed => Verdict::Passed,
                 wire::Verdict::Rejected => Verdict::Rejected,
@@ -432,7 +439,7 @@ pub(crate) fn outcome(result: wire::RunResult) -> Result<Outcome, NameError> {
                 note,
             });
             let (session, checks) = (SessionId::parse(&session)?, checks.collect());
-            Outcome::Delivered(Delivery { session, verdict, note, checks, description: pull, used })
+            Outcome::Delivered(Delivery { session, verdict, note, checks, title, description: pull, used })
         }
         wire::RunResult::Failed { session, reason } => {
             Outcome::Failed { session: session.as_deref().map(SessionId::parse).transpose()?, reason }

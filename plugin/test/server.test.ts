@@ -19,6 +19,7 @@ const use = (link: Link, tool: string, args: unknown) =>
       session: "s-1",
       save: () => Promise.reject(new Error("用不到")),
       inspect: () => Promise.resolve({ ok: true }),
+      sheet: () => Promise.reject(new Error("用不到")),
       wait: () => Promise.resolve("nobody"),
       push: () => Promise.reject(new Error("用不到")),
       settled: () => undefined,
