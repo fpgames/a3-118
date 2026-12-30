@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Event, Factory,
-    FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind, Offer, Order, OrderId,
-    OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId,
-    SessionId, Spec, Stage, StepId, StepKey, Verdict, Work, Write,
+    Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine, Event,
+    Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind, Offer,
+    Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt,
+    Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
@@ -340,6 +340,60 @@ fn who_may_deliver_what_is_checked() {
     assert_eq!(shop.delivers(says(Verdict::Passed, "main", "我替它说通过")), Err(Refusal::NotByMain));
     assert_eq!(shop.delivers(says(Verdict::Rejected, "main", "我替它说不行")), Err(Refusal::NotByMain));
     shop.passes("worker");
+}
+
+fn model() -> Model {
+    let text = |text: &str| text.to_owned();
+    Model {
+        engine: Engine::Codex,
+        provider: text("coast"),
+        model: text("coast-3"),
+        effort: String::new(),
+        fast: Fast::Ultra,
+        device: None,
+        group: None,
+        name: text("Coast 3"),
+        source: text("Coast"),
+    }
+}
+
+#[test]
+fn the_task_says_exactly_which_model_the_worker_must_use() {
+    let step = (PipelineId::parse("review").unwrap(), step("check"));
+    let parts = |chosen: Model| {
+        let mut shop = Shop::empty();
+        shop.does(Event::Chosen { step: step.clone(), model: Some(chosen) });
+        shop.does(placed(1, "灯", "review"));
+        shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+        shop.does(pull_opened(12));
+        shop.passes("main");
+        let text = shop.sent.last().unwrap().text.clone();
+        let parts = text.lines().filter_map(|line| line.strip_prefix("- ")).map(ToOwned::to_owned);
+        parts.filter(|line| !line.starts_with('「')).collect::<Vec<_>>()
+    };
+    let own =
+        ["agent：codex", "provider_id：coast", "model：coast-3", "agent_device_id：local", "fast：ultrafast"];
+    assert_eq!(parts(model()), own);
+    let grouped = Model { group: Some("group-1".to_owned()), effort: "high".to_owned(), ..model() };
+    assert_eq!(parts(grouped), ["model_group：group-1", "effort：high", "fast：ultrafast"]);
+    let boat = Model { engine: Engine::Acp, fast: Fast::Off, ..model() };
+    assert_eq!(parts(boat), ["agent：acp", "provider_id：coast", "model：coast-3", "agent_device_id：local"]);
+}
+
+#[test]
+fn a_broken_model_is_refused_everywhere() {
+    let mut shop = Shop::empty();
+    let nameless = Model { model: String::new(), ..model() };
+    let long = Model { provider: "x".repeat(300), ..model() };
+    let odd = Model { device: Some("a\nb".to_owned()), ..model() };
+    for broken in [nameless, long, odd] {
+        let tuning = Tuning { model: Some(broken.clone()), ..Tuning::default() };
+        assert_eq!(shop.tries(Event::Tuned { machine: mac(), tuning }), Err(Refusal::BadTuning));
+        let step = (PipelineId::parse("review").unwrap(), step("check"));
+        assert_eq!(shop.tries(Event::Chosen { step, model: Some(broken) }), Err(Refusal::BadModel));
+    }
+    let tuning = Tuning { model: Some(model()), ..Tuning::default() };
+    shop.does(Event::Tuned { machine: mac(), tuning });
 }
 
 #[test]

@@ -138,6 +138,7 @@ test("看前面交的文件、说还没做完", async () => {
   };
   const reply = await use(link, "get_files", { run: "r1" });
   expect(JSON.stringify(reply)).toContain('curl -sS -o \\"灯.png\\" \\"https://files.example.com/a?x=1\\"');
+  expect(JSON.stringify(reply)).toContain("申请联网权限");
   expect(await use(link, "not_yet", { run: "r1" })).toMatchObject({ ok: true });
   expect(alive).toEqual(["r1"]);
 });

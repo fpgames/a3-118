@@ -41,6 +41,9 @@ export interface ToolNeeds {
   readonly alive: (run: string) => void;
 }
 
+const ONLINE =
+  "这些命令要联网。报 Could not resolve host 或连不上，多半是你的运行环境默认不让联网：申请联网权限，再跑同一条命令，不要因此说做不了";
+
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");
 
 const uploading = (run: string): string => `
@@ -120,7 +123,8 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!answer.ok) return { ok: false, message: answer.reason };
       const files = answer.value.files.map((ticket) => ({ name: ticket.name, upload: upload(ticket) }));
       const next = "输出 200 是传好了，409 或 412 是以前传过，都算成功。全部传完再调用 hand_in_done";
-      return { ok: true, result: { files, next } };
+      const note = ONLINE;
+      return { ok: true, result: { files, next, note } };
     }
     case "hand_in_done": {
       const asked = About.safeParse(args);
@@ -134,7 +138,7 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       const answer = await link.inputs(asked.data.run);
       if (!answer.ok) return { ok: false, message: answer.reason };
       const files = answer.value.files.map(download);
-      return { ok: true, result: files.length > 0 ? { files } : { files, note: "前面没有交过文件" } };
+      return { ok: true, result: { files, note: files.length > 0 ? ONLINE : "前面没有交过文件" } };
     }
     case "deliver": {
       const asked = Deliver.safeParse(args);
