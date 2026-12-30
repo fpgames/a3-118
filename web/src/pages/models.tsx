@@ -32,7 +32,7 @@ interface ModelsProps {
   readonly close: () => void;
 }
 
-const BORROWED = "这个来源不是那台电脑自己的。Cindy 不替它自动审批，要跑命令的步骤会停下来等人点。";
+const BORROWED = "这个来源不是那台电脑自己的，常会弹卡片问你。弹了订单会显示「等你批准」，点掉就接着做。";
 const SPEEDS = { off: "关", on: "开", ultra: "最快" } as const;
 
 export function Models({ api, machines, machine, chosen, without, choose, close }: ModelsProps) {
