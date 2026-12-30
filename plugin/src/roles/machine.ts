@@ -42,6 +42,7 @@ export interface MachineNeeds {
     | "setModel"
     | "runtimeOf"
     | "workers"
+    | "needsSomeone"
     | "send"
     | "getRun"
     | "cancel"
@@ -68,6 +69,10 @@ const IDLE_WAIT_MS = 20_000;
 const GIVE_UP_MS = 10 * 60_000;
 const QUIET_MS = 10 * 60_000;
 const BROKEN_MS = 60_000;
+const ASK_EVERY_MS = 20_000;
+const HELD_MS = 2 * 60_000;
+const HELD =
+  "会话停下来等人点确认，工厂里没有人点。去那台电脑的 Cindy 里看它要做什么，或者给这一步换一个引擎再重试";
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
@@ -76,6 +81,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
+  const held = new Map<string, { readonly sinceMs: number | undefined; readonly askedAtMs: number }>();
   const project = createProject({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
   let home: Home | undefined;
@@ -100,7 +106,10 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   const forget = async (runs: readonly string[]): Promise<void> => {
-    for (const run of runs) waiting.delete(run);
+    for (const run of runs) {
+      waiting.delete(run);
+      held.delete(run);
+    }
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
   };
@@ -220,7 +229,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   const watch = async (run: string, note: Asked): Promise<void> => {
     const quietMs = nowMs() - (note.quietSinceMs ?? nowMs());
-    if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
+    if (await isHeld(run, note.session)) await giveBack(run, note.session, HELD);
+    else if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
     else if (note.team && quietMs >= BROKEN_MS && (await isBroken(note.session)))
       await giveBack(run, note.session, "协同会话出错停下了，原因在那台电脑的会话里");
     else if (nowMs() - note.quietSinceMs >= QUIET_MS) await remind(run, note, nudge(run), "还是没有交结论");
@@ -229,6 +239,15 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const isBroken = async (session: string): Promise<boolean> => {
     const workers = await cindy.workers(session);
     return workers.length > 0 && workers.every(({ broken }) => broken);
+  };
+
+  const isHeld = async (run: string, session: string): Promise<boolean> => {
+    const known = held.get(run);
+    if (known && nowMs() - known.askedAtMs < ASK_EVERY_MS) return false;
+    const waits = await cindy.needsSomeone(session);
+    const sinceMs = waits ? (known?.sinceMs ?? nowMs()) : undefined;
+    held.set(run, { sinceMs, askedAtMs: nowMs() });
+    return sinceMs !== undefined && nowMs() - sinceMs >= HELD_MS;
   };
 
   const inspect = async (run: string, session: string): Promise<Inspected> => {
@@ -270,6 +289,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const state = await cindy.getRun(hostRun);
       switch (state.kind) {
         case "working":
+          if (await isHeld(run, session)) await giveBack(run, session, HELD);
           return;
         case "failed":
           await giveBack(run, session, note.model ? `${note.model.name}：${state.reason}` : state.reason);

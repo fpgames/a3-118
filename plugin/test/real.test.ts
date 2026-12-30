@@ -228,6 +228,10 @@ test("查得到主会话和协同各用的什么模型", async () => {
   );
   const runtime = { engine: "claude_code", provider: "p", model: "m" };
   expect(await cindy.runtimeOf("t1")).toEqual({ ...runtime, device: "share:1" });
+  expect(await cindy.needsSomeone("t1")).toBe(false);
+  const asking = { ok: true, workers: [{ ...worker, waitingForUser: true }] };
+  const held = realCindy(raw({ getTeam: () => Promise.resolve(asking) }), unused);
+  expect(await held.needsSomeone("t1")).toBe(true);
   expect(await cindy.workers("t1")).toEqual([
     { session: "w1", runtime, broken: true },
     { session: "w1", runtime, broken: false },

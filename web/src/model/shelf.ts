@@ -165,9 +165,8 @@ export function begin(item: Item, liked?: Favorite): Choice {
 export function settle(choice: Choice): Choice {
   const version = versionOf(choice);
   const efforts = (version?.efforts ?? []).map(({ id }) => id);
-  const effort = efforts.includes(choice.effort)
-    ? choice.effort
-    : (version?.usual_effort ?? efforts[0] ?? "");
+  const wished = [choice.effort, version?.usual_effort].find((one) => one != null && efforts.includes(one));
+  const effort = wished ?? efforts[0] ?? "";
   const speeds: readonly Fast[] = ["off", ...(version?.speeds ?? [])];
   const fast = speeds.includes(choice.fast) ? choice.fast : "off";
   return { ...choice, engine: version?.engine ?? choice.engine, effort, fast };

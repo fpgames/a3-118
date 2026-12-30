@@ -31,6 +31,11 @@ const EFFORTS: Readonly<Record<string, string>> = {
   ultra: "极致",
   persistent: "一直想",
 };
+const READY = {
+  ready: "在线，接活中",
+  preparing: "在线，正在准备项目",
+  broken: "在线，项目没准备好，先不派活",
+} as const;
 const NAME = /^[a-z0-9-]{1,32}$/u;
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const MOST_STEPS = 20;
@@ -46,9 +51,24 @@ export function modelText(model: Model | null | undefined): string | undefined {
 }
 
 export function standing(machine: MachineView, nowMs: number): string {
-  if (machine.online) return machine.tuning.enabled ? "在线，接活中" : "在线，暂停接活";
+  if (machine.online && !machine.tuning.enabled) return "在线，暂停接活";
+  if (machine.online) return READY[machine.project?.kind ?? "ready"];
   if (typeof machine.seen_at_ms !== "number") return "还没连上过";
   return `离线，${ago(machine.seen_at_ms, nowMs)}还在`;
+}
+
+export function projectText({ online, project }: MachineView): string {
+  if (!online) return "连上以后才知道";
+  switch (project?.kind) {
+    case undefined:
+      return "还没回话";
+    case "preparing":
+      return "正在拉下来";
+    case "ready":
+      return "准备好了";
+    case "broken":
+      return `${project.reason}。它会自己再试`;
+  }
 }
 
 export function crew(machines: readonly MachineView[]): string {

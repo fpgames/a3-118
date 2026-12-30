@@ -72,6 +72,7 @@ const Route = z.object({
 const Configured = z.object({ resolvedConfig: Route });
 const Changed = z.object({ task: Task });
 const Team = z.object({
+  waitingForUser: z.boolean().catch(false),
   workers: z.array(
     z.object({
       session_id: z.string(),
@@ -79,6 +80,7 @@ const Team = z.object({
       model: z.string(),
       providerId: z.string().nullish(),
       status: z.string(),
+      waitingForUser: z.boolean().catch(false),
     }),
   ),
 });
@@ -260,6 +262,10 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
         runtime: runtime(worker.agent_kind, worker.providerId ?? "", worker.model),
         broken: worker.status === "error",
       }));
+    },
+    needsSomeone: async (session) => {
+      const team = await ask(raw.tasks.getTeam, { taskId: session }, Team, "看协同");
+      return team.waitingForUser || team.workers.some((worker) => worker.waitingForUser);
     },
     getSession: async (id) => {
       const task = await ask(raw.tasks.get, { taskId: id }, Task, "找会话");

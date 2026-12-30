@@ -584,3 +584,24 @@ test("换了接入码就换一份项目，旧的从侧边栏移走；项目被�
   expect(cindy.cloned).toEqual([REPO.url, fresh.url, fresh.url]);
   expect(link.states.at(-1)).toEqual({ kind: "ready" });
 });
+
+test("停在确认框上两分钟，就停下来说清楚；点掉了就接着等", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  const later = async (ms: number): Promise<void> => {
+    now += ms;
+    await steps(1);
+  };
+  cindy.held = true;
+  await later(20_000);
+  await later(60_000);
+  cindy.held = false;
+  await later(60_000);
+  cindy.held = true;
+  await later(20_000);
+  await later(119_000);
+  expect(link.results).toEqual([]);
+  await later(20_000);
+  expect(link.results).toMatchObject([["r1", { kind: "failed", session: "s-1" }]]);
+  expect(JSON.stringify(link.results)).toContain("等人点确认");
+});

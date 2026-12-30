@@ -68,6 +68,7 @@ type Sessions = Pick<
   | "setModel"
   | "runtimeOf"
   | "workers"
+  | "needsSomeone"
   | "send"
   | "getRun"
   | "cancel"
@@ -88,6 +89,7 @@ export class FakeCindy implements Sessions {
   readonly shelves = new Map<string | undefined, Listing>([[undefined, open([])]]);
   readonly runtimes = new Map<string, Runtime>();
   team: Worker[] = [];
+  held = false;
   liked: Preferences = { favorites: [], recents: [] };
 
   readonly models = (device?: string): Promise<Listing> =>
@@ -99,6 +101,8 @@ export class FakeCindy implements Sessions {
     this.answer(() => this.runtimes.get(session) ?? { engine: "pi", provider: "team", model: "usual" });
 
   readonly workers = (): Promise<readonly Worker[]> => this.answer(() => this.team);
+
+  readonly needsSomeone = (): Promise<boolean> => Promise.resolve(this.held);
 
   readonly setModel = (session: { id: string }, chosen: Model): Promise<{ id: string; revision: number }> =>
     this.answer(() => {

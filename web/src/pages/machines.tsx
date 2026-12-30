@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { why, type Answer, type Api } from "../api/api.ts";
 import type { MachineView, PipelineView, Tuning } from "../generated/protocol.ts";
-import { MOST_SLOTS, crew, modelText, standing, takes } from "../model/factory.ts";
+import { MOST_SLOTS, crew, modelText, projectText, standing, takes } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
@@ -15,6 +15,11 @@ interface MachinesProps {
   readonly machines: readonly MachineView[];
   readonly pipelines: readonly PipelineView[];
   readonly refresh: () => void;
+}
+
+function lamp({ online, tuning, project }: MachineView): string {
+  if (!online) return "off";
+  return tuning.enabled && (project?.kind ?? "ready") === "ready" ? "" : "held";
 }
 
 type Asked = { readonly kind: "join" } | { readonly kind: "tune" | "remove"; readonly machine: string };
@@ -55,7 +60,7 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
       {machines.map((machine) => (
         <section key={machine.machine} class={`machine ${machine.online ? "" : "away"}`}>
           <header>
-            <span class={`lamp ${machine.online ? (machine.tuning.enabled ? "" : "held") : "off"}`} />
+            <span class={`lamp ${lamp(machine)}`} />
             <h2>{machine.machine}</h2>
             <span class="standing">{standing(machine, nowMs)}</span>
             {admin && (
@@ -102,6 +107,8 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
               ))}
             </div>
             <dl>
+              <dt>项目</dt>
+              <dd class={machine.project?.kind === "broken" ? "problem" : ""}>{projectText(machine)}</dd>
               <dt>同时最多做</dt>
               <dd>{machine.tuning.slots} 张</dd>
               <dt>接哪些流水线</dt>
