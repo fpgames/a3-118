@@ -9,7 +9,7 @@ interface Sent {
 
 type Sessions = Pick<
   Cindy,
-  "createSession" | "getSession" | "send" | "getRun" | "readMessage" | "load" | "save"
+  "createSession" | "getSession" | "send" | "getRun" | "cancel" | "readMessage" | "load" | "save"
 >;
 
 export class FakeCindy implements Sessions {
@@ -67,6 +67,14 @@ export class FakeCindy implements Sessions {
       const run = this.sent.get(hostRun);
       if (!run) throw new CindyError("TASK_NOT_FOUND", "没有这次执行", false);
       return run.state;
+    });
+
+  readonly cancel = (hostRun: string, requestKey: string): Promise<void> =>
+    this.answer(() => {
+      const run = this.sent.get(hostRun);
+      if (!run) throw new CindyError("TASK_NOT_FOUND", "没有这次执行", false);
+      if (requestKey === "") throw new CindyError("INVALID_REQUEST", "没有带操作编号", false);
+      if (run.state.kind === "working") run.state = { kind: "failed", reason: "停手了" };
     });
 
   readonly readMessage = (_session: string, message: string): Promise<string> =>

@@ -1,0 +1,46 @@
+{
+  "pipelines": {
+    "quick": {
+      "name": "一个人做完",
+      "when": "小事，不用别人检查",
+      "steps": [{ "id": "do", "name": "做", "skill": "do", "output": ["document"] }]
+    },
+    "review": {
+      "name": "做完有人查",
+      "when": "要紧的活，做的人不能自己检查自己",
+      "steps": [
+        { "id": "do", "name": "做", "skill": "do", "output": ["document"] },
+        { "id": "review", "name": "检查", "skill": "review", "team": true, "back": "do" }
+      ]
+    },
+    "poster": {
+      "name": "出图，你挑一张",
+      "when": "成品是一张图，方向要由人来定",
+      "steps": [
+        { "id": "sketch", "name": "出三张草图", "skill": "sketch", "output": ["image"] },
+        { "id": "pick", "name": "你挑一张", "human": true, "back": "sketch" },
+        { "id": "paint", "name": "画成品", "skill": "paint", "output": ["image"] },
+        { "id": "inspect", "name": "挑毛病", "skill": "inspect", "team": true, "back": "paint" }
+      ]
+    },
+    "model": {
+      "name": "做模型",
+      "when": "成品是三维模型",
+      "maxBack": 2,
+      "steps": [
+        { "id": "shape", "name": "建模", "skill": "modeling", "output": ["model", "image"] },
+        { "id": "inspect", "name": "挑毛病", "skill": "inspect", "team": true, "back": "shape" },
+        { "id": "show", "name": "录展示视频", "skill": "showcase", "output": ["video"] }
+      ]
+    },
+    "drill": {
+      "name": "演练",
+      "when": "只用来试工厂：退回一次，再出错一次",
+      "steps": [
+        { "id": "work", "name": "写一句话", "skill": "drill-work", "output": ["document"] },
+        { "id": "check", "name": "故意退回一次", "skill": "drill-check", "team": true, "back": "work" },
+        { "id": "block", "name": "故意出错一次", "skill": "drill-block" }
+      ]
+    }
+  }
+}

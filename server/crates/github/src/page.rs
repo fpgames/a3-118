@@ -1,6 +1,4 @@
-use std::fmt::Write;
-
-use a3_core::{File, OrderId, Step, Verdict};
+use a3_core::{Attempt, Check, Checked, File, OrderId, Placing, Verdict};
 use regex::Regex;
 use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -24,20 +22,50 @@ fn closes(order: OrderId) -> String {
     format!("Closes {order}")
 }
 
-pub(crate) fn step(step: &Step) -> String {
-    let verdict = match step.verdict {
-        Verdict::Passed => "做完了",
-        Verdict::Failed => "没做成",
+pub(crate) fn placed(placing: &Placing) -> String {
+    format!("由 {} 下单，走「{}」这条流水线。", placing.by, placing.pipeline.name)
+}
+
+pub(crate) fn attempt(attempt: &Attempt, step: &str, back: Option<&str>) -> String {
+    let verdict = match attempt.verdict {
+        Verdict::Passed => "通过",
+        Verdict::Rejected => "没通过",
+        Verdict::Blocked => "做不了",
     };
-    let mut text = format!("**{verdict}** · 执行编号 `{}`\n", step.run);
-    if !step.files.is_empty() {
-        text.push_str("\n| 产物 | 大小 | md5 |\n|---|---|---|\n");
+    let back = back.map(|back| format!("，退回「{back}」")).unwrap_or_default();
+    let head = match &attempt.by {
+        None => {
+            format!("**「{step}」第 {} 次：{verdict}{back}** · 执行编号 `{}`", attempt.number, attempt.run)
+        }
+        Some(by) => format!("**{by} 看了「{step}」：{verdict}{back}**"),
+    };
+    let mut parts = vec![head];
+    if !attempt.note.is_empty() {
+        parts.push(attempt.note.clone());
     }
-    for File { offer, .. } in &step.files {
-        let name = offer.name.as_str().replace('|', "\\|");
-        writeln!(text, "| {name} | {} | `{}` |", size(offer.bytes), offer.md5).expect("写进内存不会失败");
+    let cell = |text: &str| text.replace('|', "\\|").replace(['\r', '\n'], " ");
+    if !attempt.checks.is_empty() {
+        let rows = attempt.checks.iter().map(|Check { what, verdict, note }| {
+            let verdict = match verdict {
+                Checked::Passed => "通过",
+                Checked::Failed => "没过",
+                Checked::Untested => "没测",
+            };
+            format!("| {} | {verdict} | {} |", cell(what), cell(note))
+        });
+        parts.push(table("| 查了什么 | 结论 | 说明 |\n|---|---|---|", rows));
     }
-    text
+    if !attempt.files.is_empty() {
+        let rows = attempt.files.iter().map(|File { offer, .. }| {
+            format!("| {} | {} | `{}` |", cell(offer.name.as_str()), size(offer.bytes), offer.md5)
+        });
+        parts.push(table("| 产物 | 大小 | md5 |\n|---|---|---|", rows));
+    }
+    parts.join("\n\n")
+}
+
+fn table(head: &str, rows: impl Iterator<Item = String>) -> String {
+    std::iter::once(head.to_owned()).chain(rows).collect::<Vec<_>>().join("\n")
 }
 
 fn size(bytes: u64) -> String {
@@ -49,17 +77,17 @@ fn size(bytes: u64) -> String {
     )
 }
 
-pub(crate) fn log_line(step: &Step) -> String {
-    let verdict = match step.verdict {
-        Verdict::Passed => "passed",
-        Verdict::Failed => "failed",
-    };
+pub(crate) fn log_line(attempt: &Attempt) -> String {
     let line = json!({
-        "at": moment(step.at_ms),
-        "step": step.id.as_str(),
-        "run": step.run.as_str(),
-        "verdict": verdict,
-        "files": step.files.len(),
+        "at": moment(attempt.at_ms),
+        "step": attempt.step,
+        "number": attempt.number,
+        "run": attempt.run,
+        "verdict": attempt.verdict,
+        "back": attempt.back,
+        "by": attempt.by,
+        "note": attempt.note,
+        "files": attempt.files.len(),
     });
     format!("{line}\n")
 }
@@ -70,19 +98,36 @@ pub(crate) fn moment(at_ms: u64) -> String {
     at.and_then(|at| at.format(&Rfc3339).ok()).expect("现在的时间写得出年月日")
 }
 
+pub(crate) fn read_moment(text: &str) -> Option<u64> {
+    let at = OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp()).ok().map(|seconds| seconds * 1000)
+}
+
 #[cfg(test)]
 mod tests {
-    use a3_core::{File, FileName, Md5, Offer, OrderId, RunId, Step, StepId, Verdict};
+    use a3_core::{
+        Attempt, Check, Checked, File, FileName, Md5, Offer, OrderId, Person, RunId, StepId, Verdict,
+    };
 
-    use super::{finished, log_line, moment, size, step};
+    use super::{attempt, finished, log_line, moment, read_moment, size};
 
-    fn lamp() -> Step {
+    fn lamp() -> Attempt {
         let md5 = Md5::parse("d41d8cd98f00b204e9800998ecf8427e").unwrap();
         let offer = Offer { name: FileName::parse("灯|正面.png").unwrap(), bytes: 1_600_000, md5 };
-        Step {
-            id: StepId::parse("work").unwrap(),
+        let check = Check {
+            what: "亮不亮".to_owned(),
+            verdict: Checked::Untested,
+            note: "没有灯泡\n下次再看".to_owned(),
+        };
+        Attempt {
+            step: StepId::parse("check").unwrap(),
+            number: 2,
             run: RunId::parse("run-7f3k9qabcdef").unwrap(),
-            verdict: Verdict::Passed,
+            verdict: Verdict::Rejected,
+            back: Some(StepId::parse("do").unwrap()),
+            by: None,
+            note: "灯杆歪了".to_owned(),
+            checks: vec![check],
             files: vec![File { number: 1, offer, stored: true }],
             at_ms: 1_700_000_000_000,
         }
@@ -101,14 +146,21 @@ mod tests {
     }
 
     #[test]
-    fn a_step_shows_its_files_and_leaves_one_line_in_the_log() {
-        let text = step(&lamp());
-        assert!(text.contains("做完了") && text.contains("run-7f3k9qabcdef"));
+    fn an_attempt_says_what_happened_and_leaves_one_line_in_the_log() {
+        let text = attempt(&lamp(), "检查", Some("做"));
+        assert!(
+            text.starts_with("**「检查」第 2 次：没通过，退回「做」** · 执行编号 `run-7f3k9qabcdef`"),
+            "{text}"
+        );
+        assert!(text.contains("| 亮不亮 | 没测 | 没有灯泡 下次再看 |"), "{text}");
         assert!(text.contains("| 灯\\|正面.png | 1.5 MB | `d41d8cd98f00b204e9800998ecf8427e` |"), "{text}");
+        let by = Attempt { by: Some(Person::parse("someone").unwrap()), ..lamp() };
+        assert!(attempt(&by, "检查", Some("做")).starts_with("**someone 看了「检查」：没通过，退回「做」**"));
         assert_eq!(size(12), "12 字节");
         let line = log_line(&lamp());
         assert_eq!(line.matches('\n').count(), 1);
         assert!(line.contains("\"at\":\"2023-11-14T22:13:20Z\""), "{line}");
         assert_eq!(moment(0), "1970-01-01T00:00:00Z");
+        assert_eq!(read_moment("2023-11-14T22:13:20Z"), Some(1_700_000_000_000));
     }
 }

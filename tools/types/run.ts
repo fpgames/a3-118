@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { format } from "prettier";
 import { generate } from "./generate.ts";
 
-const TARGET = "plugin/src/generated/protocol.ts";
+const TARGETS = ["plugin/src/generated/protocol.ts", "web/src/generated/protocol.ts"];
 
 const schema: unknown = JSON.parse(
   execFileSync(
@@ -25,11 +25,13 @@ const schema: unknown = JSON.parse(
 const fresh = await format(generate(schema), { parser: "typescript", printWidth: 110 });
 
 if (process.argv.includes("--write")) {
-  writeFileSync(TARGET, fresh);
-  console.log(`写好了 ${TARGET}`);
-} else if (readFileSync(TARGET, "utf8") === fresh) {
-  console.log("接口类型是最新的");
+  for (const target of TARGETS) writeFileSync(target, fresh);
+  console.log(`写好了 ${TARGETS.join("、")}`);
 } else {
-  console.error(`${TARGET} 和 Server 对不上，运行 npm run types`);
-  process.exitCode = 1;
+  const stale = TARGETS.filter((target) => !existsSync(target) || readFileSync(target, "utf8") !== fresh);
+  if (stale.length === 0) console.log("接口类型是最新的");
+  else {
+    console.error(`${stale.join("、")} 和 Server 对不上，运行 npm run types`);
+    process.exitCode = 1;
+  }
 }

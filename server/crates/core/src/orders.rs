@@ -1,21 +1,41 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Action, Found, ORDER_LIMIT, Order, OrderId, OrderKey, Pull, PullState, Receipt, Refusal, RunId, Spec,
-    Stage, Step, Verdict, Write,
+    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, MainSession, News, NewsKind,
+    ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt,
+    Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
 };
 
-const NOT_DONE: &str = "这一步没做成，用执行编号查原因";
+const COMMANDS_KEPT: usize = 50;
 
 type Change = (Receipt, Vec<Action>);
 
 #[derive(Debug, Default)]
 pub(crate) struct Orders {
-    placing: BTreeMap<OrderKey, Spec>,
+    placing: BTreeMap<OrderKey, Placing>,
     known: BTreeMap<OrderId, Order>,
+    touched: BTreeSet<OrderId>,
+    placed: BTreeSet<OrderKey>,
+    news: Vec<News>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Touched {
+    pub orders: BTreeSet<OrderId>,
+    pub placing: BTreeSet<OrderKey>,
+    pub news: Vec<News>,
 }
 
 impl Orders {
+    pub fn restore(&mut self, orders: Vec<Order>, placing: Vec<Placing>) -> Vec<Action> {
+        let waiting = placing.iter().map(|placing| Action::Write(Write::Issue(placing.clone())));
+        let mut actions: Vec<_> = waiting.collect();
+        self.placing = placing.into_iter().map(|placing| (placing.key.clone(), placing)).collect();
+        self.known = orders.into_iter().map(|order| (order.id, order)).collect();
+        actions.extend(self.known.values().filter_map(pending));
+        actions
+    }
+
     pub fn get(&self, id: OrderId) -> Option<&Order> {
         self.known.get(&id)
     }
@@ -24,126 +44,402 @@ impl Orders {
         self.known.values()
     }
 
-    pub fn place(&mut self, key: OrderKey, spec: Spec) -> Result<Change, Refusal> {
-        let earlier = self.all().find(|order| order.key == key).map(|order| &order.spec);
-        match earlier.or_else(|| self.placing.get(&key)) {
-            Some(same) if *same == spec => Ok((Receipt::AlreadyDone, Vec::new())),
-            Some(_) => Err(Refusal::RepeatedOrder(key)),
-            None if self.known.len() + self.placing.len() >= ORDER_LIMIT => Err(Refusal::TooManyOrders),
-            None => {
-                self.placing.insert(key.clone(), spec.clone());
-                Ok(applied([Action::Write(Write::Issue { key, spec })]))
-            }
+    pub fn placing(&self, key: &OrderKey) -> Option<&Placing> {
+        self.placing.get(key)
+    }
+
+    pub fn take_touched(&mut self) -> Touched {
+        Touched {
+            orders: std::mem::take(&mut self.touched),
+            placing: std::mem::take(&mut self.placed),
+            news: std::mem::take(&mut self.news),
         }
     }
 
-    pub fn opened(&mut self, key: OrderKey, id: OrderId) -> Change {
-        let Some(spec) = self.placing.remove(&key) else { return (Receipt::AlreadyDone, Vec::new()) };
-        let title = spec.title().to_owned();
-        let order = Order { id, key, spec, pull: None, steps: Vec::new(), stage: Stage::Opening };
-        self.known.insert(id, order);
-        applied([Action::Write(Write::Pull { order: id, title })])
+    pub fn again(
+        &self,
+        key: &OrderKey,
+        spec: &Spec,
+        pipeline: &PipelineId,
+    ) -> Option<Result<Change, Refusal>> {
+        let known = self.all().find(|order| order.key == *key).map(|order| (&order.spec, &order.pipeline));
+        let waiting = || self.placing.get(key).map(|placing| (&placing.spec, &placing.pipeline));
+        let (earlier, on) = known.or_else(waiting)?;
+        let same = earlier == spec && on.id == *pipeline;
+        Some(if same { Ok(ignored()) } else { Err(Refusal::RepeatedOrder(key.clone())) })
     }
 
-    pub fn pull_opened(&mut self, id: OrderId, pull: u64, template: String) -> Result<Change, Refusal> {
+    pub fn place(&mut self, placing: Placing) -> Result<Change, Refusal> {
+        if self.known.len() + self.placing.len() >= ORDER_LIMIT {
+            return Err(Refusal::TooManyOrders);
+        }
+        self.placed.insert(placing.key.clone());
+        self.placing.insert(placing.key.clone(), placing.clone());
+        Ok((Receipt::Applied, vec![Action::Write(Write::Issue(placing))]))
+    }
+
+    pub fn opened(&mut self, key: &OrderKey, id: OrderId, now_ms: u64) -> Change {
+        let Some(Placing { key, spec, by, pipeline, commit }) = self.placing.remove(key) else {
+            return ignored();
+        };
+        self.placed.insert(key.clone());
+        self.tell(id, now_ms, NewsKind::Placed { by: by.clone() });
+        let order = Order {
+            id,
+            key,
+            spec,
+            by,
+            pipeline,
+            commit,
+            pull: None,
+            attempts: Vec::new(),
+            stage: Stage::Opening,
+            paused: false,
+            main: None,
+            template: String::new(),
+            description: None,
+            described: false,
+            forgiven: 0,
+            commands: Vec::new(),
+            placed_at_ms: now_ms,
+        };
+        self.known.insert(id, order);
+        self.follow(id)
+    }
+
+    pub fn pull_opened(
+        &mut self,
+        id: OrderId,
+        pull: u64,
+        template: String,
+        now_ms: u64,
+    ) -> Result<Change, Refusal> {
         let order = self.find(id)?;
         if order.stage != Stage::Opening {
-            return Ok((Receipt::AlreadyDone, Vec::new()));
+            return Ok(ignored());
         }
+        let fresh = order.pull.is_none();
         order.pull = Some(pull);
-        if let Some(step) = order.steps.last().cloned() {
-            order.stage = Stage::Recording { run: step.run.clone() };
-            return Ok(applied([record(id, pull, step, None)]));
+        order.template = template;
+        if order.attempts.is_empty() {
+            let step = order.pipeline.first().id.clone();
+            order.stage = Stage::Queued { step: step.clone(), note: None };
+            if fresh {
+                self.tell(id, now_ms, NewsKind::PullOpened { pull });
+            }
+            self.tell(id, now_ms, NewsKind::Queued { step });
+        } else {
+            order.stage = Stage::Recording;
         }
-        order.stage = Stage::Queued { template };
-        Ok(applied([Action::Start { order: id }]))
+        Ok(self.follow(id))
     }
 
-    pub fn queued(&self) -> impl Iterator<Item = OrderId> {
-        self.all().filter(|order| matches!(order.stage, Stage::Queued { .. })).map(|order| order.id)
+    pub fn queued(&self) -> Vec<OrderId> {
+        let waits = |order: &&Order| matches!(order.stage, Stage::Queued { .. }) && !order.paused;
+        self.all().filter(waits).map(|order| order.id).collect()
     }
 
-    pub fn working(&mut self, id: OrderId, run: RunId) -> Result<(), Refusal> {
-        self.find(id)?.stage = Stage::Working { run };
-        Ok(())
+    pub fn brief(&self, id: OrderId) -> Option<(&Step, String)> {
+        let order = self.known.get(&id)?;
+        let Stage::Queued { step, note } = &order.stage else { return None };
+        let step = order.pipeline.step(step)?;
+        Some((step, brief(order, step, note.as_deref())))
     }
 
-    pub fn finished(&mut self, id: OrderId, step: Step, description: Option<String>) -> Vec<Action> {
+    pub fn overdue(&mut self, id: OrderId, reason: &str, now_ms: u64) {
+        let Ok(order) = self.find(id) else { return };
+        let Stage::Working { step, .. } = &order.stage else { return };
+        let resume = Box::new(Stage::Queued { step: step.clone(), note: None });
+        order.stage = Stage::Stopped { resume, reason: reason.to_owned() };
+        self.touched.insert(id);
+        self.tell(id, now_ms, NewsKind::Stopped { reason: reason.to_owned() });
+    }
+
+    pub fn working(&mut self, id: OrderId, run: RunId, now_ms: u64) {
+        let Ok(order) = self.find(id) else { return };
+        let Stage::Queued { step, .. } = &order.stage else { return };
+        let step = step.clone();
+        let number = order.next_number(&step);
+        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms };
+        self.touched.insert(id);
+        self.tell(id, now_ms, NewsKind::Started { step, number });
+    }
+
+    pub fn attached(&mut self, id: OrderId, main: MainSession) {
+        let Ok(order) = self.find(id) else { return };
+        if order.main.as_ref() != Some(&main) {
+            order.main = Some(main);
+            self.touched.insert(id);
+        }
+    }
+
+    pub fn check(&self, id: OrderId, run: &RunId, delivery: &Delivery) -> Result<(), Refusal> {
+        let order = self.known.get(&id).ok_or(Refusal::UnknownOrder(id))?;
+        let Stage::Working { step, run: current, .. } = &order.stage else { return Ok(()) };
+        if current != run {
+            return Ok(());
+        }
+        let from_main = order.main.as_ref().is_some_and(|main| main.session == delivery.session);
+        let team = matches!(
+            order.pipeline.step(step).map(|step| &step.kind),
+            Some(StepKind::Session { team: true, .. })
+        );
+        match (team, from_main) {
+            (true, true) => Err(Refusal::NotByMain),
+            (false, false) if order.main.is_some() => Err(Refusal::OnlyByMain),
+            _ if !team
+                && delivery.verdict == Verdict::Passed
+                && !order.described
+                && delivery.description.is_none() =>
+            {
+                Err(Refusal::NoDescription)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn delivered(
+        &mut self,
+        id: OrderId,
+        run: &RunId,
+        delivery: Delivery,
+        files: Vec<File>,
+        now_ms: u64,
+    ) -> Vec<Action> {
         let Ok(order) = self.find(id) else { return Vec::new() };
-        let (Stage::Working { run }, Some(pull)) = (&order.stage, order.pull) else { return Vec::new() };
-        if *run != step.run {
+        let Stage::Working { step, run: current, .. } = &order.stage else { return Vec::new() };
+        if current != run {
             return Vec::new();
         }
-        order.stage = Stage::Recording { run: step.run.clone() };
-        order.steps.push(step.clone());
-        vec![record(id, pull, step, description)]
+        let step = step.clone();
+        let Delivery { verdict, note, checks, description, .. } = delivery;
+        let back = order
+            .pipeline
+            .step(&step)
+            .and_then(|step| step.back.clone())
+            .filter(|_| verdict == Verdict::Rejected);
+        if let Some(description) = description {
+            order.description = Some(description);
+            order.described = true;
+            order.template = String::new();
+        }
+        let number = order.next_number(&step);
+        let run = run.clone();
+        let attempt =
+            Attempt { step, number, run, verdict, back, by: None, note, checks, files, at_ms: now_ms };
+        self.attempted(id, attempt)
     }
 
-    pub fn recorded(&mut self, id: OrderId, run: &RunId) -> Result<Change, Refusal> {
-        let order = self.find(id)?;
-        let waiting = matches!(&order.stage, Stage::Recording { run: waiting } if waiting == run);
-        let (true, Some(pull), Some(step)) = (waiting, order.pull, order.steps.last()) else {
-            return Ok((Receipt::AlreadyDone, Vec::new()));
-        };
-        match step.verdict {
-            Verdict::Passed => {
-                order.stage = Stage::Finishing;
-                Ok(applied([Action::Write(Write::Ready { order: id, pull })]))
-            }
-            Verdict::Failed => {
-                order.stage = Stage::Stopped { reason: NOT_DONE.to_owned() };
-                Ok(applied([]))
-            }
+    pub fn lost_session(&mut self, id: OrderId) {
+        if let Ok(order) = self.find(id) {
+            order.main = None;
+            self.touched.insert(id);
         }
     }
 
-    pub fn readied(&mut self, id: OrderId) -> Result<Change, Refusal> {
+    fn attempted(&mut self, id: OrderId, attempt: Attempt) -> Vec<Action> {
+        let news = NewsKind::Delivered {
+            step: attempt.step.clone(),
+            number: attempt.number,
+            verdict: attempt.verdict,
+            note: attempt.note.clone(),
+            files: attempt.files.len(),
+        };
+        if attempt.by.is_none() {
+            self.tell(id, attempt.at_ms, news);
+        }
+        if let Ok(order) = self.find(id) {
+            order.attempts.push(attempt);
+            order.stage = Stage::Recording;
+        }
+        self.follow(id).1
+    }
+
+    pub fn recorded(&mut self, id: OrderId, run: &RunId, now_ms: u64) -> Result<Change, Refusal> {
+        let order = self.find(id)?;
+        let last = order.attempts.last().filter(|last| last.run == *run && order.stage == Stage::Recording);
+        let Some(last) = last.cloned() else { return Ok(ignored()) };
+        order.description = None;
+        let (stage, news) = advance(order, &last);
+        order.stage = stage;
+        for kind in news {
+            self.tell(id, now_ms, kind);
+        }
+        Ok(self.follow(id))
+    }
+
+    pub fn readied(&mut self, id: OrderId, now_ms: u64) -> Result<Change, Refusal> {
         let order = self.find(id)?;
         if order.stage != Stage::Finishing {
-            return Ok((Receipt::AlreadyDone, Vec::new()));
+            return Ok(ignored());
         }
         order.stage = Stage::Ready;
-        Ok(applied([]))
+        self.tell(id, now_ms, NewsKind::Finished);
+        Ok(self.follow(id))
     }
 
-    pub fn write_failed(&mut self, write: &Write, reason: String) -> Result<Change, Refusal> {
+    pub fn cancelled(&mut self, id: OrderId, now_ms: u64) -> Result<Change, Refusal> {
+        let order = self.find(id)?;
+        if matches!(order.stage, Stage::Cancelled | Stage::Merged) {
+            return Ok(ignored());
+        }
+        order.stage = Stage::Cancelled;
+        self.tell(id, now_ms, NewsKind::Cancelled);
+        Ok(self.follow(id))
+    }
+
+    pub fn write_failed(&mut self, write: &Write, reason: String, now_ms: u64) -> Result<Change, Refusal> {
         let (id, stuck) = match write {
-            Write::Issue { key, .. } => {
-                self.placing.remove(key);
-                return Ok(applied([]));
+            Write::Issue(placing) => {
+                self.placing.remove(&placing.key);
+                self.placed.insert(placing.key.clone());
+                return Ok((Receipt::Applied, Vec::new()));
             }
             Write::Pull { order, .. } => (*order, Stage::Opening),
-            Write::Step { order, step, .. } => (*order, Stage::Recording { run: step.run.clone() }),
+            Write::Attempt { order, .. } => (*order, Stage::Recording),
             Write::Ready { order, .. } => (*order, Stage::Finishing),
+            Write::Cancel { order, .. } => (*order, Stage::Cancelling),
         };
         let order = self.find(id)?;
         if order.stage != stuck {
-            return Ok((Receipt::AlreadyDone, Vec::new()));
+            return Ok(ignored());
         }
-        order.stage = Stage::Stopped { reason };
-        Ok(applied([]))
+        order.stage = Stage::Stopped { resume: Box::new(stuck), reason: reason.clone() };
+        self.tell(id, now_ms, NewsKind::Stopped { reason });
+        Ok(self.follow(id))
     }
 
-    pub fn found(&mut self, found: Vec<Found>) -> Change {
+    pub fn command(
+        &mut self,
+        id: OrderId,
+        key: CommandKey,
+        by: &Person,
+        command: Command,
+        run: &RunId,
+        now_ms: u64,
+    ) -> Result<Change, Refusal> {
+        let order = self.find(id)?;
+        if order.commands.contains(&key) {
+            return Ok(ignored());
+        }
+        let kind = command.kind();
+        if !order.can().contains(&kind) {
+            return Err(Refusal::NotNow(id));
+        }
+        let note = command.note().trim().to_owned();
+        let at = order.standing_at().cloned();
+        if let Command::Back { to, .. } = &command {
+            let session = order.pipeline.step(to).is_some_and(|step| step.kind != StepKind::Human);
+            let behind = at.as_ref().is_some_and(|at| order.pipeline.reaches_back(at, to));
+            if !session || !behind {
+                return Err(Refusal::NoSuchStep(to.clone()));
+            }
+            if note.is_empty() {
+                return Err(Refusal::NoReason);
+            }
+        }
+        order.commands.push(key);
+        let extra = order.commands.len().saturating_sub(COMMANDS_KEPT);
+        order.commands.drain(..extra);
+        let target = if let Command::Back { to, .. } = &command { Some(to.clone()) } else { at.clone() };
+        let told = NewsKind::Commanded { by: by.clone(), command: kind, step: target, note: note.clone() };
+        let human = |order: &Order, verdict, back| {
+            let step = at.clone().unwrap_or_else(|| order.pipeline.first().id.clone());
+            let number = order.next_number(&step);
+            let (checks, files) = (Vec::new(), Vec::new());
+            Attempt {
+                step,
+                number,
+                run: run.clone(),
+                verdict,
+                back,
+                by: Some(by.clone()),
+                note: note.clone(),
+                checks,
+                files,
+                at_ms: now_ms,
+            }
+        };
+        let attempt = match command {
+            Command::Approve { .. } => Some(human(order, Verdict::Passed, None)),
+            Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to))),
+            Command::Retry { .. } => {
+                if let Stage::Stopped { resume, .. } = &order.stage {
+                    let mut stage = resume.as_ref().clone();
+                    if let Stage::Queued { note: added, .. } = &mut stage {
+                        *added = Some(note.clone()).filter(|note| !note.is_empty());
+                    }
+                    order.stage = stage;
+                }
+                None
+            }
+            Command::Pause => {
+                order.paused = true;
+                None
+            }
+            Command::Resume => {
+                order.paused = false;
+                None
+            }
+            Command::Cancel => {
+                order.stage = Stage::Cancelling;
+                order.paused = false;
+                None
+            }
+        };
+        if !matches!(kind, CommandKind::Pause | CommandKind::Resume) {
+            order.forgiven = order.attempts.len() + usize::from(attempt.is_some());
+        }
+        self.tell(id, now_ms, told);
+        let actions = match attempt {
+            Some(attempt) => self.attempted(id, attempt),
+            None => self.follow(id).1,
+        };
+        Ok((Receipt::Applied, actions))
+    }
+
+    pub fn found(&mut self, found: Vec<Found>, now_ms: u64) -> Change {
         let mut actions = Vec::new();
         for one in found {
-            self.placing.remove(&one.key);
-            let (order, next) = resume(one);
-            let known = self.known.get_mut(&order.id);
-            match (known, &order.stage) {
-                (None, _) => {
-                    actions.extend(next);
-                    self.known.insert(order.id, order);
+            if self.placing.remove(&one.key).is_some() {
+                self.placed.insert(one.key.clone());
+            }
+            let (id, news) = (one.id, history(&one));
+            let order = rebuild(one);
+            let ended = [(Stage::Merged, NewsKind::Merged), (Stage::Cancelled, NewsKind::Cancelled)];
+            let ended = ended.into_iter().find(|(stage, _)| *stage == order.stage).map(|(_, news)| news);
+            let known = self.known.get_mut(&id);
+            let reopened =
+                known.as_ref().is_some_and(|known| known.stage == Stage::Cancelled) && ended.is_none();
+            match known {
+                Some(known) if !reopened => {
+                    if let Some(ended) = ended.filter(|_| known.stage != order.stage) {
+                        known.stage = order.stage;
+                        self.touched.insert(id);
+                        self.tell(id, now_ms, ended);
+                    }
                 }
-                (Some(known), Stage::Merged | Stage::Cancelled) => known.stage = order.stage,
-                (Some(known), _) if known.stage == Stage::Cancelled => {
-                    actions.extend(next);
-                    *known = order;
+                Some(_) => {
+                    self.known.insert(id, order);
+                    actions.extend(self.follow(id).1);
                 }
-                (Some(_), _) => {}
+                None => {
+                    self.news.extend(news);
+                    self.known.insert(id, order);
+                    actions.extend(self.follow(id).1);
+                }
             }
         }
         (Receipt::Applied, actions)
+    }
+
+    fn tell(&mut self, order: OrderId, at_ms: u64, kind: NewsKind) {
+        self.news.push(News { order, at_ms, kind });
+    }
+
+    fn follow(&mut self, id: OrderId) -> Change {
+        self.touched.insert(id);
+        (Receipt::Applied, self.known.get(&id).and_then(pending).into_iter().collect())
     }
 
     fn find(&mut self, id: OrderId) -> Result<&mut Order, Refusal> {
@@ -151,27 +447,127 @@ impl Orders {
     }
 }
 
-fn applied(actions: impl Into<Vec<Action>>) -> Change {
-    (Receipt::Applied, actions.into())
+fn ignored() -> Change {
+    (Receipt::AlreadyDone, Vec::new())
 }
 
-fn record(order: OrderId, pull: u64, step: Step, description: Option<String>) -> Action {
-    Action::Write(Write::Step { order, pull, step, description })
+fn pending(order: &Order) -> Option<Action> {
+    let id = order.id;
+    match (&order.stage, order.pull) {
+        (Stage::Opening, _) => {
+            Some(Action::Write(Write::Pull { order: id, title: order.spec.title().to_owned() }))
+        }
+        (Stage::Recording, Some(pull)) => {
+            let attempt = order.attempts.last()?.clone();
+            let name = |id: &StepId| {
+                order.pipeline.step(id).map_or_else(|| id.to_string(), |step| step.name.clone())
+            };
+            let (step, back) = (name(&attempt.step), attempt.back.as_ref().map(name));
+            let description = order.description.clone();
+            Some(Action::Write(Write::Attempt { order: id, pull, attempt, step, back, description }))
+        }
+        (Stage::Finishing, Some(pull)) => Some(Action::Write(Write::Ready { order: id, pull })),
+        (Stage::Cancelling, pull) => Some(Action::Write(Write::Cancel { order: id, pull })),
+        _ => None,
+    }
 }
 
-fn resume(Found { id, key, spec, closed, pull, steps }: Found) -> (Order, Option<Action>) {
-    let open_pull = Action::Write(Write::Pull { order: id, title: spec.title().to_owned() });
-    let (stage, next) = match (pull, steps.last()) {
-        (Some(Pull { state: PullState::Merged, .. }), _) => (Stage::Merged, None),
-        (Some(Pull { state: PullState::Closed, .. }), _) => (Stage::Cancelled, None),
-        _ if closed => (Stage::Cancelled, None),
-        (None, _) | (_, None) => (Stage::Opening, Some(open_pull)),
-        (Some(Pull { state: PullState::Ready, .. }), Some(Step { verdict: Verdict::Passed, .. })) => {
-            (Stage::Ready, None)
-        }
-        (Some(Pull { number, .. }), Some(step)) => {
-            (Stage::Recording { run: step.run.clone() }, Some(record(id, number, step.clone(), None)))
-        }
+fn advance(order: &Order, last: &Attempt) -> (Stage, Vec<NewsKind>) {
+    let stop = |step: &StepId, reason: String| {
+        let resume = Box::new(Stage::Queued { step: step.clone(), note: None });
+        (Stage::Stopped { resume, reason: reason.clone() }, vec![NewsKind::Stopped { reason }])
     };
-    (Order { id, key, spec, pull: pull.map(|pull| pull.number), steps, stage }, next)
+    let name = |id: &StepId| order.pipeline.step(id).map_or_else(|| id.to_string(), |step| step.name.clone());
+    match (last.verdict, &last.back) {
+        (Verdict::Passed, _) => match order.pipeline.after(&last.step) {
+            None => (Stage::Finishing, Vec::new()),
+            Some(Step { id, kind: StepKind::Human, .. }) => {
+                (Stage::Asking { step: id.clone() }, vec![NewsKind::Asking { step: id.clone() }])
+            }
+            Some(Step { id, .. }) => {
+                (Stage::Queued { step: id.clone(), note: None }, vec![NewsKind::Queued { step: id.clone() }])
+            }
+        },
+        (Verdict::Rejected, Some(to)) => {
+            let own = |attempt: &&Attempt| {
+                attempt.step == last.step && attempt.verdict == Verdict::Rejected && attempt.by.is_none()
+            };
+            let times = order.attempts.iter().skip(order.forgiven).filter(own).count();
+            let limit = usize::try_from(order.pipeline.max_back).expect("上限是个小数字");
+            if last.by.is_none() && times > limit {
+                return stop(to, format!("「{}」退回了 {limit} 次还没通过。{}", name(&last.step), last.note));
+            }
+            let news = NewsKind::Returned { from: last.step.clone(), to: to.clone() };
+            (Stage::Queued { step: to.clone(), note: None }, vec![news])
+        }
+        (Verdict::Rejected, None) => {
+            stop(&last.step, format!("「{}」没通过。{}", name(&last.step), last.note))
+        }
+        (Verdict::Blocked, _) => stop(&last.step, format!("「{}」做不了。{}", name(&last.step), last.note)),
+    }
+}
+
+fn history(found: &Found) -> Vec<News> {
+    let placed =
+        News { order: found.id, at_ms: found.at_ms, kind: NewsKind::Placed { by: found.by.clone() } };
+    let attempts = found.attempts.iter().map(|attempt| {
+        let kind = match &attempt.by {
+            None => NewsKind::Delivered {
+                step: attempt.step.clone(),
+                number: attempt.number,
+                verdict: attempt.verdict,
+                note: attempt.note.clone(),
+                files: attempt.files.len(),
+            },
+            Some(by) => NewsKind::Commanded {
+                by: by.clone(),
+                command: if attempt.back.is_some() { CommandKind::Back } else { CommandKind::Approve },
+                step: attempt.back.clone().or_else(|| Some(attempt.step.clone())),
+                note: attempt.note.clone(),
+            },
+        };
+        News { order: found.id, at_ms: attempt.at_ms, kind }
+    });
+    std::iter::once(placed).chain(attempts).collect()
+}
+
+fn rebuild(found: Found) -> Order {
+    let Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, at_ms } = found;
+    let trouble = pipeline.as_ref().err().cloned();
+    let pipeline = pipeline.unwrap_or_else(|_| Pipeline::plain());
+    let done = attempts.last().is_some_and(|last| {
+        last.verdict == Verdict::Passed
+            && pipeline.step(&last.step).is_some()
+            && pipeline.after(&last.step).is_none()
+    });
+    let stage = match pull {
+        Some(Pull { state: PullState::Merged, .. }) => Stage::Merged,
+        Some(Pull { state: PullState::Closed, .. }) => Stage::Cancelled,
+        _ if closed => Stage::Cancelled,
+        _ if trouble.is_some() => {
+            Stage::Stopped { resume: Box::new(Stage::Opening), reason: trouble.unwrap_or_default() }
+        }
+        Some(Pull { state: PullState::Ready, .. }) if done => Stage::Ready,
+        _ => Stage::Opening,
+    };
+    let described = attempts.iter().any(|attempt| attempt.by.is_none() && attempt.verdict == Verdict::Passed);
+    Order {
+        id,
+        key,
+        spec,
+        by,
+        pipeline,
+        commit,
+        pull: pull.map(|pull| pull.number),
+        attempts,
+        stage,
+        paused: false,
+        main: None,
+        template: String::new(),
+        description: None,
+        described,
+        forgiven: 0,
+        commands: Vec::new(),
+        placed_at_ms: at_ms,
+    }
 }

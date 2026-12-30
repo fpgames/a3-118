@@ -1,5 +1,7 @@
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
     #[error("机器名只能用小写字母、数字和连字符，最多 32 个字")]
@@ -10,8 +12,12 @@ pub enum NameError {
     Session,
     #[error("下单编号的格式不对")]
     Order,
-    #[error("步骤名只能用小写字母、数字和连字符，最多 32 个字")]
+    #[error("节点和流水线的编号只能用小写字母、数字和连字符，最多 32 个字")]
     Step,
+    #[error("操作编号的格式不对")]
+    Command,
+    #[error("GitHub 用户名的格式不对")]
+    Person,
     #[error("文件名不能带文件夹、引号和换行，不能以点开头，最多 200 字节")]
     File,
     #[error("md5 要写成 32 位十六进制")]
@@ -20,8 +26,23 @@ pub enum NameError {
 
 macro_rules! name {
     ($type:ident, $error:ident, $valid:expr) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
         pub struct $type(String);
+
+        impl TryFrom<String> for $type {
+            type Error = NameError;
+
+            fn try_from(text: String) -> Result<Self, NameError> {
+                Self::parse(&text)
+            }
+        }
+
+        impl From<$type> for String {
+            fn from(name: $type) -> Self {
+                name.0
+            }
+        }
 
         impl $type {
             pub fn parse(text: &str) -> Result<Self, NameError> {
@@ -56,7 +77,13 @@ fn is_random_after(prefix: &str, text: &str) -> bool {
 name!(MachineId, Machine, is_short_name);
 name!(StepId, Step, is_short_name);
 name!(RunId, Run, |text| is_random_after("run-", text));
+name!(PipelineId, Step, is_short_name);
 name!(OrderKey, Order, |text| is_random_after("order-", text));
+name!(CommandKey, Command, |text| is_random_after("cmd-", text));
+name!(Person, Person, |text| {
+    (1..=64).contains(&text.len())
+        && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_[]".contains(&byte))
+});
 name!(SessionId, Session, |text| {
     (1..=128).contains(&text.len())
         && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.'))

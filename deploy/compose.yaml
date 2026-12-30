@@ -9,6 +9,11 @@ services:
       A3_GITHUB_TOKEN: ${A3_GITHUB_TOKEN:-}
       A3_GITHUB_SIGN_KEY: ${A3_GITHUB_SIGN_KEY:-}
       A3_GITHUB_API: ${A3_GITHUB_API:-https://api.github.com}
+      A3_GITHUB_WEB: ${A3_GITHUB_WEB:-https://github.com}
+      A3_ADDRESS: ${A3_ADDRESS:-}
+      A3_LOGIN_ID: ${A3_LOGIN_ID:-}
+      A3_LOGIN_SECRET: ${A3_LOGIN_SECRET:-}
+      A3_DATABASE_URL: ${A3_DATABASE_URL:-}
       A3_FILES_KIND: ${A3_FILES_KIND:-}
       A3_FILES_ENDPOINT: ${A3_FILES_ENDPOINT:-}
       A3_FILES_REGION: ${A3_FILES_REGION:-}

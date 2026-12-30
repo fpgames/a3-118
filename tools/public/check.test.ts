@@ -16,6 +16,8 @@ test.each([
   ["写死的口令", join("A3_ADMIN_TOKEN", "=", "b".repeat(32))],
   ["写死的口令", join("A3_GITHUB_SIGN_KEY", "=", "b".repeat(32))],
   ["写死的口令", join("A3_MACHINES", "=mac=", "b".repeat(32))],
+  ["写死的口令", join("A3_LOGIN_SECRET", "=", "b".repeat(40))],
+  ["数据库的口令", join("postgres", "://factory:", "b".repeat(24), "@db/factory")],
   ["本机路径", join("C:", "\\Users\\someone")],
   ["本机路径", join("D:", "/work/thing")],
   ["本机路径", join("/Us", "ers/someone/code")],

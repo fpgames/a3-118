@@ -3,7 +3,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use a3_core::{OrderKey, RunId};
+use a3_core::{CommandKey, OrderKey, RunId};
 
 use crate::Pace;
 
@@ -14,6 +14,7 @@ const PACE: Pace = Pace {
     refresh: Duration::from_secs(60),
     first_wait: Duration::from_secs(1),
     longest_wait: Duration::from_secs(300),
+    tick: Duration::from_secs(30),
 };
 
 pub struct World {
@@ -39,6 +40,14 @@ fn new_run() -> RunId {
 
 pub fn new_order_key() -> OrderKey {
     OrderKey::parse(&random_after("order-")).expect("只用了合规的字符")
+}
+
+pub fn new_command_key() -> CommandKey {
+    CommandKey::parse(&random_after("cmd-")).expect("只用了合规的字符")
+}
+
+pub fn new_state() -> String {
+    [(); 4].map(|()| random_after("")).concat()
 }
 
 fn random_after(prefix: &str) -> String {

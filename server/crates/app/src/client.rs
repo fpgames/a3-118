@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use a3_gateway::Secret;
-use a3_protocol::{Failure, FileLink, MachineView, OrderView, PlaceOrder, RunState, RunView, Say, SayReply};
+use a3_protocol::{
+    CommandOrder, EventView, Failure, FileLink, MachineView, OrderView, PlaceOrder, RunState, RunView, Say,
+    SayReply, Shop,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep};
 
@@ -38,6 +41,19 @@ impl Client {
 
     pub async fn place(&self, order: &PlaceOrder) -> Result<OrderView, ClientError> {
         self.call(self.http.post(self.at("/v1/orders")).timeout(PLACE_TIMEOUT), Some(order)).await
+    }
+
+    pub async fn command(&self, number: u64, order: &CommandOrder) -> Result<OrderView, ClientError> {
+        let path = self.at(&format!("/v1/orders/{number}/commands"));
+        self.call(self.http.post(path), Some(order)).await
+    }
+
+    pub async fn events(&self, number: u64) -> Result<Vec<EventView>, ClientError> {
+        self.call(self.http.get(self.at(&format!("/v1/orders/{number}/events"))), None::<&()>).await
+    }
+
+    pub async fn shop(&self) -> Result<Shop, ClientError> {
+        self.call(self.http.get(self.at("/v1/shop")), None::<&()>).await
     }
 
     pub async fn orders(&self) -> Result<Vec<OrderView>, ClientError> {

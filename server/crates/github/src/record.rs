@@ -1,15 +1,17 @@
 use a3_core::{
-    Draft, File, FileKind, FileName, Md5, NameError, Offer, OrderId, OrderKey, RunId, Spec, SpecError, Step,
-    StepId, Verdict,
+    Attempt, Check, Checked, Draft, File, NameError, OrderId, OrderKey, Person, PipelineId, Placing, RunId,
+    Spec, SpecError, StepId, Verdict,
 };
 use serde::{Deserialize, Serialize};
+
+const UNKNOWN: &str = "unknown";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Record {
     Order(OrderRecord),
     Pull { order: u64 },
-    Step(StepRecord),
+    Step(AttemptRecord),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,16 +21,39 @@ pub(crate) struct OrderRecord {
     want: String,
     skip: String,
     done: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    expects: Vec<Kind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pipeline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OrderRead {
+    pub key: OrderKey,
+    pub spec: Spec,
+    pub by: Person,
+    pub pipeline: Option<PipelineId>,
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct StepRecord {
+pub(crate) struct AttemptRecord {
     pub order: u64,
     step: String,
+    #[serde(default = "first")]
+    number: u32,
     run: String,
     verdict: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<CheckRecord>,
     at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<FileRecord>,
@@ -38,25 +63,24 @@ pub(crate) struct StepRecord {
 #[serde(rename_all = "snake_case")]
 enum Outcome {
     Passed,
-    Failed,
+    Rejected,
+    #[serde(alias = "failed")]
+    Blocked,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Kind {
-    Image,
-    Video,
-    Model,
-    Document,
-    Other,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CheckRecord {
+    what: String,
+    verdict: Checked,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct FileRecord {
     number: u32,
-    name: String,
-    bytes: u64,
-    md5: String,
+    #[serde(flatten)]
+    offer: a3_core::Offer,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,84 +91,82 @@ pub(crate) enum RecordError {
     Spec(#[from] SpecError),
 }
 
+fn first() -> u32 {
+    1
+}
+
 impl OrderRecord {
-    pub fn new(key: &OrderKey, spec: &Spec) -> Self {
+    pub fn new(placing: &Placing) -> Self {
+        let Placing { key, spec, by, pipeline, commit } = placing;
         Self {
             key: key.to_string(),
             title: spec.title().to_owned(),
             want: spec.want().to_owned(),
             skip: spec.skip().to_owned(),
             done: spec.done().to_owned(),
-            expects: spec.expects().iter().copied().map(Kind::from).collect(),
+            by: Some(by.to_string()),
+            pipeline: Some(pipeline.id.to_string()),
+            commit: commit.clone(),
         }
     }
 
-    pub fn read(self) -> Result<(OrderKey, Spec), RecordError> {
-        let Self { key, title, want, skip, done, expects } = self;
-        let expects = expects.into_iter().map(FileKind::from).collect();
-        Ok((OrderKey::parse(&key)?, Spec::parse(Draft { title, want, skip, done, expects })?))
-    }
-}
-
-impl StepRecord {
-    pub fn new(OrderId(order): OrderId, step: &Step) -> Self {
-        let files = step.files.iter().map(|file| FileRecord {
-            number: file.number,
-            name: file.offer.name.to_string(),
-            bytes: file.offer.bytes,
-            md5: file.offer.md5.to_string(),
-        });
-        Self {
-            order,
-            step: step.id.to_string(),
-            run: step.run.to_string(),
-            verdict: match step.verdict {
-                Verdict::Passed => Outcome::Passed,
-                Verdict::Failed => Outcome::Failed,
-            },
-            at_ms: step.at_ms,
-            files: files.collect(),
-        }
-    }
-
-    pub fn read(self) -> Result<Step, RecordError> {
-        let files = self.files.into_iter().map(|FileRecord { number, name, bytes, md5 }| {
-            let offer = Offer { name: FileName::parse(&name)?, bytes, md5: Md5::parse(&md5)? };
-            Ok(File { number, offer, stored: true })
-        });
-        Ok(Step {
-            id: StepId::parse(&self.step)?,
-            run: RunId::parse(&self.run)?,
-            verdict: match self.verdict {
-                Outcome::Passed => Verdict::Passed,
-                Outcome::Failed => Verdict::Failed,
-            },
-            files: files.collect::<Result<_, NameError>>()?,
-            at_ms: self.at_ms,
+    pub fn read(self) -> Result<OrderRead, RecordError> {
+        let Self { key, title, want, skip, done, by, pipeline, commit } = self;
+        Ok(OrderRead {
+            key: OrderKey::parse(&key)?,
+            spec: Spec::parse(Draft { title, want, skip, done })?,
+            by: Person::parse(by.as_deref().unwrap_or(UNKNOWN))?,
+            pipeline: pipeline.as_deref().map(PipelineId::parse).transpose()?,
+            commit,
         })
     }
 }
 
-impl From<FileKind> for Kind {
-    fn from(kind: FileKind) -> Self {
-        match kind {
-            FileKind::Image => Self::Image,
-            FileKind::Video => Self::Video,
-            FileKind::Model => Self::Model,
-            FileKind::Document => Self::Document,
-            FileKind::Other => Self::Other,
+impl AttemptRecord {
+    pub fn new(OrderId(order): OrderId, attempt: &Attempt) -> Self {
+        let checks = attempt.checks.iter().map(|Check { what, verdict, note }| CheckRecord {
+            what: what.clone(),
+            verdict: *verdict,
+            note: note.clone(),
+        });
+        let files = attempt.files.iter();
+        Self {
+            order,
+            step: attempt.step.to_string(),
+            number: attempt.number,
+            run: attempt.run.to_string(),
+            verdict: match attempt.verdict {
+                Verdict::Passed => Outcome::Passed,
+                Verdict::Rejected => Outcome::Rejected,
+                Verdict::Blocked => Outcome::Blocked,
+            },
+            back: attempt.back.as_ref().map(ToString::to_string),
+            by: attempt.by.as_ref().map(ToString::to_string),
+            note: attempt.note.clone(),
+            checks: checks.collect(),
+            at_ms: attempt.at_ms,
+            files: files.map(|file| FileRecord { number: file.number, offer: file.offer.clone() }).collect(),
         }
     }
-}
 
-impl From<Kind> for FileKind {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Image => Self::Image,
-            Kind::Video => Self::Video,
-            Kind::Model => Self::Model,
-            Kind::Document => Self::Document,
-            Kind::Other => Self::Other,
-        }
+    pub fn read(self) -> Result<Attempt, RecordError> {
+        let checks = self.checks.into_iter();
+        let files = self.files.into_iter();
+        Ok(Attempt {
+            step: StepId::parse(&self.step)?,
+            number: self.number,
+            run: RunId::parse(&self.run)?,
+            verdict: match self.verdict {
+                Outcome::Passed => Verdict::Passed,
+                Outcome::Rejected => Verdict::Rejected,
+                Outcome::Blocked => Verdict::Blocked,
+            },
+            back: self.back.as_deref().map(StepId::parse).transpose()?,
+            by: self.by.as_deref().map(Person::parse).transpose()?,
+            note: self.note,
+            checks: checks.map(|CheckRecord { what, verdict, note }| Check { what, verdict, note }).collect(),
+            files: files.map(|FileRecord { number, offer }| File { number, offer, stored: true }).collect(),
+            at_ms: self.at_ms,
+        })
     }
 }

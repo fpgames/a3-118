@@ -2,9 +2,9 @@
 
 use std::{pin::Pin, time::Duration};
 
-use a3_app::{Client, World, serve};
+use a3_app::{Client, Setup, Tools, World, serve};
 use a3_gateway::{Access, Secret};
-use a3_protocol::{ErrorCode, Failure, Receipt, ResultReply, RunResult, RunState, Say, Work};
+use a3_protocol::{ErrorCode, Failure, Receipt, ResultReply, RunEnd, RunState, Say, Work};
 use futures_util::{Stream, StreamExt};
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, from_str, json};
@@ -41,7 +41,9 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(serve(listener, access, World::real(), None, None, async {
+        let tools = Tools { storage: None, workspace: None, door: None, store: None };
+        let setup = Setup { access, world: World::real(), tools, web: None };
+        let task = tokio::spawn(serve(listener, setup, async {
             stopped.await.unwrap();
         }));
         Self { url, stop, task }
@@ -94,7 +96,7 @@ impl Line {
         let mut line = Self { bytes: Box::pin(bytes), text: String::new() };
         let (event, hello) = line.next().await.unwrap();
         assert_eq!(event, "hello");
-        assert_eq!(hello.get("protocol"), Some(&json!(1)));
+        assert_eq!(hello.get("protocol"), Some(&json!(2)));
         assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(100_000)));
         line
     }
@@ -135,13 +137,20 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
     let first = server.say("mac", "你好", None).await;
     assert_eq!(
         line.work().await,
-        Work { run: first.clone(), session: None, text: "你好".to_owned(), expects: Vec::new() }
+        Work {
+            run: first.clone(),
+            session: None,
+            text: "你好".to_owned(),
+            expects: Vec::new(),
+            delivers: false,
+            team: false,
+        }
     );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;
     assert_eq!(reply.json::<ResultReply>().await.unwrap().receipt, Receipt::Applied);
     let view = server.client().wait(&first, SOON).await.unwrap();
     let RunState::Finished { result, .. } = view.state else { panic!("应该已经有回答") };
-    assert_eq!(result, RunResult::Answered { session: "s-1".to_owned(), answer: "在".to_owned() });
+    assert_eq!(result, RunEnd::Answered { answer: "在".to_owned() });
 
     let second = server.say("mac", "我上一句说了什么", Some(&first)).await;
     let work = line.work().await;

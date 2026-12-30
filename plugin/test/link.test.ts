@@ -3,8 +3,9 @@ import type { Heard, Opened, Reply } from "../src/cindy/cindy.ts";
 import { createLink, type Link, type LinkState } from "../src/link/link.ts";
 
 const SERVER = "a3-118.example.com";
-const HELLO = 'event: hello\ndata: {"protocol":1,"machine":"mac","answer_limit_bytes":500}\n\n';
-const WORK = 'event: work\nid: r1\ndata: {"run":"r1","text":"你好"}\n\n';
+const GIVEN = { run: "r1", text: "你好", delivers: true, team: false };
+const HELLO = 'event: hello\ndata: {"protocol":2,"machine":"mac","answer_limit_bytes":500,"open":["r1"]}\n\n';
+const WORK = `event: work\nid: r1\ndata: ${JSON.stringify(GIVEN)}\n\n`;
 
 let now: number;
 let server: string | null;
@@ -61,11 +62,11 @@ const last = (): LinkState | undefined => states.at(-1);
 
 test("连上，报到，收活；一条消息分几次到也不会丢", async () => {
   coming.push(HELLO.slice(0, 20), HELLO.slice(20) + WORK.slice(0, 30), `${WORK.slice(30)}:\n\n`);
-  expect(await link.next(0)).toEqual([]);
-  expect(await link.next(0)).toEqual([]);
+  expect((await link.next(0)).works).toEqual([]);
+  expect((await link.next(0)).works).toEqual([]);
   expect(last()).toEqual({ kind: "online", server: SERVER, machine: "mac" });
   expect(link.answerLimitBytes()).toBe(500);
-  expect(await link.next(0)).toEqual([{ run: "r1", text: "你好" }]);
+  expect((await link.next(0)).works).toEqual([GIVEN]);
   expect(calls).toEqual([`打开 https://${SERVER}/v1/work`]);
 });
 
@@ -119,12 +120,12 @@ test("有心跳就一直连着", async () => {
 
 test("断开时带来的最后一件活不会丢", async () => {
   coming.push({ kind: "text", text: HELLO + WORK, cursor: 1, closed: true });
-  expect(await link.next(0)).toEqual([{ run: "r1", text: "你好" }]);
+  expect((await link.next(0)).works).toEqual([GIVEN]);
   expect(last()).toMatchObject({ kind: "offline", reason: "Server 断开了连接" });
 });
 
 test("版本对不上或内容读不懂，说明要更新", async () => {
-  coming.push(HELLO.replace('"protocol":1', '"protocol":2'));
+  coming.push(HELLO.replace('"protocol":2', '"protocol":3'));
   await link.next(0);
   expect(last()).toMatchObject({ kind: "offline", reason: "和 Server 的版本对不上，需要更新插件" });
   now += 60_000;
@@ -150,19 +151,17 @@ test("交结果：收下、不认、稍后再交，分得清", async () => {
   ] as const;
   for (const [given, expected] of cases) {
     reply = given;
-    expect(await link.submit("r1", result)).toEqual({ kind: expected });
+    expect(await link.submit("r1", result)).toMatchObject({ kind: expected });
   }
-  const lacks = [
-    ["missing_files", "files"],
-    ["missing_description", "words"],
-    ["not_public", "words"],
+  const refused = [
+    ["missing_files", "incomplete"],
+    ["not_public", "refused"],
+    ["新版才有的", "refused"],
   ] as const;
-  for (const [code, what] of lacks) {
+  for (const [code, kind] of refused) {
     reply = { kind: "replied", status: 409, body: JSON.stringify({ code, message: "补一下" }) };
-    expect(await link.submit("r1", result)).toEqual({ kind: "incomplete", what, reason: "补一下" });
+    expect(await link.submit("r1", result)).toEqual({ kind, reason: "补一下" });
   }
-  reply = { kind: "replied", status: 409, body: JSON.stringify({ code: "新版才有的", message: "不收" }) };
-  expect(await link.submit("r1", result)).toEqual({ kind: "refused" });
 });
 
 test("报文件和核对：说得清为什么不行", async () => {
@@ -184,4 +183,20 @@ test("报文件和核对：说得清为什么不行", async () => {
   expect(await link.check("r1")).toEqual({ ok: false, reason: "连不上产物存储" });
   reply = { kind: "replied", status: 504, body: "<html>" };
   expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 504" });
+});
+
+test("报到时知道哪些还没做完，之后听得到哪些不用做了", async () => {
+  coming.push(HELLO + 'event: dropped\ndata: {"run":"r9"}\n\n');
+  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], open: ["r1"] });
+  coming.push(WORK);
+  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [] });
+});
+
+test("说清是哪个会话在做，没说成就返回 false", async () => {
+  expect(await link.attach("r1", "s-1")).toBe(false);
+  coming.push(HELLO);
+  await link.next(0);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
+  expect(await link.attach("r1", "s-1")).toBe(true);
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/session {"session":"s-1"}`);
 });

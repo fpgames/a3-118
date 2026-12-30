@@ -5,6 +5,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": ["node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
@@ -20,6 +22,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["plugin", "tools", "vitest.config.ts"],
+  "include": ["plugin", "tools", "web", "vitest.config.ts"],
   "exclude": ["**/dist", "**/node_modules"]
 }

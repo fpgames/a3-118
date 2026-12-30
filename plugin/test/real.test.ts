@@ -7,7 +7,15 @@ const unused = () => Promise.reject(new Error("这条用例用不到"));
 const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unused): RawCindy => ({
   fetch,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
-  tasks: { create: unused, get: unused, send: unused, getRun: unused, readMessages: unused, ...tasks },
+  tasks: {
+    create: unused,
+    get: unused,
+    send: unused,
+    getRun: unused,
+    cancel: unused,
+    readMessages: unused,
+    ...tasks,
+  },
 });
 
 test("找回答时会往后翻页，只认最后那条的编号", async () => {
@@ -28,6 +36,16 @@ test("找回答时会往后翻页，只认最后那条的编号", async () => {
   expect(await cindy.readMessage("s1", "m2")).toBe("新的");
   expect(asked).toEqual([undefined, "p2"]);
   await expect(cindy.readMessage("s1", "m3")).rejects.toThrow("找不到");
+});
+
+test("让会话停手时带着操作编号", async () => {
+  const asked: unknown[] = [];
+  const cancel = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve({ status: "stopping" });
+  };
+  await realCindy(raw({ cancel }), unused).cancel("h1", "r1-cancel");
+  expect(asked).toEqual([{ runId: "h1", requestKey: "r1-cancel" }]);
 });
 
 test("还没有定论的状态不当成做完", async () => {

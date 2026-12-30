@@ -1,15 +1,21 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
 import type { RunResult, Work } from "../src/generated/protocol.ts";
-import type { Delivery, Link, LinkState } from "../src/link/link.ts";
+import type { Delivery, Heard, Link, LinkState } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
 import { FakeCindy } from "./fake-cindy.ts";
 
 const ONLINE: LinkState = { kind: "online", server: "a3-118.example.com", machine: "mac" };
 const OFFLINE: LinkState = { kind: "offline", server: "a3-118.example.com", reason: "断网" };
 
+type Loose = Omit<Work, "delivers" | "team"> & Partial<Work>;
+
 class FakeLink implements Link {
-  readonly coming: Work[] = [];
+  readonly coming: Loose[] = [];
+  readonly attached: string[] = [];
+  readonly dropped: string[] = [];
+  open: readonly string[] | undefined;
+  canAttach = true;
   readonly results: [string, RunResult][] = [];
   readonly waits: number[] = [];
   current = ONLINE;
@@ -17,9 +23,17 @@ class FakeLink implements Link {
 
   readonly state = (): LinkState => this.current;
   readonly answerLimitBytes = (): number => 1_000;
-  readonly next = (waitMs: number): Promise<readonly Work[]> => {
+  next = (waitMs: number): Promise<Heard> => {
     this.waits.push(waitMs);
-    return Promise.resolve(this.coming.splice(0));
+    const works = this.coming.splice(0).map((work) => ({ delivers: false, team: false, ...work }));
+    const heard = { works, dropped: this.dropped.splice(0) };
+    const open = this.open;
+    this.open = undefined;
+    return Promise.resolve(open === undefined ? heard : { ...heard, open });
+  };
+  readonly attach = (run: string, session: string): Promise<boolean> => {
+    if (this.canAttach) this.attached.push(`${run} ${session}`);
+    return Promise.resolve(this.canAttach);
   };
   readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
     if (this.delivery.kind === "taken" || this.delivery.kind === "refused" || result.kind === "failed")
@@ -29,6 +43,7 @@ class FakeLink implements Link {
   };
   readonly offer = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly check = (): Promise<never> => Promise.reject(new Error("这里用不到"));
+  readonly inputs = (): Promise<never> => Promise.reject(new Error("这里用不到"));
 }
 
 let cindy: FakeCindy;
@@ -121,7 +136,7 @@ test("Server 不认的结果只交一次，不会一直重试", async () => {
   link.coming.push({ run: "r1", text: "你好" });
   await steps(1);
   cindy.finish("r1", "在");
-  link.delivery = { kind: "refused" };
+  link.delivery = { kind: "refused", reason: "不认" };
   await steps(3);
   expect(link.results).toHaveLength(1);
 });
@@ -212,7 +227,7 @@ test("没交齐就在同一个会话里催，补上了才算完", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
   await steps(1);
   cindy.finish("r1", "好了");
-  link.delivery = { kind: "incomplete", what: "files", reason: "还没交齐，缺：图片" };
+  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
   await steps(1);
   expect(cindy.sent.get("host-r1-remind-1")).toMatchObject({ session: "s-1" });
   expect(cindy.sent.get("host-r1-remind-1")?.text).toContain("缺：图片");
@@ -228,7 +243,7 @@ test("没交齐就在同一个会话里催，补上了才算完", async () => {
 
 test("催两次还没交齐，就如实说没做成", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", expects: ["image"] });
-  link.delivery = { kind: "incomplete", what: "files", reason: "还没交齐，缺：图片" };
+  link.delivery = { kind: "incomplete", reason: "还没交齐，缺：图片" };
   await steps(1);
   for (const run of ["r1", "r1-remind-1", "r1-remind-2"]) {
     cindy.finish(run, "好了");
@@ -239,14 +254,101 @@ test("催两次还没交齐，就如实说没做成", async () => {
   expect(link.results).toEqual([["r1", { kind: "failed", session: "s-1", reason }]]);
 });
 
-test("说明写得不对，只请它把回复重写一遍", async () => {
-  link.coming.push({ run: "r1", text: "做一盏灯" });
+test("要交结论的活，光回答不算，交了才忘掉", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
   await steps(1);
-  cindy.finish("r1", "好了");
-  link.delivery = { kind: "incomplete", what: "words", reason: "没有写 PR 说明" };
+  const text = cindy.sent.get("host-r1")?.text ?? "";
+  for (const part of ["deliver", "run 填 r1", "untested", "get_files"]) expect(text).toContain(part);
+  expect(link.attached).toEqual(["r1 s-1"]);
+  cindy.finish("r1", "开了协同，正在等它");
+  await steps(3);
+  expect(link.results).toEqual([]);
+  expect(cindy.sent.size).toBe(1);
+  machine.settled("r1");
   await steps(1);
-  const text = cindy.sent.get("host-r1-remind-1")?.text ?? "";
-  expect(text).toContain("没有写 PR 说明");
-  expect(text).toContain("完整地再写一遍");
-  expect(text).not.toContain("hand_in");
+  expect(cindy.saved).toEqual({ runs: {} });
+  expect(link.results).toEqual([]);
+});
+
+test("安静太久就催，说还在做就重新计时，催两次没用才算做不了", async () => {
+  link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
+  await steps(1);
+  const nudges = (): readonly string[] =>
+    [...cindy.sent.keys()].filter((key) => key.includes("remind")).map((key) => key.replace("host-", ""));
+  const quiet = async (run: string): Promise<void> => {
+    cindy.finish(run, "在等");
+    await steps(1);
+    now += 10 * 60_000;
+    await steps(1);
+  };
+  await quiet("r1");
+  expect(nudges()).toHaveLength(1);
+  expect(cindy.sent.get(`host-${nudges()[0] ?? ""}`)?.text).toContain("not_yet");
+  machine.alive("r1");
+  await quiet(nudges().at(-1) ?? "");
+  await quiet(nudges().at(-1) ?? "");
+  expect(nudges()).toHaveLength(3);
+  expect(link.results).toEqual([]);
+  await quiet(nudges().at(-1) ?? "");
+  expect(link.results).toEqual([
+    ["r1", { kind: "failed", session: "s-1", reason: "催了 2 次，还是没有交结论" }],
+  ]);
+});
+
+test("工厂说不用做了，或者重连后不在单子上的，就不再管", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true }, { run: "r2", text: "二", delivers: true });
+  await steps(1);
+  link.dropped.push("r1");
+  await steps(1);
+  expect(await cindy.getRun("host-r1")).toMatchObject({ kind: "failed", reason: "停手了" });
+  expect(await cindy.getRun("host-r2")).toEqual({ kind: "working" });
+  expect(JSON.stringify(cindy.saved)).toContain("r2");
+  expect(JSON.stringify(cindy.saved)).not.toContain("r1");
+  link.open = [];
+  await steps(1);
+  expect(cindy.saved).toEqual({ runs: {} });
+});
+
+test("已经交了结论的，不打断它收尾", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.next = () => {
+    machine.settled("r1");
+    return Promise.resolve({ works: [], dropped: [], open: [] });
+  };
+  await steps(1);
+  expect(await cindy.getRun("host-r1")).toEqual({ kind: "working" });
+  expect(cindy.saved).toEqual({ runs: {} });
+});
+
+test("让会话停手时它已经不在了，也照样放下", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.dropped.push("r1");
+  cindy.troubles.push(new CindyError("TASK_NOT_FOUND", "会话被删了", false));
+  await steps(1);
+  expect(cindy.saved).toEqual({ runs: {} });
+});
+
+test("没能让会话停手就说出来，同时来的新活不会丢", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.dropped.push("r1");
+  link.coming.push({ run: "r2", text: "二", delivers: true });
+  cindy.troubles.push(new CindyError("PERMISSION_DENIED", "不允许", false));
+  await expect(machine.step()).rejects.toThrow("不允许");
+  await steps(1);
+  expect(JSON.stringify(cindy.saved)).toContain("r2");
+  expect(JSON.stringify(cindy.saved)).not.toContain("r1");
+});
+
+test("没告诉工厂是哪个会话之前，不开始说话", async () => {
+  link.canAttach = false;
+  link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
+  await steps(2);
+  expect(cindy.sent.size).toBe(0);
+  link.canAttach = true;
+  await steps(1);
+  expect(cindy.sent.size).toBe(1);
+  expect(cindy.sessions.size).toBe(1);
 });

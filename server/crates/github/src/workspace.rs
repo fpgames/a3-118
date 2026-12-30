@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use a3_core::{Event, Found, OrderId, OrderKey, Pull, PullState, RunId, Spec, Step, Write};
+use a3_core::{
+    Attempt, Config as Pipelines, Event, Found, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing,
+    Pull, PullState, RunId, Spec, Verdict, Write,
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use futures_util::future::try_join_all;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +15,7 @@ use crate::{
     api::Api,
     page,
     public::{Public, Screen},
-    record::{OrderRecord, Record, StepRecord},
+    record::{AttemptRecord, OrderRead, OrderRecord, Record},
     seal::Seal,
     template,
 };
@@ -19,12 +23,16 @@ use crate::{
 const LOG_BRANCH: &str = "a3-118-log";
 const ISSUE_TEMPLATE: &str = ".a3-118/issue.md";
 const PULL_TEMPLATE: &str = ".a3-118/pull.md";
+const CONFIG: &str = ".a3-118/config.json";
+const CONFIGS_KEPT: usize = 50;
 const USUAL_PULL_TEMPLATE: &str = "pull_request_template.md";
 const OVERLAP_MS: u64 = 5 * 60 * 1000;
 const SETTLE_MS: u64 = 60 * 1000;
 const PAGE: usize = 100;
 const PROBE_LIMIT: u64 = 1000;
 const READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})\
+                     {pullRequest{isDraft}}}";
+const DRAFT: &str = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})\
                      {pullRequest{isDraft}}}";
 
 #[derive(Clone)]
@@ -39,21 +47,27 @@ struct Home {
 struct Known {
     key: OrderKey,
     spec: Spec,
+    by: Person,
+    pipeline: Option<PipelineId>,
+    commit: Option<String>,
     closed: bool,
     opened_at: String,
     pull: Option<Pull>,
-    steps: Vec<Step>,
-    has_read_steps: bool,
+    attempts: Vec<Attempt>,
+    has_read_attempts: bool,
 }
 
 pub struct Workspace {
     api: Api,
+    web: String,
     repo: String,
     seal: Seal,
     screen: Screen,
     home: Option<Home>,
     known: BTreeMap<OrderId, Known>,
     read_at_ms: Option<u64>,
+    configured: Option<String>,
+    configs: BTreeMap<String, Result<Pipelines, String>>,
 }
 
 #[derive(Deserialize)]
@@ -137,8 +151,9 @@ impl PullEntry {
 
 impl Workspace {
     pub fn new(config: Config) -> Result<Self, GitHubError> {
-        let Config { repo, token, sign_key, api, machines, secrets } = config;
+        let Config { repo, token, sign_key, api, web, machines, secrets } = config;
         Ok(Self {
+            web,
             api: Api::new(api, token)?,
             repo,
             seal: Seal::new(&sign_key),
@@ -146,7 +161,13 @@ impl Workspace {
             home: None,
             known: BTreeMap::new(),
             read_at_ms: None,
+            configured: None,
+            configs: BTreeMap::new(),
         })
+    }
+
+    pub fn url(&self) -> String {
+        format!("{}/{}", self.web, self.repo)
     }
 
     pub fn screen(&self) -> Screen {
@@ -155,27 +176,85 @@ impl Workspace {
 
     pub async fn read(&mut self, now_ms: u64) -> Result<Vec<Found>, GitHubError> {
         let changed = self.catch_up(now_ms).await?;
-        self.read_steps().await?;
+        self.read_attempts().await?;
+        let mut found = Vec::new();
+        for id in changed {
+            found.extend(self.found(id).await?);
+        }
         self.read_at_ms = Some(now_ms);
-        Ok(changed.into_iter().filter_map(|id| self.found(id)).collect())
+        Ok(found)
     }
 
-    fn found(&self, id: OrderId) -> Option<Found> {
-        let known = self.known.get(&id)?;
-        Some(Found {
+    pub async fn configure(&mut self) -> Result<Option<Event>, GitHubError> {
+        let home = self.home().await?;
+        let tip = self.tip(&home, &home.branch).await?;
+        if self.configured.is_some() && self.configured == tip {
+            return Ok(None);
+        }
+        let config = match &tip {
+            Some(commit) => self.config_at(commit).await?,
+            None => Ok(Pipelines::plain()),
+        };
+        self.configured.clone_from(&tip);
+        Ok(Some(Event::Configured { config, commit: tip }))
+    }
+
+    async fn config_at(&mut self, commit: &str) -> Result<Result<Pipelines, String>, GitHubError> {
+        if let Some(known) = self.configs.get(commit) {
+            return Ok(known.clone());
+        }
+        let home = self.home().await?;
+        let at = |path: &str| format!("{}/contents/{path}?ref={commit}", home.path);
+        let config = match self.api.text(&at(CONFIG)).await? {
+            None => Ok(Pipelines::plain()),
+            Some(text) => match Pipelines::skills(&text) {
+                Err(problem) => Err(problem.to_string()),
+                Ok(names) => {
+                    let reading = names.into_iter().map(async |name| {
+                        let found = self.api.text(&at(&format!(".agents/skills/{name}/SKILL.md"))).await?;
+                        let skill = found.map(|text| template::without_front_matter(&text).to_owned());
+                        Ok::<_, GitHubError>(skill.map(|skill| (name, skill)))
+                    });
+                    let skills: BTreeMap<_, _> = try_join_all(reading).await?.into_iter().flatten().collect();
+                    Pipelines::parse(&text, &skills).map_err(|problem| problem.to_string())
+                }
+            },
+        };
+        if self.configs.len() >= CONFIGS_KEPT {
+            self.configs.pop_first();
+        }
+        self.configs.insert(commit.to_owned(), config.clone());
+        Ok(config)
+    }
+
+    async fn found(&mut self, id: OrderId) -> Result<Option<Found>, GitHubError> {
+        let Some(known) = self.known.get(&id) else { return Ok(None) };
+        let (pipeline, commit) = (known.pipeline.clone(), known.commit.clone());
+        let pipeline = match (pipeline, commit) {
+            (None, _) | (_, None) => Ok(Pipeline::plain()),
+            (Some(pipeline), Some(commit)) => self.config_at(&commit).await?.and_then(|config| {
+                config.find(&pipeline).cloned().ok_or_else(|| format!("开工时的配置里没有流水线 {pipeline}"))
+            }),
+        };
+        let Some(known) = self.known.get(&id) else { return Ok(None) };
+        Ok(Some(Found {
             id,
             key: known.key.clone(),
             spec: known.spec.clone(),
+            by: known.by.clone(),
+            pipeline,
+            commit: known.commit.clone(),
             closed: known.closed,
             pull: known.pull,
-            steps: known.steps.clone(),
-        })
+            attempts: known.attempts.clone(),
+            at_ms: page::read_moment(&known.opened_at).unwrap_or_default(),
+        }))
     }
 
     pub async fn write(&mut self, write: &Write, now_ms: u64) -> Result<Event, GitHubError> {
         Ok(match write {
-            Write::Issue { key, spec } => {
-                Event::Opened { key: key.clone(), order: self.open_issue(key, spec, now_ms).await? }
+            Write::Issue(placing) => {
+                Event::Opened { key: placing.key.clone(), order: self.open_issue(placing, now_ms).await? }
             }
             Write::Pull { order, title } => {
                 let Pull { number, state } = self.open_pull(*order, title).await?;
@@ -185,23 +264,45 @@ impl Workspace {
                         Event::PullOpened { order: *order, pull: number, template }
                     }
                     PullState::Merged | PullState::Closed => {
-                        Event::Found { orders: self.found(*order).into_iter().collect() }
+                        Event::Found { orders: self.found(*order).await?.into_iter().collect() }
                     }
                 }
             }
-            Write::Step { order, pull, step, description } => {
+            Write::Attempt { order, pull, attempt, step, back, description } => {
                 if let Some(description) = description {
                     self.describe(*order, *pull, description).await?;
                 }
-                self.comment(*order, step).await?;
-                self.log(*order, step).await?;
-                Event::Recorded { order: *order, run: step.run.clone() }
+                if attempt.verdict == Verdict::Rejected && attempt.by.is_some() {
+                    self.turn(*order, *pull, PullState::Ready, DRAFT, PullState::Draft).await?;
+                }
+                self.comment(*order, attempt, page::attempt(attempt, step, back.as_deref())).await?;
+                self.log(*order, attempt).await?;
+                Event::Recorded { order: *order, run: attempt.run.clone() }
             }
             Write::Ready { order, pull } => {
-                self.ready(*order, *pull).await?;
+                self.turn(*order, *pull, PullState::Draft, READY, PullState::Ready).await?;
                 Event::Readied { order: *order }
             }
+            Write::Cancel { order, pull } => {
+                self.cancel(*order, *pull).await?;
+                Event::Cancelled { order: *order }
+            }
         })
+    }
+
+    async fn cancel(&mut self, id: OrderId, pull: Option<u64>) -> Result<(), GitHubError> {
+        let home = self.home().await?;
+        if let Some(pull) = pull {
+            let path = format!("{}/pulls/{pull}", home.path);
+            self.api.send::<Value>(Method::PATCH, &path, &json!({ "state": "closed" })).await?;
+        }
+        let path = format!("{}/issues/{}", home.path, id.0);
+        let body = json!({ "state": "closed", "state_reason": "not_planned" });
+        self.api.send::<Value>(Method::PATCH, &path, &body).await?;
+        if let Some(known) = self.known.get_mut(&id) {
+            known.closed = true;
+        }
+        Ok(())
     }
 
     async fn home(&mut self) -> Result<Home, GitHubError> {
@@ -269,7 +370,7 @@ impl Workspace {
             known.closed = closed;
             return Some(id);
         }
-        let (key, spec) =
+        let OrderRead { key, spec, by, pipeline, commit } =
             self.seal.open(repo, entry.body.as_deref()?).into_iter().find_map(|record| {
                 if let Record::Order(order) = record { order.read().ok() } else { None }
             })?;
@@ -277,8 +378,19 @@ impl Workspace {
             return None;
         }
         let opened_at = entry.created_at;
-        let (pull, steps, has_read_steps) = (None, Vec::new(), false);
-        self.known.insert(id, Known { key, spec, closed, opened_at, pull, steps, has_read_steps });
+        let known = Known {
+            key,
+            spec,
+            by,
+            pipeline,
+            commit,
+            closed,
+            opened_at,
+            pull: None,
+            attempts: Vec::new(),
+            has_read_attempts: false,
+        };
+        self.known.insert(id, known);
         Some(id)
     }
 
@@ -300,8 +412,8 @@ impl Workspace {
         Some(id)
     }
 
-    async fn read_steps(&mut self) -> Result<(), GitHubError> {
-        let unread = self.known.iter().filter(|(_, known)| !known.has_read_steps);
+    async fn read_attempts(&mut self) -> Result<(), GitHubError> {
+        let unread = self.known.iter().filter(|(_, known)| !known.has_read_attempts);
         let (closed, open): (Vec<_>, Vec<_>) = unread.partition(|(_, known)| known.closed);
         let since = closed.iter().map(|(_, known)| known.opened_at.clone()).min();
         let open: Vec<_> = open.into_iter().map(|(id, _)| *id).collect();
@@ -319,16 +431,18 @@ impl Workspace {
         for Comment { issue_url, body } in comments {
             let number = issue_url.rsplit('/').next().and_then(|number| number.parse().ok());
             let Some(id) = number.map(OrderId) else { continue };
-            let steps = steps(&self.seal, home.id, id, body.as_deref().unwrap_or_default());
-            let Some(known) = self.known.get_mut(&id).filter(|known| !known.has_read_steps) else { continue };
-            for step in steps {
-                if known.steps.iter().all(|earlier| earlier.run != step.run) {
-                    known.steps.push(step);
+            let found = attempts(&self.seal, home.id, id, body.as_deref().unwrap_or_default());
+            let Some(known) = self.known.get_mut(&id).filter(|known| !known.has_read_attempts) else {
+                continue;
+            };
+            for attempt in found {
+                if known.attempts.iter().all(|earlier| earlier.run != attempt.run) {
+                    known.attempts.push(attempt);
                 }
             }
         }
         for known in self.known.values_mut() {
-            known.has_read_steps = true;
+            known.has_read_attempts = true;
         }
         Ok(())
     }
@@ -337,7 +451,8 @@ impl Workspace {
         self.known.iter().find(|(_, known)| known.key == *key).map(|(id, _)| *id)
     }
 
-    async fn open_issue(&mut self, key: &OrderKey, spec: &Spec, now_ms: u64) -> Result<OrderId, GitHubError> {
+    async fn open_issue(&mut self, placing: &Placing, now_ms: u64) -> Result<OrderId, GitHubError> {
+        let Placing { key, spec, by, pipeline, commit } = placing;
         self.catch_up(now_ms).await?;
         if let Some(id) = self.numbered(key) {
             return Ok(id);
@@ -348,7 +463,8 @@ impl Workspace {
             Some(own) => template::fill(ISSUE_TEMPLATE, &own, spec)?,
             None => template::fill("自带模板", template::ISSUE, spec)?,
         };
-        let record = Record::Order(OrderRecord::new(key, spec));
+        let filled = format!("{}\n\n{}", filled.trim_end(), page::placed(placing));
+        let record = Record::Order(OrderRecord::new(placing));
         let body = self.screen.pass(filled)?.sealed(&self.seal.close(home.id, &record));
         let body = json!({ "title": title.as_str(), "body": body.as_str() });
         let made: Entry = self.api.send(Method::POST, &format!("{}/issues", home.path), &body).await?;
@@ -356,11 +472,14 @@ impl Workspace {
         let known = Known {
             key: key.clone(),
             spec: spec.clone(),
+            by: by.clone(),
+            pipeline: Some(pipeline.id.clone()),
+            commit: commit.clone(),
             closed: false,
             opened_at: made.created_at,
             pull: None,
-            steps: Vec::new(),
-            has_read_steps: true,
+            attempts: Vec::new(),
+            has_read_attempts: true,
         };
         self.known.insert(id, known);
         Ok(id)
@@ -463,23 +582,27 @@ impl Workspace {
         self.api.send::<Value>(Method::PATCH, &path, &json!({ "body": body.as_str() })).await.map(|_| ())
     }
 
-    async fn comment(&mut self, id: OrderId, step: &Step) -> Result<(), GitHubError> {
+    async fn comment(&mut self, id: OrderId, attempt: &Attempt, text: String) -> Result<(), GitHubError> {
         let home = self.home().await?;
         let path = format!("{}/issues/{}/comments", home.path, id.0);
         let comments: Vec<Comment> = self.api.list(&format!("{path}?per_page=100")).await?;
         let written = |run: &RunId| {
             let bodies = comments.iter().filter_map(|comment| comment.body.as_deref());
-            bodies.flat_map(|body| steps(&self.seal, home.id, id, body)).any(|step| step.run == *run)
+            bodies.flat_map(|body| attempts(&self.seal, home.id, id, body)).any(|attempt| attempt.run == *run)
         };
-        if written(&step.run) {
+        if written(&attempt.run) {
             return Ok(());
         }
-        let seal = self.seal.close(home.id, &Record::Step(StepRecord::new(id, step)));
-        let body: Public = self.screen.pass(page::step(step))?.sealed(&seal);
-        self.api.send::<Value>(Method::POST, &path, &json!({ "body": body.as_str() })).await.map(|_| ())
+        let seal = self.seal.close(home.id, &Record::Step(AttemptRecord::new(id, attempt)));
+        let body: Public = self.screen.pass(text)?.sealed(&seal);
+        self.api.send::<Value>(Method::POST, &path, &json!({ "body": body.as_str() })).await?;
+        if let Some(known) = self.known.get_mut(&id) {
+            known.attempts.push(attempt.clone());
+        }
+        Ok(())
     }
 
-    async fn log(&mut self, OrderId(order): OrderId, step: &Step) -> Result<(), GitHubError> {
+    async fn log(&mut self, OrderId(order): OrderId, attempt: &Attempt) -> Result<(), GitHubError> {
         let home = self.home().await?;
         if self.tip(&home, LOG_BRANCH).await?.is_none() {
             self.start_log(&home).await?;
@@ -494,13 +617,13 @@ impl Workspace {
                 (String::from_utf8(bytes).map_err(|_| GitHubError::Unreadable("日志"))?, Some(sha))
             }
         };
-        if lines.contains(&format!("\"{}\"", step.run)) {
+        if lines.contains(&format!("\"{}\"", attempt.run)) {
             return Ok(());
         }
-        lines.push_str(&page::log_line(step));
+        lines.push_str(&page::log_line(attempt));
         let lines = self.screen.pass(lines)?;
         let mut body = json!({
-            "message": format!("记录 {order} 号订单的 {}", step.run),
+            "message": format!("记录 {order} 号订单的 {}", attempt.run),
             "content": BASE64_STANDARD.encode(lines.as_str()),
             "branch": LOG_BRANCH,
         });
@@ -518,17 +641,24 @@ impl Workspace {
         self.start_branch(home, LOG_BRANCH, "开始记录", &tree.sha, &[]).await
     }
 
-    async fn ready(&mut self, id: OrderId, pull: u64) -> Result<(), GitHubError> {
+    async fn turn(
+        &mut self,
+        id: OrderId,
+        pull: u64,
+        from: PullState,
+        mutation: &str,
+        to: PullState,
+    ) -> Result<(), GitHubError> {
         let home = self.home().await?;
         let gone = GitHubError::Refused { status: 404, message: format!("找不到 PR #{pull}") };
         let entry: PullEntry = self.api.get(&format!("{}/pulls/{pull}", home.path)).await?.ok_or(gone)?;
-        let mut state = entry.pull();
-        if state.state == PullState::Draft {
-            self.api.mutate(READY, json!({ "id": entry.node_id })).await?;
-            state.state = PullState::Ready;
+        let mut now = entry.pull();
+        if now.state == from {
+            self.api.mutate(mutation, json!({ "id": entry.node_id })).await?;
+            now.state = to;
         }
         if let Some(known) = self.known.get_mut(&id) {
-            known.pull = Some(state);
+            known.pull = Some(now);
         }
         Ok(())
     }
@@ -543,10 +673,14 @@ fn pull_state(state: &str, merged: bool, draft: bool) -> PullState {
     }
 }
 
-fn steps(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Step> {
+fn attempts(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Attempt> {
     let records = seal.open(repo, body).into_iter();
     let ours = records.filter_map(|record| {
-        if let Record::Step(step) = record { Some(step).filter(|step| step.order == id) } else { None }
+        if let Record::Step(attempt) = record {
+            Some(attempt).filter(|attempt| attempt.order == id)
+        } else {
+            None
+        }
     });
-    ours.filter_map(|step| step.read().ok()).collect()
+    ours.filter_map(|attempt| attempt.read().ok()).collect()
 }

@@ -1,7 +1,9 @@
 #![expect(clippy::unwrap_used, clippy::missing_panics_doc, reason = "只给测试用，出错就该立刻停下")]
 
+mod database;
 mod github;
 mod machine;
 
+pub use database::Database;
 pub use github::{Fault, GitHub, LOGIN, REPO, TOKEN};
-pub use machine::Machine;
+pub use machine::{Machine, Script, delivered};

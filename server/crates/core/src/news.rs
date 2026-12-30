@@ -1,0 +1,34 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{CommandKind, OrderId, Person, StepId, Verdict};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct News {
+    pub order: OrderId,
+    pub at_ms: u64,
+    #[serde(flatten)]
+    pub kind: NewsKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewsKind {
+    Placed { by: Person },
+    PullOpened { pull: u64 },
+    Queued { step: StepId },
+    Started { step: StepId, number: u32 },
+    Delivered { step: StepId, number: u32, verdict: Verdict, note: String, files: usize },
+    Returned { from: StepId, to: StepId },
+    Asking { step: StepId },
+    Stopped { reason: String },
+    Commanded { by: Person, command: CommandKind, step: Option<StepId>, note: String },
+    Finished,
+    Merged,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub seq: u64,
+    pub news: News,
+}

@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { Cindy } from "../cindy/cindy.ts";
 import {
+  Dropped,
   HandedIn,
   Hello,
+  Inputs,
   PROTOCOL,
   ResultReply,
   Tickets,
@@ -18,13 +20,14 @@ export type LinkState =
   | { readonly kind: "online"; readonly server: string; readonly machine: string }
   | { readonly kind: "offline"; readonly server: string; readonly reason: string };
 
-export interface Lack {
-  readonly what: "files" | "words";
-  readonly reason: string;
-}
-
 export type Delivery =
-  { readonly kind: "taken" | "refused" | "later" } | ({ readonly kind: "incomplete" } & Lack);
+  { readonly kind: "taken" | "later" } | { readonly kind: "refused" | "incomplete"; readonly reason: string };
+
+export interface Heard {
+  readonly works: readonly Work[];
+  readonly dropped: readonly string[];
+  readonly open?: readonly string[];
+}
 
 export type Answer<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
@@ -32,10 +35,12 @@ export type Answer<T> =
 export interface Link {
   readonly state: () => LinkState;
   readonly answerLimitBytes: () => number;
-  readonly next: (waitMs: number) => Promise<readonly Work[]>;
+  readonly next: (waitMs: number) => Promise<Heard>;
   readonly submit: (run: string, result: RunResult) => Promise<Delivery>;
   readonly offer: (run: string, files: readonly Offer[]) => Promise<Answer<Tickets>>;
   readonly check: (run: string) => Promise<Answer<HandedIn>>;
+  readonly inputs: (run: string) => Promise<Answer<Inputs>>;
+  readonly attach: (run: string, session: string) => Promise<boolean>;
 }
 
 export interface LinkNeeds {
@@ -61,11 +66,8 @@ const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
 const Complaint = z.object({ code: z.string(), message: z.string() });
-const LACKS: ReadonlyMap<string, Lack["what"]> = new Map([
-  ["missing_files", "files"],
-  ["missing_description", "words"],
-  ["not_public", "words"],
-]);
+const INCOMPLETE = "missing_files";
+const NOTHING: Heard = { works: [], dropped: [] };
 
 class LinkDown extends Error {}
 
@@ -108,7 +110,7 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
     }
   };
 
-  const take = (server: string, { event, data }: ServerEvent): readonly Work[] => {
+  const take = (server: string, { event, data }: ServerEvent): Heard => {
     switch (event) {
       case "hello": {
         const hello = read(Hello, data);
@@ -116,26 +118,33 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
         answerLimitBytes = hello.answer_limit_bytes;
         failures = 0;
         become({ kind: "online", server, machine: hello.machine });
-        return [];
+        return { ...NOTHING, open: hello.open };
       }
       case "work":
-        return [read(Work, data)];
+        return { ...NOTHING, works: [read(Work, data)] };
+      case "dropped":
+        return { ...NOTHING, dropped: [read(Dropped, data).run] };
       default:
-        return [];
+        return NOTHING;
     }
   };
 
-  const hear = async (current: Line, waitMs: number): Promise<readonly Work[]> => {
+  const hear = async (current: Line, waitMs: number): Promise<Heard> => {
     const heard = await cindy.read(current.connection, current.cursor, waitMs);
     if (heard.kind === "lost") throw new LinkDown(heard.reason);
     const { events, rest } = parseEvents(current.rest + heard.text);
     if (rest.length > REST_LIMIT) throw new LinkDown("Server 发来的一条消息太长");
     const heardAtMs = heard.text === "" ? current.heardAtMs : nowMs();
     line = { ...current, cursor: heard.cursor, rest, heardAtMs };
-    const works = events.flatMap((event) => take(current.server, event));
+    const parts = events.map((event) => take(current.server, event));
+    const open = parts.findLast((part) => part.open !== undefined)?.open;
     if (heard.closed) await fail(current.server, "Server 断开了连接");
     else if (nowMs() - heardAtMs > SILENCE_MS) await fail(current.server, "太久没有收到 Server 的消息");
-    return works;
+    return {
+      works: parts.flatMap((part) => part.works),
+      dropped: parts.flatMap((part) => part.dropped),
+      ...(open === undefined ? {} : { open }),
+    };
   };
 
   const ask = async <T extends z.ZodType>(
@@ -162,20 +171,20 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
         failures = 0;
         retryAtMs = 0;
         await sleep(NAP_MS);
-        return [];
+        return NOTHING;
       }
       if ("server" in state && state.server !== server) retryAtMs = 0;
       if (!line && nowMs() < retryAtMs) {
         await sleep(Math.min(NAP_MS, retryAtMs - nowMs()));
-        return [];
+        return NOTHING;
       }
       try {
         if (!line) await dial(server);
-        return line ? await hear(line, waitMs) : [];
+        return line ? await hear(line, waitMs) : NOTHING;
       } catch (error) {
         if (!(error instanceof LinkDown)) throw error;
         await fail(server, error.message);
-        return [];
+        return NOTHING;
       }
     },
     submit: async (run, result) => {
@@ -192,13 +201,15 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
       if (reply.status < 400 || reply.status >= 500 || [401, 408, 429].includes(reply.status))
         return { kind: "later" };
       const failure = Complaint.safeParse(json(reply.body));
-      const what = failure.success ? LACKS.get(failure.data.code) : undefined;
-      if (failure.success && what) return { kind: "incomplete", what, reason: failure.data.message };
-      console.warn(`${run} 的结果没有被收下：${failure.success ? failure.data.message : reply.status}`);
-      return { kind: failure.success ? "refused" : "later" };
+      if (!failure.success) return { kind: "later" };
+      const { code, message } = failure.data;
+      return { kind: code === INCOMPLETE ? "incomplete" : "refused", reason: message };
     },
     offer: (run, files) => ask(`${encodeURIComponent(run)}/files`, { files }, Tickets),
     check: (run) => ask(`${encodeURIComponent(run)}/files/stored`, {}, HandedIn),
+    inputs: (run) => ask(`${encodeURIComponent(run)}/inputs`, {}, Inputs),
+    attach: async (run, session) =>
+      (await ask(`${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
   };
 }
 

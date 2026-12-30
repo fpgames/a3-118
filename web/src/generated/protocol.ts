@@ -1,0 +1,323 @@
+import { z } from "zod";
+
+export const PROTOCOL = 2;
+
+export const Hello = z.object({
+  protocol: z.int().nonnegative(),
+  machine: z.string(),
+  answer_limit_bytes: z.int().nonnegative(),
+  open: z.array(z.string()),
+});
+export type Hello = z.infer<typeof Hello>;
+
+export const Dropped = z.object({ run: z.string() });
+export type Dropped = z.infer<typeof Dropped>;
+
+export const FileKind = z.enum(["image", "video", "model", "document", "other"]);
+export type FileKind = z.infer<typeof FileKind>;
+
+export const Work = z.object({
+  run: z.string(),
+  session: z.string().nullable().optional(),
+  text: z.string(),
+  expects: z.array(FileKind).optional(),
+  delivers: z.boolean(),
+  team: z.boolean(),
+});
+export type Work = z.infer<typeof Work>;
+
+export const Verdict = z.enum(["passed", "rejected", "blocked"]);
+export type Verdict = z.infer<typeof Verdict>;
+
+export const Checked = z.enum(["passed", "failed", "untested"]);
+export type Checked = z.infer<typeof Checked>;
+
+export const Check = z.object({ what: z.string(), verdict: Checked, note: z.string().optional() });
+export type Check = z.infer<typeof Check>;
+
+export const RunResult = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("answered"), session: z.string(), answer: z.string() }),
+  z.object({
+    kind: z.literal("delivered"),
+    session: z.string(),
+    verdict: Verdict,
+    note: z.string(),
+    checks: z.array(Check).optional(),
+    pull: z.string().nullable().optional(),
+  }),
+  z.object({ kind: z.literal("failed"), session: z.string().nullable().optional(), reason: z.string() }),
+]);
+export type RunResult = z.infer<typeof RunResult>;
+
+export const Receipt = z.enum(["applied", "already_done"]);
+export type Receipt = z.infer<typeof Receipt>;
+
+export const ResultReply = z.object({ receipt: Receipt });
+export type ResultReply = z.infer<typeof ResultReply>;
+
+export const Say = z.object({
+  machine: z.string(),
+  text: z.string(),
+  continues: z.string().nullable().optional(),
+  expects: z.array(FileKind).optional(),
+});
+export type Say = z.infer<typeof Say>;
+
+export const SayReply = z.object({ run: z.string() });
+export type SayReply = z.infer<typeof SayReply>;
+
+export const FileView = z.object({
+  number: z.int().nonnegative(),
+  name: z.string(),
+  kind: FileKind,
+  bytes: z.int().nonnegative(),
+  md5: z.string(),
+  stored: z.boolean(),
+});
+export type FileView = z.infer<typeof FileView>;
+
+export const RunEnd = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("answered"), answer: z.string() }),
+  z.object({ kind: z.literal("delivered") }),
+  z.object({ kind: z.literal("failed"), reason: z.string() }),
+]);
+export type RunEnd = z.infer<typeof RunEnd>;
+
+export const RunState = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("waiting") }),
+  z.object({ kind: z.literal("sent") }),
+  z.object({ kind: z.literal("finished"), at_ms: z.int().nonnegative(), result: RunEnd }),
+]);
+export type RunState = z.infer<typeof RunState>;
+
+export const RunView = z.object({
+  run: z.string(),
+  machine: z.string(),
+  text: z.string(),
+  session: z.string().nullable().optional(),
+  expects: z.array(FileKind).optional(),
+  files: z.array(FileView).optional(),
+  asked_at_ms: z.int().nonnegative(),
+  state: RunState,
+});
+export type RunView = z.infer<typeof RunView>;
+
+export const MachineView = z.object({ machine: z.string(), online: z.boolean() });
+export type MachineView = z.infer<typeof MachineView>;
+
+export const ErrorCode = z.enum([
+  "unauthorized",
+  "bad_request",
+  "unknown_machine",
+  "unknown_run",
+  "repeated_run",
+  "not_yours",
+  "nothing_to_continue",
+  "session_elsewhere",
+  "too_long",
+  "full",
+  "stopping",
+  "already_finished",
+  "bad_file",
+  "unknown_file",
+  "missing_files",
+  "no_storage",
+  "storage_failed",
+  "not_ready",
+  "not_public",
+  "unknown_order",
+  "repeated_order",
+  "no_workspace",
+  "github_failed",
+  "bad_config",
+  "not_now",
+  "no_login",
+  "not_allowed",
+]);
+export type ErrorCode = z.infer<typeof ErrorCode>;
+
+export const Failure = z.object({ code: ErrorCode, message: z.string() });
+export type Failure = z.infer<typeof Failure>;
+
+export const Offer = z.object({ name: z.string(), bytes: z.int().nonnegative(), md5: z.string() });
+export type Offer = z.infer<typeof Offer>;
+
+export const Offers = z.object({ files: z.array(Offer) });
+export type Offers = z.infer<typeof Offers>;
+
+export const Header = z.object({ name: z.string(), value: z.string() });
+export type Header = z.infer<typeof Header>;
+
+export const Upload = z.object({ url: z.string(), headers: z.array(Header) });
+export type Upload = z.infer<typeof Upload>;
+
+export const Ticket = z.object({
+  number: z.int().nonnegative(),
+  name: z.string(),
+  upload: Upload.nullable().optional(),
+});
+export type Ticket = z.infer<typeof Ticket>;
+
+export const Tickets = z.object({ files: z.array(Ticket) });
+export type Tickets = z.infer<typeof Tickets>;
+
+export const HandedIn = z.object({ absent: z.array(z.string()), missing: z.array(FileKind) });
+export type HandedIn = z.infer<typeof HandedIn>;
+
+export const FileLink = z.object({ url: z.string(), expires_at_ms: z.int().nonnegative() });
+export type FileLink = z.infer<typeof FileLink>;
+
+export const Attach = z.object({ session: z.string() });
+export type Attach = z.infer<typeof Attach>;
+
+export const Input = z.object({
+  name: z.string(),
+  bytes: z.int().nonnegative(),
+  md5: z.string(),
+  url: z.string(),
+});
+export type Input = z.infer<typeof Input>;
+
+export const Inputs = z.object({ files: z.array(Input) });
+export type Inputs = z.infer<typeof Inputs>;
+
+export const PlaceOrder = z.object({
+  key: z.string(),
+  pipeline: z.string(),
+  title: z.string(),
+  want: z.string(),
+  skip: z.string(),
+  done: z.string(),
+});
+export type PlaceOrder = z.infer<typeof PlaceOrder>;
+
+export const Command = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("approve"), note: z.string() }),
+  z.object({ kind: z.literal("back"), to: z.string(), note: z.string() }),
+  z.object({ kind: z.literal("retry"), note: z.string() }),
+  z.object({ kind: z.literal("pause") }),
+  z.object({ kind: z.literal("resume") }),
+  z.object({ kind: z.literal("cancel") }),
+]);
+export type Command = z.infer<typeof Command>;
+
+export const CommandOrder = z.object({ key: z.string(), command: Command });
+export type CommandOrder = z.infer<typeof CommandOrder>;
+
+export const StepView = z.object({
+  id: z.string(),
+  name: z.string(),
+  human: z.boolean(),
+  team: z.boolean(),
+  skill: z.string().nullable().optional(),
+  output: z.array(FileKind).optional(),
+  back: z.string().nullable().optional(),
+});
+export type StepView = z.infer<typeof StepView>;
+
+export const PipelineView = z.object({
+  id: z.string(),
+  name: z.string(),
+  when: z.string(),
+  max_back: z.int().nonnegative(),
+  steps: z.array(StepView),
+});
+export type PipelineView = z.infer<typeof PipelineView>;
+
+export const OrderState = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("opening") }),
+  z.object({ kind: z.literal("queued") }),
+  z.object({ kind: z.literal("working"), run: z.string(), since_ms: z.int().nonnegative() }),
+  z.object({ kind: z.literal("asking") }),
+  z.object({ kind: z.literal("recording") }),
+  z.object({ kind: z.literal("finishing") }),
+  z.object({ kind: z.literal("ready") }),
+  z.object({ kind: z.literal("cancelling") }),
+  z.object({ kind: z.literal("merged") }),
+  z.object({ kind: z.literal("cancelled") }),
+  z.object({ kind: z.literal("stopped"), reason: z.string() }),
+]);
+export type OrderState = z.infer<typeof OrderState>;
+
+export const CommandKind = z.enum(["approve", "back", "retry", "pause", "resume", "cancel"]);
+export type CommandKind = z.infer<typeof CommandKind>;
+
+export const AttemptView = z.object({
+  step: z.string(),
+  number: z.int().nonnegative(),
+  run: z.string(),
+  verdict: Verdict,
+  back: z.string().nullable().optional(),
+  by: z.string().nullable().optional(),
+  note: z.string(),
+  checks: z.array(Check).optional(),
+  files: z.array(FileView).optional(),
+  at_ms: z.int().nonnegative(),
+});
+export type AttemptView = z.infer<typeof AttemptView>;
+
+export const OrderView = z.object({
+  number: z.int().nonnegative(),
+  key: z.string(),
+  title: z.string(),
+  want: z.string(),
+  skip: z.string(),
+  done: z.string(),
+  by: z.string(),
+  pipeline: PipelineView,
+  pull: z.int().nonnegative().nullable().optional(),
+  step: z.string().nullable().optional(),
+  state: OrderState,
+  paused: z.boolean(),
+  can: z.array(CommandKind),
+  attempts: z.array(AttemptView),
+  placed_at_ms: z.int().nonnegative(),
+});
+export type OrderView = z.infer<typeof OrderView>;
+
+export const Shop = z.object({
+  repo_url: z.string(),
+  pipelines: z.array(PipelineView),
+  problem: z.string().nullable().optional(),
+});
+export type Shop = z.infer<typeof Shop>;
+
+export const NewsView = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("placed"), by: z.string() }),
+  z.object({ kind: z.literal("pull_opened"), pull: z.int().nonnegative() }),
+  z.object({ kind: z.literal("queued"), step: z.string() }),
+  z.object({ kind: z.literal("started"), step: z.string(), number: z.int().nonnegative() }),
+  z.object({
+    kind: z.literal("delivered"),
+    step: z.string(),
+    number: z.int().nonnegative(),
+    verdict: Verdict,
+    note: z.string(),
+    files: z.int().nonnegative(),
+  }),
+  z.object({ kind: z.literal("returned"), from: z.string(), to: z.string() }),
+  z.object({ kind: z.literal("asking"), step: z.string() }),
+  z.object({ kind: z.literal("stopped"), reason: z.string() }),
+  z.object({
+    kind: z.literal("commanded"),
+    by: z.string(),
+    command: CommandKind,
+    step: z.string().nullable().optional(),
+    note: z.string(),
+  }),
+  z.object({ kind: z.literal("finished") }),
+  z.object({ kind: z.literal("merged") }),
+  z.object({ kind: z.literal("cancelled") }),
+]);
+export type NewsView = z.infer<typeof NewsView>;
+
+export const EventView = z.object({
+  seq: z.int().nonnegative(),
+  order: z.int().nonnegative(),
+  at_ms: z.int().nonnegative(),
+  news: NewsView,
+});
+export type EventView = z.infer<typeof EventView>;
+
+export const Me = z.object({ login: z.string(), admin: z.boolean() });
+export type Me = z.infer<typeof Me>;

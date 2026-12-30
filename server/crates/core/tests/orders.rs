@@ -3,305 +3,620 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, Draft, Event, Factory, FileKind, FileName, Found, MachineId, Md5, Offer, Order, OrderId,
-    OrderKey, Outcome, Pull, PullState, Receipt, Refusal, RunId, SessionId, Spec, Stage, Step, Verdict,
-    Write,
+    Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Event, Factory,
+    FileKind, FileName, Found, MachineId, Md5, News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome,
+    Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec,
+    Stage, StepId, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
-const ANSWER: &str = "做好了\n<pull>\n## 做了什么\n一盏灯\n</pull>";
+const MINUTE_MS: u64 = 60_000;
+const PIPELINES: &str = r#"{"pipelines":{
+    "one":{"steps":[{"id":"do","output":["image"]}]},
+    "review":{"maxBack":2,"steps":[{"id":"do"},{"id":"check","name":"检查","team":true,"back":"do"}]},
+    "poster":{"steps":[{"id":"sketch"},{"id":"pick","name":"你挑一张","human":true,"back":"sketch"},{"id":"paint"}]},
+    "strict":{"steps":[{"id":"do"},{"id":"check"}]}}}"#;
 
 fn mac() -> MachineId {
-    MachineId::parse("mac-7").expect("测试里的机器名都合规")
+    MachineId::parse("mac-7").unwrap()
+}
+
+fn win() -> MachineId {
+    MachineId::parse("win-1").unwrap()
 }
 
 fn run(number: usize) -> RunId {
-    RunId::parse(&format!("run-{number:012}")).expect("测试里的执行编号都合规")
+    RunId::parse(&format!("run-{number:012}")).unwrap()
 }
 
 fn key(number: usize) -> OrderKey {
-    OrderKey::parse(&format!("order-{number:012}")).expect("测试里的下单编号都合规")
+    OrderKey::parse(&format!("order-{number:012}")).unwrap()
 }
 
-fn spec(title: &str, expects: &[FileKind]) -> Spec {
+fn command_key(number: usize) -> CommandKey {
+    CommandKey::parse(&format!("cmd-{number:012}")).unwrap()
+}
+
+fn step(name: &str) -> StepId {
+    StepId::parse(name).unwrap()
+}
+
+fn session(name: &str) -> SessionId {
+    SessionId::parse(name).unwrap()
+}
+
+fn someone() -> Person {
+    Person::parse("someone").unwrap()
+}
+
+fn config() -> Config {
+    Config::parse(PIPELINES, &BTreeMap::new()).unwrap()
+}
+
+fn pipeline(id: &str) -> Pipeline {
+    config().find(&PipelineId::parse(id).unwrap()).unwrap().clone()
+}
+
+fn spec(title: &str) -> Spec {
     let text = |text: &str| text.to_owned();
-    let expects = expects.iter().copied().collect();
-    let (want, skip, done) = (text("一盏灯"), text("开关"), text("会亮"));
-    Spec::parse(Draft { title: text(title), want, skip, done, expects }).expect("测试里的订单都写全了")
+    Spec::parse(Draft {
+        title: text(title), want: text("一盏灯"), skip: text("开关"), done: text("会亮")
+    })
+    .unwrap()
 }
 
-fn finished(number: usize, answer: &str) -> Event {
-    let session = SessionId::parse("s-1").expect("测试里的会话编号都合规");
-    let outcome = Outcome::Answered { session, answer: answer.to_owned() };
-    Event::Finished { run: run(number), machine: mac(), outcome, at_ms: 5 }
+fn placed(number: usize, title: &str, pipeline: &str) -> Event {
+    let pipeline = PipelineId::parse(pipeline).unwrap();
+    Event::Placed { key: key(number), spec: spec(title), by: someone(), pipeline }
 }
 
-fn given_up(number: usize) -> Event {
-    let outcome = Outcome::Failed { session: None, reason: "做不了".to_owned() };
-    Event::Finished { run: run(number), machine: mac(), outcome, at_ms: 5 }
+fn says(verdict: Verdict, by: &str, note: &str) -> Outcome {
+    let description = (verdict == Verdict::Passed && by == "main").then(|| "## 做了什么\n一盏灯".to_owned());
+    Outcome::Delivered(Delivery {
+        session: session(by),
+        verdict,
+        note: note.to_owned(),
+        checks: vec![],
+        description,
+    })
 }
 
 struct Shop {
     factory: Factory,
+    runs: usize,
+    now_ms: u64,
+    sent: Vec<Work>,
+    writes: Vec<Write>,
+    news: Vec<NewsKind>,
+    dropped: Vec<RunId>,
+    saved: Disk,
 }
 
 impl Shop {
-    fn new() -> Self {
-        Self { factory: Factory::new([mac()]) }
+    fn new(pipeline: &str) -> Self {
+        let mut shop = Self::empty();
+        shop.does(placed(1, "灯", pipeline));
+        shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+        shop.does(pull_opened(12));
+        shop
     }
 
-    fn online() -> Self {
-        let mut shop = Self::new();
+    fn empty() -> Self {
+        let factory = Factory::new([mac(), win()]);
+        let mut shop = Self {
+            factory,
+            runs: 0,
+            now_ms: 0,
+            sent: vec![],
+            writes: vec![],
+            news: vec![],
+            dropped: vec![],
+            saved: Disk::default(),
+        };
+        shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
         shop.does(Event::Connected { machine: mac() });
         shop
     }
 
-    fn does(&mut self, event: Event) -> Vec<Action> {
-        let (receipt, actions) = self.factory.apply(event).expect("这件事应该被接受");
-        assert_eq!(receipt, Receipt::Applied);
-        actions
+    fn tries(&mut self, event: Event) -> Result<Receipt, Refusal> {
+        let (receipt, actions) = self.factory.apply(event, self.now_ms)?;
+        let news = self.saved.keep(&mut self.factory);
+        self.news.extend(news.into_iter().map(|news| news.kind));
+        self.saved.has_all_of(&self.factory);
+        for action in actions {
+            match action {
+                Action::Send { work, .. } => {
+                    let main = work.session.clone().unwrap_or_else(|| session("main"));
+                    self.sent.push(work.clone());
+                    self.tries(Event::Attached { run: work.run, machine: mac(), session: main }).unwrap();
+                }
+                Action::Start { order } => {
+                    self.runs += 1;
+                    self.tries(Event::Started { order, run: run(self.runs) }).unwrap();
+                }
+                Action::Write(write) => self.writes.push(write),
+                Action::Drop { run, .. } => self.dropped.push(run),
+            }
+        }
+        Ok(receipt)
+    }
+
+    fn does(&mut self, event: Event) {
+        assert_eq!(self.tries(event), Ok(Receipt::Applied));
     }
 
     fn ignores(&mut self, event: Event) {
         let before = self.order().clone();
-        assert_eq!(self.factory.apply(event), Ok((Receipt::AlreadyDone, Vec::new())));
+        assert_eq!(self.tries(event), Ok(Receipt::AlreadyDone));
         assert_eq!(*self.order(), before);
     }
 
     fn order(&self) -> &Order {
-        self.factory.order(OrderId(12)).expect("应该有这张订单")
+        self.factory.order(OrderId(12)).unwrap()
     }
 
-    fn opened(expects: &[FileKind]) -> Self {
-        let mut shop = Self::online();
-        shop.does(Event::Placed { key: key(1), spec: spec("灯", expects) });
-        shop.does(Event::Opened { key: key(1), order: OrderId(12) });
-        shop
+    fn delivers(&mut self, outcome: Outcome) -> Result<Receipt, Refusal> {
+        let run = run(self.runs);
+        self.tries(Event::Finished { run, machine: mac(), outcome })
     }
 
-    fn working(expects: &[FileKind]) -> Self {
-        let mut shop = Self::opened(expects);
-        shop.does(pull_opened());
-        shop.does(started(1));
-        shop
+    fn writes_down(&mut self) {
+        let Some(Write::Attempt { order, attempt, .. }) = self.writes.last().cloned() else {
+            panic!("应该在记结果，却是 {:?}", self.writes.last())
+        };
+        self.does(Event::Recorded { order, run: attempt.run });
+    }
+
+    fn passes(&mut self, by: &str) {
+        self.delivers(says(Verdict::Passed, by, "好了")).unwrap();
+        self.writes_down();
+    }
+
+    fn rejects(&mut self, by: &str, note: &str) {
+        self.delivers(says(Verdict::Rejected, by, note)).unwrap();
+        self.writes_down();
+    }
+
+    fn command(&mut self, number: usize, command: Command) -> Result<Receipt, Refusal> {
+        let (order, key, by) = (OrderId(12), command_key(number), someone());
+        self.tries(Event::Commanded { order, key, by, command, run: run(1000 + number) })
+    }
+
+    fn at(&self) -> String {
+        match &self.order().stage {
+            Stage::Working { step, .. } => format!("在做 {step}"),
+            Stage::Queued { step, .. } => format!("等着做 {step}"),
+            Stage::Asking { step } => format!("等人 {step}"),
+            Stage::Stopped { reason, .. } => format!("停下 {reason}"),
+            Stage::Opening
+            | Stage::Recording
+            | Stage::Finishing
+            | Stage::Ready
+            | Stage::Cancelling
+            | Stage::Merged
+            | Stage::Cancelled => format!("{:?}", self.order().stage),
+        }
     }
 }
 
-fn pull_opened() -> Event {
-    Event::PullOpened { order: OrderId(12), pull: 13, template: "## 做了什么".to_owned() }
-}
-
-fn started(number: usize) -> Event {
-    Event::Started { order: OrderId(12), run: run(number), at_ms: 4 }
-}
-
-fn recorded(number: usize) -> Event {
-    Event::Recorded { order: OrderId(12), run: run(number) }
+fn pull_opened(order: u64) -> Event {
+    Event::PullOpened { order: OrderId(order), pull: order + 1, template: "## 做了什么".to_owned() }
 }
 
 #[test]
-fn an_order_walks_from_the_issue_to_a_ready_pull_request() {
-    let mut shop = Shop::online();
-    let lamp = spec("灯", &[]);
-    let actions = shop.does(Event::Placed { key: key(1), spec: lamp.clone() });
-    assert_eq!(actions, [Action::Write(Write::Issue { key: key(1), spec: lamp })]);
-    let actions = shop.does(Event::Opened { key: key(1), order: OrderId(12) });
-    assert_eq!(actions, [Action::Write(Write::Pull { order: OrderId(12), title: "灯".to_owned() })]);
-    assert_eq!(shop.does(pull_opened()), [Action::Start { order: OrderId(12) }]);
-    let actions = shop.does(started(1));
-    let [Action::Send { machine, work }] = actions.as_slice() else { panic!("应该派给机器") };
-    assert_eq!((machine, &work.run), (&mac(), &run(1)));
-    assert!(work.text.contains("会亮") && work.text.contains("## 做了什么"));
-
-    let actions = shop.does(finished(1, ANSWER));
-    let [Action::Write(Write::Step { order, pull, step, description })] = actions.as_slice() else {
-        panic!("应该先记结果")
-    };
-    assert_eq!((*order, *pull, step.verdict), (OrderId(12), 13, Verdict::Passed));
-    assert_eq!(description.as_deref(), Some("## 做了什么\n一盏灯"));
-    assert_eq!(shop.order().stage, Stage::Recording { run: run(1) });
-    let actions = shop.does(recorded(1));
-    assert_eq!(actions, [Action::Write(Write::Ready { order: OrderId(12), pull: 13 })]);
-    assert_eq!(shop.does(Event::Readied { order: OrderId(12) }), []);
-    assert_eq!(shop.order().stage, Stage::Ready);
-}
-
-#[test]
-fn placing_the_same_order_twice_counts_once() {
-    let mut shop = Shop::online();
-    let placed = |title| Event::Placed { key: key(1), spec: spec(title, &[]) };
-    shop.does(placed("灯"));
-    for _ in 0..2 {
-        assert_eq!(shop.factory.apply(placed("灯")), Ok((Receipt::AlreadyDone, Vec::new())));
-        assert_eq!(shop.factory.apply(placed("椅子")), Err(Refusal::RepeatedOrder(key(1))));
-        shop.factory.apply(Event::Opened { key: key(1), order: OrderId(12) }).unwrap();
+fn an_order_walks_every_step_and_one_main_session_does_it_all() {
+    let mut shop = Shop::new("review");
+    let first = shop.sent.last().unwrap().clone();
+    assert_eq!((first.session, first.delivers, first.team), (None, true, false));
+    for part in ["会亮", "第 1 次", "## 做了什么", "#12"] {
+        assert!(first.text.contains(part), "{part}");
     }
-    assert_eq!(shop.factory.orders().count(), 1);
-}
-
-#[test]
-fn news_that_arrives_twice_or_late_changes_nothing() {
-    let mut shop = Shop::working(&[]);
-    shop.ignores(pull_opened());
-    shop.ignores(started(2));
-    shop.ignores(recorded(1));
-    shop.does(finished(1, ANSWER));
-    shop.ignores(finished(1, ANSWER));
-    shop.ignores(recorded(2));
-    shop.ignores(Event::Readied { order: OrderId(12) });
-    shop.does(recorded(1));
-    shop.ignores(recorded(1));
-    shop.does(Event::Readied { order: OrderId(12) });
-    shop.ignores(Event::Readied { order: OrderId(12) });
-    assert_eq!(
-        shop.factory.apply(Event::Readied { order: OrderId(9) }),
-        Err(Refusal::UnknownOrder(OrderId(9)))
+    shop.passes("main");
+    let second = shop.sent.last().unwrap().clone();
+    assert_eq!((second.session, second.team), (Some(session("main")), true));
+    assert!(
+        second.text.contains("worker_permission_mode 一定写 auto")
+            && second.text.contains("「do」第 1 次，通过：好了")
     );
+    assert!(!second.text.contains("## PR 说明"));
+    shop.passes("worker");
+    assert_eq!(shop.writes.last(), Some(&Write::Ready { order: OrderId(12), pull: 13 }));
+    shop.does(Event::Readied { order: OrderId(12) });
+    assert_eq!(shop.order().stage, Stage::Ready);
+    let told: Vec<_> = shop
+        .news
+        .iter()
+        .map(|news| format!("{news:?}").split([' ', '{']).next().unwrap().to_owned())
+        .collect();
+    let expected = [
+        "Placed",
+        "PullOpened",
+        "Queued",
+        "Started",
+        "Delivered",
+        "Queued",
+        "Started",
+        "Delivered",
+        "Finished",
+    ];
+    assert_eq!(told, expected);
 }
 
 #[test]
-fn an_order_waits_until_a_machine_is_there() {
-    let mut shop = Shop::opened(&[]);
-    shop.does(Event::Disconnected { machine: mac() });
-    assert_eq!(shop.does(pull_opened()), [Action::Start { order: OrderId(12) }]);
-    assert_eq!(shop.does(started(1)), []);
-    assert!(matches!(shop.order().stage, Stage::Queued { .. }));
-    let actions = shop.does(Event::Connected { machine: mac() });
-    assert_eq!(actions, [Action::Start { order: OrderId(12) }]);
-    assert_eq!(shop.does(started(2)).len(), 1);
-    assert_eq!(shop.order().stage, Stage::Working { run: run(2) });
+fn a_rejection_goes_back_with_the_words_and_stops_at_the_limit() {
+    let mut shop = Shop::new("review");
+    for round in 1..=2 {
+        shop.passes("main");
+        shop.rejects("worker", &format!("第 {round} 个毛病"));
+        assert_eq!(shop.at(), "在做 do");
+        assert!(shop.sent.last().unwrap().text.contains(&format!("没通过：第 {round} 个毛病")));
+    }
+    shop.passes("main");
+    shop.rejects("worker", "还是不行");
+    assert_eq!(shop.at(), "停下 「检查」退回了 2 次还没通过。还是不行");
+    assert_eq!(shop.order().returns(), 3);
+    shop.command(1, Command::Retry { note: "这次先画草稿".to_owned() }).unwrap();
+    assert_eq!(shop.at(), "在做 do");
+    assert!(shop.sent.last().unwrap().text.contains("下单人补充：这次先画草稿"));
+    shop.passes("main");
+    shop.rejects("worker", "再改改");
+    assert_eq!(shop.at(), "在做 do");
 }
 
 #[test]
-fn a_result_needs_its_files_and_a_description() {
-    let mut shop = Shop::working(&[FileKind::Image]);
-    let missing = Refusal::MissingFiles(vec![FileKind::Image]);
-    assert_eq!(shop.factory.apply(finished(1, ANSWER)), Err(missing));
+fn a_rejection_without_a_way_back_and_a_blocked_step_stop() {
+    let mut shop = Shop::new("strict");
+    shop.passes("main");
+    shop.rejects("main", "没过");
+    assert_eq!(shop.at(), "停下 「check」没通过。没过");
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "在做 check");
+    shop.delivers(says(Verdict::Blocked, "main", "缺权限")).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "停下 「check」做不了。缺权限");
+    assert_eq!(shop.order().can(), [CommandKind::Retry, CommandKind::Back, CommandKind::Cancel]);
+    shop.command(2, Command::Back { to: step("do"), note: "从头来".to_owned() }).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "在做 do");
+}
+
+#[test]
+fn a_broken_session_stops_the_order_and_a_lost_one_is_replaced() {
+    let mut shop = Shop::new("review");
+    shop.passes("main");
+    let broken = Outcome::Failed { session: Some(session("main")), reason: "会话被打断了".to_owned() };
+    shop.delivers(broken).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "停下 「检查」做不了。会话被打断了");
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.sent.last().unwrap().session, Some(session("main")));
+    shop.delivers(Outcome::Failed { session: None, reason: "会话找不到了".to_owned() }).unwrap();
+    shop.writes_down();
+    shop.command(2, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.sent.last().unwrap().session, None);
+}
+
+#[test]
+fn a_person_is_asked_only_where_the_pipeline_says() {
+    let mut shop = Shop::new("poster");
+    assert_eq!(shop.command(1, Command::Approve { note: String::new() }), Err(Refusal::NotNow(OrderId(12))));
+    shop.passes("main");
+    assert_eq!(shop.at(), "等人 pick");
+    let back = |to: &str, note: &str| Command::Back { to: step(to), note: note.to_owned() };
+    assert_eq!(shop.command(2, back("sketch", " ")), Err(Refusal::NoReason));
+    assert_eq!(shop.command(2, back("paint", "x")), Err(Refusal::NoSuchStep(step("paint"))));
+    assert_eq!(shop.command(2, back("pick", "x")), Err(Refusal::NoSuchStep(step("pick"))));
+    shop.command(2, back("sketch", "都太冷了")).unwrap();
+    shop.writes_down();
+    assert!(shop.sent.last().unwrap().text.contains("「你挑一张」第 1 次，下单人写的，没通过：都太冷了"));
+    shop.passes("main");
+    shop.command(3, Command::Approve { note: "要第二张".to_owned() }).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "在做 paint");
+    assert!(shop.sent.last().unwrap().text.contains("要第二张"));
+    shop.passes("main");
+    shop.does(Event::Readied { order: OrderId(12) });
+    shop.command(4, back("paint", "灯再亮一点")).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "在做 paint");
+}
+
+#[test]
+fn who_may_deliver_what_is_checked() {
+    let mut shop = Shop::new("review");
+    let answered = Outcome::Answered { session: session("main"), answer: "好了".to_owned() };
+    assert_eq!(shop.delivers(answered), Err(Refusal::NotDelivered));
+    assert_eq!(shop.delivers(says(Verdict::Passed, "worker", "好了")), Err(Refusal::OnlyByMain));
+    assert_eq!(shop.delivers(says(Verdict::Passed, "main", " ")), Err(Refusal::BadNote));
+    let Outcome::Delivered(good) = says(Verdict::Passed, "main", "好了") else { panic!() };
+    let bare = Delivery { description: None, ..good.clone() };
+    assert_eq!(shop.delivers(Outcome::Delivered(bare)), Err(Refusal::NoDescription));
+    let check = Check { what: String::new(), verdict: Checked::Passed, note: String::new() };
+    let vague = Delivery { checks: vec![check], ..good };
+    assert_eq!(shop.delivers(Outcome::Delivered(vague)), Err(Refusal::BadChecks));
+    shop.passes("main");
+    assert_eq!(shop.delivers(says(Verdict::Passed, "main", "我替它说通过")), Err(Refusal::NotByMain));
+    shop.passes("worker");
+}
+
+#[test]
+fn passing_needs_the_files_but_giving_up_does_not() {
+    let mut shop = Shop::new("one");
+    let passed = says(Verdict::Passed, "main", "好了");
+    assert_eq!(shop.delivers(passed.clone()), Err(Refusal::MissingFiles(vec![FileKind::Image])));
     let md5 = Md5::parse(&"0".repeat(32)).unwrap();
     let offers = vec![Offer { name: FileName::parse("灯.png").unwrap(), bytes: 1, md5 }];
     shop.does(Event::Offered { run: run(1), machine: mac(), offers });
     shop.does(Event::Stored { run: run(1), machine: mac(), numbers: vec![1] });
-    assert_eq!(shop.factory.apply(finished(1, "做好了")), Err(Refusal::NoDescription));
-    assert_eq!(shop.order().stage, Stage::Working { run: run(1) });
-    shop.does(finished(1, ANSWER));
-    let files: Vec<_> = shop.order().steps.iter().flat_map(|step| &step.files).collect();
-    assert_eq!(files.len(), 1);
+    shop.delivers(passed).unwrap();
+    assert_eq!(shop.order().attempts.first().unwrap().files.len(), 1);
     assert!(shop.factory.file(&run(1), 1).is_some() && shop.factory.file(&run(1), 2).is_none());
+    let mut shop = Shop::new("one");
+    shop.delivers(says(Verdict::Blocked, "main", "画不了")).unwrap();
 }
 
 #[test]
-fn a_failed_step_is_recorded_and_the_order_stops() {
-    let mut shop = Shop::working(&[FileKind::Image]);
-    let actions = shop.does(given_up(1));
-    assert!(matches!(actions.as_slice(), [Action::Write(Write::Step { description: None, .. })]));
-    assert_eq!(shop.does(recorded(1)), []);
-    assert!(matches!(shop.order().stage, Stage::Stopped { .. }));
+fn a_later_step_can_fetch_the_newest_files_of_the_earlier_ones() {
+    let mut shop = Shop::new("review");
+    let md5 = Md5::parse(&"0".repeat(32)).unwrap();
+    for number in [1, 3] {
+        let offers = vec![Offer { name: FileName::parse("灯.png").unwrap(), bytes: 1, md5 }];
+        shop.does(Event::Offered { run: run(number), machine: mac(), offers });
+        shop.does(Event::Stored { run: run(number), machine: mac(), numbers: vec![1] });
+        shop.passes("main");
+        let inputs = shop.factory.inputs(&run(number + 1), &mac()).unwrap();
+        assert_eq!(inputs.iter().map(|(from, _)| from.clone()).collect::<Vec<_>>(), [run(number)]);
+        shop.rejects("worker", "再改");
+    }
+    assert_eq!(shop.factory.inputs(&run(2), &win()), Err(Refusal::NotYours(run(2))));
 }
 
 #[test]
-fn an_order_that_cannot_be_written_stops_with_the_reason() {
-    let mut shop = Shop::opened(&[]);
-    let write = Write::Pull { order: OrderId(12), title: "灯".to_owned() };
-    shop.does(Event::WriteFailed { write: write.clone(), reason: "没有权限".to_owned() });
-    assert_eq!(shop.order().stage, Stage::Stopped { reason: "没有权限".to_owned() });
-    shop.ignores(Event::WriteFailed { write, reason: "晚到的".to_owned() });
-
-    let mut shop = Shop::online();
-    let placed = Event::Placed { key: key(1), spec: spec("灯", &[]) };
-    let actions = shop.does(placed.clone());
-    let [Action::Write(write)] = actions.as_slice() else { panic!("应该去建 Issue") };
-    shop.does(Event::WriteFailed { write: write.clone(), reason: "没有权限".to_owned() });
-    assert_eq!(shop.does(placed), actions);
-}
-
-fn found(closed: bool, pull: Option<PullState>, verdicts: &[Verdict]) -> Found {
-    let steps = (1..).zip(verdicts).map(|(number, verdict)| Step {
-        id: a3_core::StepId::parse("work").unwrap(),
-        run: run(number),
-        verdict: *verdict,
-        files: Vec::new(),
-        at_ms: 5,
+fn news_that_arrives_twice_or_late_changes_nothing() {
+    let mut shop = Shop::new("review");
+    shop.ignores(pull_opened(12));
+    shop.ignores(Event::Started { order: OrderId(12), run: run(50) });
+    shop.ignores(Event::Recorded { order: OrderId(12), run: run(1) });
+    shop.passes("main");
+    let late =
+        Event::Finished { run: run(1), machine: mac(), outcome: says(Verdict::Rejected, "main", "晚了") };
+    shop.ignores(late);
+    shop.ignores(Event::Recorded { order: OrderId(12), run: run(1) });
+    shop.ignores(Event::Readied { order: OrderId(12) });
+    shop.command(7, Command::Pause).unwrap();
+    shop.ignores(Event::Commanded {
+        order: OrderId(12),
+        key: command_key(7),
+        by: someone(),
+        command: Command::Cancel,
+        run: run(99),
     });
+}
+
+#[test]
+fn an_order_stays_on_the_machine_that_has_its_session() {
+    let mut shop = Shop::new("strict");
+    shop.delivers(says(Verdict::Passed, "main", "好了")).unwrap();
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.does(Event::Connected { machine: win() });
+    shop.writes_down();
+    assert_eq!(shop.at(), "等着做 check");
+    shop.does(Event::Connected { machine: mac() });
+    assert_eq!(shop.at(), "在做 check");
+    assert_eq!(shop.factory.run(&run(shop.runs)).unwrap().machine, mac());
+}
+
+#[test]
+fn a_machine_does_three_orders_at_once_and_the_rest_wait() {
+    let mut shop = Shop::empty();
+    for number in 1..=5_u64 {
+        let place = usize::try_from(number).unwrap();
+        shop.does(placed(place, &format!("订单 {number}"), "strict"));
+        shop.does(Event::Opened { key: key(place), order: OrderId(number) });
+        shop.does(pull_opened(number));
+    }
+    let working = |shop: &Shop| {
+        let working = shop.factory.orders().filter(|order| matches!(order.stage, Stage::Working { .. }));
+        working.map(|order| order.id.0).collect::<Vec<_>>()
+    };
+    assert_eq!(working(&shop), [1, 2, 3]);
+    let blocked = says(Verdict::Blocked, "main", "做不了");
+    shop.does(Event::Finished { run: run(2), machine: mac(), outcome: blocked });
+    assert_eq!(working(&shop), [1, 3, 4]);
+}
+
+#[test]
+fn a_machine_that_stays_away_stops_its_orders() {
+    let mut shop = Shop::new("strict");
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.now_ms = 9 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms = 10 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 那台电脑离线超过 10 分钟");
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "等着做 do");
+    shop.does(Event::Connected { machine: mac() });
+    assert_eq!(shop.at(), "在做 do");
+    assert_eq!(shop.sent.len(), 2);
+}
+
+#[test]
+fn a_machine_that_never_returns_after_a_restart_stops_its_orders() {
+    let mut shop = Shop::new("strict");
+    let Disk { orders, placing, runs } = std::mem::take(&mut shop.saved);
+    shop.saved = Disk { orders: orders.clone(), placing: placing.clone(), runs: runs.clone() };
+    shop.factory = Factory::new([mac(), win()]);
+    shop.now_ms = 60 * MINUTE_MS;
+    let (orders, placing, runs) = (orders.into_values(), placing.into_values(), runs.into_values());
+    shop.factory.restore(orders.collect(), placing.collect(), runs.collect(), shop.now_ms);
+    shop.now_ms += 9 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms += MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 那台电脑离线超过 10 分钟");
+}
+
+#[test]
+fn a_step_that_never_ends_is_stopped_and_the_machine_lets_go() {
+    let mut shop = Shop::new("strict");
+    shop.now_ms += 179 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do");
+    shop.now_ms += MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 做了 3 小时还没有交结论");
+    assert_eq!(shop.dropped.len(), 1);
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!(shop.at(), "在做 do");
+}
+
+#[test]
+fn pausing_holds_the_next_step_and_cancelling_lets_go() {
+    let mut shop = Shop::new("review");
+    shop.command(1, Command::Pause).unwrap();
+    shop.passes("main");
+    assert_eq!(shop.at(), "等着做 check");
+    shop.command(2, Command::Resume).unwrap();
+    assert_eq!(shop.at(), "在做 check");
+    shop.command(3, Command::Cancel).unwrap();
+    assert_eq!(shop.writes.last(), Some(&Write::Cancel { order: OrderId(12), pull: Some(13) }));
+    assert!(!shop.factory.run(&run(2)).unwrap().state.is_open());
+    assert_eq!(shop.dropped, [run(2)]);
+    assert_eq!(shop.delivers(says(Verdict::Passed, "worker", "好了")), Ok(Receipt::AlreadyDone));
+    shop.does(Event::Cancelled { order: OrderId(12) });
+    assert_eq!((shop.order().stage.clone(), shop.order().can()), (Stage::Cancelled, vec![]));
+}
+
+#[test]
+fn orders_are_refused_until_the_configuration_is_right() {
+    let mut factory = Factory::new([mac()]);
+    let mut tries = |event| factory.apply(event, 1).map(|(receipt, _)| receipt);
+    assert_eq!(tries(placed(1, "灯", "one")), Err(Refusal::NoConfig));
+    let broken = Event::Configured { config: Err("第 2 个节点".to_owned()), commit: None };
+    tries(broken).unwrap();
+    assert_eq!(tries(placed(1, "灯", "one")), Err(Refusal::BadConfig("第 2 个节点".to_owned())));
+    tries(Event::Configured { config: Ok(config()), commit: None }).unwrap();
+    assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::Applied));
+    tries(Event::Configured { config: Err("又写错了".to_owned()), commit: None }).unwrap();
+    assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::AlreadyDone));
+    assert_eq!(tries(placed(2, "灯", "one")), Err(Refusal::BadConfig("又写错了".to_owned())));
+    tries(Event::Configured { config: Ok(config()), commit: None }).unwrap();
+    let strange = PipelineId::parse("nothing").unwrap();
+    assert_eq!(tries(placed(3, "灯", "nothing")), Err(Refusal::UnknownPipeline(strange)));
+    assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::AlreadyDone));
+    assert_eq!(tries(placed(1, "椅子", "one")), Err(Refusal::RepeatedOrder(key(1))));
+}
+
+#[test]
+fn a_write_that_cannot_succeed_stops_and_retrying_writes_again() {
+    let mut shop = Shop::empty();
+    shop.does(placed(1, "灯", "one"));
+    shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+    let write = shop.writes.last().unwrap().clone();
+    shop.does(Event::WriteFailed { write: write.clone(), reason: "没有权限".to_owned() });
+    assert_eq!(
+        (shop.at().as_str(), shop.order().can()),
+        ("停下 没有权限", vec![CommandKind::Retry, CommandKind::Cancel])
+    );
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!((shop.writes.len(), shop.writes.last()), (3, Some(&write)));
+}
+
+fn attempt(name: &str, number: usize, verdict: Verdict, back: Option<&str>) -> a3_core::Attempt {
+    a3_core::Attempt {
+        step: step(name),
+        number: 1,
+        run: run(number),
+        verdict,
+        back: back.map(step),
+        by: None,
+        note: "说明".to_owned(),
+        checks: vec![],
+        files: vec![],
+        at_ms: 5,
+    }
+}
+
+fn found(closed: bool, pull: Option<PullState>, attempts: Vec<a3_core::Attempt>) -> Found {
     Found {
         id: OrderId(12),
         key: key(1),
-        spec: spec("灯", &[]),
+        spec: spec("灯"),
+        by: someone(),
+        pipeline: Ok(pipeline("review")),
+        commit: None,
         closed,
         pull: pull.map(|state| Pull { number: 13, state }),
-        steps: steps.collect(),
+        attempts,
+        at_ms: 1,
     }
 }
 
 #[test]
 fn what_is_on_github_decides_where_to_go_on() {
     use PullState::{Closed, Draft, Merged, Ready};
-    use Verdict::{Failed, Passed};
-    let opening = (Stage::Opening, 1);
-    let recording = (Stage::Recording { run: run(1) }, 1);
+    use Verdict::{Blocked, Passed, Rejected};
+    let all = vec![attempt("do", 101, Passed, None), attempt("check", 102, Passed, None)];
     let cases = [
-        (found(false, None, &[]), opening.clone()),
-        (found(false, Some(Draft), &[]), opening.clone()),
-        (found(false, Some(Ready), &[]), opening.clone()),
-        (found(false, None, &[Passed]), opening),
-        (found(false, Some(Draft), &[Passed]), recording.clone()),
-        (found(false, Some(Draft), &[Failed]), recording.clone()),
-        (found(false, Some(Ready), &[Failed]), recording),
-        (found(false, Some(Ready), &[Passed]), (Stage::Ready, 0)),
-        (found(true, Some(Merged), &[Passed]), (Stage::Merged, 0)),
-        (found(false, Some(Merged), &[Passed]), (Stage::Merged, 0)),
-        (found(true, Some(Draft), &[]), (Stage::Cancelled, 0)),
-        (found(false, Some(Closed), &[Passed]), (Stage::Cancelled, 0)),
-        (found(true, None, &[]), (Stage::Cancelled, 0)),
+        (found(false, None, vec![]), "在做 do"),
+        (found(false, Some(Draft), vec![]), "在做 do"),
+        (found(false, Some(Draft), vec![attempt("do", 101, Passed, None)]), "在做 check"),
+        (found(false, None, vec![attempt("do", 101, Passed, None)]), "在做 check"),
+        (found(false, Some(Draft), vec![attempt("check", 101, Rejected, Some("do"))]), "在做 do"),
+        (found(false, Some(Draft), vec![attempt("do", 101, Blocked, None)]), "停下 「do」做不了。说明"),
+        (found(false, Some(Draft), all.clone()), "Ready"),
+        (found(false, Some(Ready), all.clone()), "Ready"),
+        (found(true, Some(Merged), all.clone()), "Merged"),
+        (found(false, Some(Closed), all), "Cancelled"),
+        (found(true, None, vec![]), "Cancelled"),
     ];
-    for (found, (stage, writes)) in cases {
-        let mut shop = Shop::online();
-        let actions = shop.does(Event::Found { orders: vec![found.clone()] });
-        assert_eq!((&shop.order().stage, actions.len()), (&stage, writes), "{found:?}");
-        assert_eq!(shop.does(Event::Found { orders: vec![found.clone()] }).len(), 0, "{found:?}");
+    for (found, at) in cases {
+        let mut shop = Shop::empty();
+        shop.does(Event::Found { orders: vec![found.clone()] });
+        while let Some(write) = shop.writes.pop() {
+            let event = match write {
+                Write::Pull { order, .. } => pull_opened(order.0),
+                Write::Attempt { order, attempt, .. } => Event::Recorded { order, run: attempt.run },
+                Write::Ready { order, .. } => Event::Readied { order },
+                Write::Issue(_) | Write::Cancel { .. } => panic!("不该写 {write:?}"),
+            };
+            shop.does(event);
+        }
+        assert_eq!(shop.at(), at, "{found:?}");
+        let sent = shop.sent.len();
+        shop.does(Event::Found { orders: vec![found] });
+        assert_eq!((shop.at().as_str(), shop.sent.len(), shop.writes.len()), (at, sent, 0));
     }
-}
-
-#[test]
-fn a_step_that_was_recorded_is_not_done_again_when_the_pull_request_is_lost() {
-    let mut shop = Shop::online();
-    shop.does(Event::Found { orders: vec![found(false, None, &[Verdict::Passed])] });
-    let actions = shop.does(pull_opened());
-    assert!(matches!(actions.as_slice(), [Action::Write(Write::Step { description: None, .. })]));
+    let mut shop = Shop::empty();
+    let unreadable = Found { pipeline: Err("读不到".to_owned()), ..found(false, Some(Draft), vec![]) };
+    shop.does(Event::Found { orders: vec![unreadable] });
+    assert_eq!(shop.at(), "停下 读不到");
 }
 
 #[test]
 fn closing_or_merging_on_github_counts_and_reopening_goes_on() {
-    let mut shop = Shop::working(&[]);
-    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Draft), &[])] });
-    assert_eq!(shop.order().stage, Stage::Cancelled);
-    assert_eq!(shop.does(finished(1, ANSWER)), []);
-    assert_eq!(shop.order().stage, Stage::Cancelled);
-    let actions = shop.does(Event::Found { orders: vec![found(false, Some(PullState::Draft), &[])] });
-    assert!(matches!(actions.as_slice(), [Action::Write(Write::Pull { .. })]));
-    shop.does(pull_opened());
-    shop.does(started(3));
-    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Merged), &[])] });
-    assert_eq!(shop.order().stage, Stage::Merged);
-}
-
-#[test]
-fn a_late_result_from_before_the_order_was_reopened_does_not_count() {
-    let mut shop = Shop::working(&[]);
-    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Draft), &[])] });
-    shop.does(Event::Found { orders: vec![found(false, Some(PullState::Draft), &[])] });
-    shop.does(pull_opened());
-    shop.does(started(2));
-    assert_eq!(shop.does(finished(1, ANSWER)), []);
-    assert_eq!(shop.order().stage, Stage::Working { run: run(2) });
-    assert_eq!(shop.does(finished(2, ANSWER)).len(), 1);
+    let mut shop = Shop::new("review");
+    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Draft), vec![])] });
+    assert_eq!(shop.at(), "Cancelled");
+    assert_eq!(shop.delivers(says(Verdict::Passed, "main", "好了")), Ok(Receipt::AlreadyDone));
+    shop.does(Event::Found { orders: vec![found(false, Some(PullState::Draft), vec![])] });
+    shop.does(pull_opened(12));
+    assert_eq!(shop.at(), "在做 do");
+    shop.does(Event::Found { orders: vec![found(true, Some(PullState::Merged), vec![])] });
+    assert_eq!(shop.at(), "Merged");
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Turn {
     Write,
-    Crash,
-    CrashAfterWriting,
-    Work { fails: bool },
+    CrashKeepingData,
+    CrashLosingData,
+    CrashAfterWriting { keeping: bool },
+    Work(Verdict),
+    Order(CommandKind),
     Leave,
     Look,
 }
@@ -309,87 +624,169 @@ enum Turn {
 #[derive(Default)]
 struct Repo {
     orders: BTreeMap<u64, Found>,
-    logged: Vec<RunId>,
+}
+
+#[derive(Default)]
+struct Disk {
+    orders: BTreeMap<OrderId, Order>,
+    placing: BTreeMap<OrderKey, Placing>,
+    runs: BTreeMap<RunId, Run>,
+}
+
+impl Disk {
+    fn keep(&mut self, factory: &mut Factory) -> Vec<News> {
+        let changes = factory.take_changes();
+        for id in changes.orders {
+            self.orders.insert(id, factory.order(id).unwrap().clone());
+        }
+        for id in changes.runs {
+            self.runs.insert(id.clone(), factory.run(&id).unwrap().clone());
+        }
+        for key in changes.placing {
+            match factory.placing(&key) {
+                Some(placing) => self.placing.insert(key, placing.clone()),
+                None => self.placing.remove(&key),
+            };
+        }
+        changes.news
+    }
+
+    fn has_all_of(&self, factory: &Factory) {
+        for order in factory.orders() {
+            assert_eq!(self.orders.get(&order.id), Some(order), "这张订单变了，却没有存");
+        }
+        for run in factory.runs() {
+            assert_eq!(self.runs.get(&run.id), Some(run), "这次执行变了，却没有存");
+        }
+        for (key, placing) in &self.placing {
+            assert_eq!(factory.placing(key), Some(placing), "这张没开工的订单变了，却没有存");
+        }
+    }
 }
 
 impl Repo {
     fn write(&mut self, write: &Write) -> Event {
         match write.clone() {
-            Write::Issue { key, spec } => {
+            Write::Issue(Placing { key, spec, by, pipeline, commit }) => {
                 let known = self.orders.iter().find(|(_, found)| found.key == key).map(|(number, _)| *number);
                 let number = known.unwrap_or_else(|| {
                     let number = u64::try_from(self.orders.len()).unwrap() * 2 + 1;
-                    let id = OrderId(number);
-                    let (key, steps) = (key.clone(), Vec::new());
-                    self.orders.insert(number, Found { id, key, spec, closed: false, pull: None, steps });
+                    let (id, key, pipeline) = (OrderId(number), key.clone(), Ok(pipeline));
+                    let attempts = Vec::new();
+                    let (closed, pull, at_ms) = (false, None, 1);
+                    self.orders.insert(
+                        number,
+                        Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, at_ms },
+                    );
                     number
                 });
                 Event::Opened { key, order: OrderId(number) }
             }
             Write::Pull { order, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
-                let number = order.0 + 1;
-                let pull = found.pull.get_or_insert(Pull { number, state: PullState::Draft });
+                let pull = found.pull.get_or_insert(Pull { number: order.0 + 1, state: PullState::Draft });
                 Event::PullOpened { order, pull: pull.number, template: String::new() }
             }
-            Write::Step { order, pull, step, .. } => {
+            Write::Attempt { order, attempt, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
-                assert_eq!(found.pull.map(|pull| pull.number), Some(pull));
-                if !found.steps.contains(&step) {
-                    assert!(found.steps.is_empty(), "记过结果的一步不该再做一遍");
-                    found.steps.push(step.clone());
-                    self.logged.push(step.run.clone());
+                if attempt.verdict == Verdict::Rejected {
+                    found.pull.as_mut().unwrap().state = PullState::Draft;
                 }
-                Event::Recorded { order, run: step.run }
+                if !found.attempts.iter().any(|earlier| earlier.run == attempt.run) {
+                    found.attempts.push(attempt.clone());
+                }
+                Event::Recorded { order, run: attempt.run }
             }
             Write::Ready { order, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
-                assert_eq!(found.steps.last().map(|step| step.verdict), Some(Verdict::Passed));
+                assert_eq!(found.attempts.last().map(|last| last.verdict), Some(Verdict::Passed));
                 found.pull.as_mut().unwrap().state = PullState::Ready;
                 Event::Readied { order }
+            }
+            Write::Cancel { order, .. } => {
+                self.orders.get_mut(&order.0).unwrap().closed = true;
+                Event::Cancelled { order }
             }
         }
     }
 }
 
 struct Trial {
-    shop: Shop,
+    factory: Factory,
     repo: Repo,
+    disk: Disk,
     waiting: Vec<Write>,
-    runs: Vec<RunId>,
+    sent: Vec<Work>,
     count: usize,
 }
 
 impl Trial {
+    fn new() -> Self {
+        let factory = Factory::new([mac()]);
+        let mut trial = Self {
+            factory,
+            repo: Repo::default(),
+            disk: Disk::default(),
+            waiting: vec![],
+            sent: vec![],
+            count: 0,
+        };
+        trial.wake();
+        trial
+    }
+
+    fn wake(&mut self) {
+        self.hear(Event::Configured { config: Ok(config()), commit: None });
+        self.look();
+        self.hear(Event::Connected { machine: mac() });
+    }
+
     fn hear(&mut self, event: Event) {
-        let Ok((_, actions)) = self.shop.factory.apply(event) else { return };
+        let Ok((_, actions)) = self.factory.apply(event, 1) else { return };
+        self.disk.keep(&mut self.factory);
+        self.disk.has_all_of(&self.factory);
+        self.act(actions);
+    }
+
+    fn act(&mut self, actions: Vec<Action>) {
         for action in actions {
             match action {
                 Action::Write(write) => self.waiting.push(write),
-                Action::Send { work, .. } => self.runs.push(work.run),
+                Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
+                Action::Send { work, .. } => {
+                    let main = work.session.clone().unwrap_or_else(|| session("main"));
+                    self.sent.retain(|sent| sent.run != work.run);
+                    self.sent.push(work.clone());
+                    self.hear(Event::Attached { run: work.run, machine: mac(), session: main });
+                }
                 Action::Start { order } => {
                     self.count += 1;
-                    self.hear(Event::Started { order, run: run(self.count), at_ms: 4 });
+                    self.hear(Event::Started { order, run: run(self.count) });
                 }
             }
         }
-        for order in self.shop.factory.orders() {
-            let about = |write: &&Write| match write {
-                Write::Issue { .. } => false,
-                Write::Pull { order: on, .. }
-                | Write::Step { order: on, .. }
-                | Write::Ready { order: on, .. } => *on == order.id,
-            };
-            assert!(self.waiting.iter().filter(about).count() <= 1, "一张订单同时只该有一件要写的");
+        for order in self.factory.orders() {
+            let working =
+                self.factory.runs().filter(|run| run.order == Some(order.id) && run.state.is_open());
+            assert!(working.count() <= 1, "一张订单同时只在一处做");
         }
     }
 
-    fn restart(&mut self) {
-        self.shop = Shop::new();
+    fn crash(&mut self, keeping: bool) {
+        self.factory = Factory::new([mac()]);
         self.waiting.clear();
-        self.runs.clear();
-        self.look();
-        self.hear(Event::Connected { machine: mac() });
+        self.sent.clear();
+        let disk = if keeping { std::mem::take(&mut self.disk) } else { Disk::default() };
+        let (orders, placing, runs) = (disk.orders.clone(), disk.placing.clone(), disk.runs.clone());
+        self.disk = disk;
+        let actions = self.factory.restore(
+            orders.into_values().collect(),
+            placing.into_values().collect(),
+            runs.into_values().collect(),
+            1,
+        );
+        self.act(actions);
+        self.wake();
     }
 
     fn look(&mut self) {
@@ -406,28 +803,44 @@ impl Trial {
                     self.hear(event);
                 }
             }
-            Turn::Crash => self.restart(),
-            Turn::CrashAfterWriting => {
+            Turn::CrashKeepingData => self.crash(true),
+            Turn::CrashLosingData => self.crash(false),
+            Turn::CrashAfterWriting { keeping } => {
                 if let Some(write) = self.waiting.first() {
                     self.repo.write(write);
                 }
-                self.restart();
+                self.crash(keeping);
             }
-            Turn::Work { fails } => {
-                if !self.runs.is_empty() {
-                    let run = self.runs.remove(0);
-                    let session = SessionId::parse("s-1").unwrap();
-                    let outcome = if fails {
-                        Outcome::Failed { session: None, reason: "做不了".to_owned() }
-                    } else {
-                        Outcome::Answered { session, answer: ANSWER.to_owned() }
-                    };
-                    self.hear(Event::Finished { run, machine: mac(), outcome, at_ms: 5 });
+            Turn::Work(verdict) => {
+                if !self.sent.is_empty() {
+                    let work = self.sent.remove(0);
+                    let outcome = says(verdict, if work.team { "worker" } else { "main" }, "说明");
+                    self.hear(Event::Finished { run: work.run, machine: mac(), outcome });
                 }
+            }
+            Turn::Order(kind) => {
+                let Some(id) =
+                    self.factory.orders().find(|order| order.can().contains(&kind)).map(|order| order.id)
+                else {
+                    return;
+                };
+                let first = self.factory.order(id).unwrap().pipeline.first().id.clone();
+                let note = "说明".to_owned();
+                let command = match kind {
+                    CommandKind::Approve => Command::Approve { note },
+                    CommandKind::Back => Command::Back { to: first, note },
+                    CommandKind::Retry => Command::Retry { note },
+                    CommandKind::Pause => Command::Pause,
+                    CommandKind::Resume => Command::Resume,
+                    CommandKind::Cancel => Command::Cancel,
+                };
+                self.count += 1;
+                let (key, run) = (command_key(self.count), run(self.count));
+                self.hear(Event::Commanded { order: id, key, by: someone(), command, run });
             }
             Turn::Leave => {
                 self.hear(Event::Disconnected { machine: mac() });
-                self.runs.clear();
+                self.sent.clear();
                 self.hear(Event::Connected { machine: mac() });
             }
             Turn::Look => self.look(),
@@ -437,11 +850,18 @@ impl Trial {
 
 fn any_turn() -> impl Strategy<Value = Turn> {
     prop_oneof![
-        6 => Just(Turn::Write),
-        1 => Just(Turn::Crash),
-        2 => Just(Turn::CrashAfterWriting),
-        3 => Just(Turn::Work { fails: false }),
-        1 => Just(Turn::Work { fails: true }),
+        8 => Just(Turn::Write),
+        1 => Just(Turn::CrashKeepingData),
+        1 => Just(Turn::CrashLosingData),
+        2 => any::<bool>().prop_map(|keeping| Turn::CrashAfterWriting { keeping }),
+        5 => Just(Turn::Work(Verdict::Passed)),
+        2 => Just(Turn::Work(Verdict::Rejected)),
+        1 => Just(Turn::Work(Verdict::Blocked)),
+        1 => Just(Turn::Order(CommandKind::Approve)),
+        1 => Just(Turn::Order(CommandKind::Back)),
+        1 => Just(Turn::Order(CommandKind::Retry)),
+        1 => Just(Turn::Order(CommandKind::Pause)),
+        1 => Just(Turn::Order(CommandKind::Resume)),
         1 => Just(Turn::Leave),
         1 => Just(Turn::Look),
     ]
@@ -450,14 +870,13 @@ fn any_turn() -> impl Strategy<Value = Turn> {
 proptest! {
     #[test]
     fn nothing_is_lost_or_done_twice_wherever_the_server_stops(
-        turns in proptest::collection::vec(any_turn(), 0..60),
-        orders in 1..4_usize,
+        turns in proptest::collection::vec(any_turn(), 0..80),
+        orders in 1..5_usize,
     ) {
-        let (repo, waiting, runs) = (Repo::default(), Vec::new(), Vec::new());
-        let mut trial = Trial { shop: Shop::online(), repo, waiting, runs, count: 0 };
+        let mut trial = Trial::new();
         let place = |trial: &mut Trial| {
-            for number in 0..orders {
-                trial.hear(Event::Placed { key: key(number), spec: spec(&format!("订单 {number}"), &[]) });
+            for (number, pipeline) in (0..orders).zip(["review", "poster", "strict", "review"]) {
+                trial.hear(placed(number, &format!("订单 {number}"), pipeline));
             }
         };
         place(&mut trial);
@@ -465,24 +884,33 @@ proptest! {
             trial.turn(turn);
         }
         place(&mut trial);
-        for _ in 0..orders * 20 {
+        for _ in 0..orders * 30 {
             trial.turn(Turn::Write);
-            trial.turn(Turn::Work { fails: false });
+            trial.turn(Turn::Work(Verdict::Passed));
+            for kind in [CommandKind::Resume, CommandKind::Approve, CommandKind::Retry] {
+                trial.turn(Turn::Order(kind));
+            }
         }
         prop_assert_eq!(trial.repo.orders.len(), orders);
-        prop_assert_eq!(trial.repo.logged.len(), orders);
         for (number, found) in &trial.repo.orders {
-            prop_assert_eq!(found.steps.len(), 1);
-            let order = trial.shop.factory.order(OrderId(*number)).unwrap().clone();
-            let passed = found.steps.first().map(|step| step.verdict) == Some(Verdict::Passed);
-            prop_assert_eq!(passed, found.pull.map(|pull| pull.state) == Some(PullState::Ready));
-            prop_assert_eq!(passed, order.stage == Stage::Ready);
+            let order = trial.factory.order(OrderId(*number)).unwrap();
+            prop_assert_eq!(&order.stage, &Stage::Ready, "{:?}", order);
+            prop_assert_eq!(found.pull.map(|pull| pull.state), Some(PullState::Ready));
+            prop_assert_eq!(&found.attempts, &order.attempts);
+            let mut runs: Vec<_> = found.attempts.iter().map(|attempt| attempt.run.clone()).collect();
+            runs.sort();
+            runs.dedup();
+            prop_assert_eq!(runs.len(), found.attempts.len());
         }
-        let before: Vec<_> = trial.shop.factory.orders().cloned().collect();
-        trial.restart();
-        for _ in 0..orders * 2 {
-            trial.turn(Turn::Write);
+        for keeping in [true, false] {
+            let before: Vec<_> = trial.factory.orders().map(|order| (order.id, order.stage.clone(), order.attempts.clone())).collect();
+            trial.crash(keeping);
+            for _ in 0..orders * 3 {
+                trial.turn(Turn::Write);
+            }
+            let after: Vec<_> = trial.factory.orders().map(|order| (order.id, order.stage.clone(), order.attempts.clone())).collect();
+            prop_assert_eq!(after, before);
+            prop_assert!(trial.sent.is_empty());
         }
-        prop_assert_eq!(trial.shop.factory.orders().cloned().collect::<Vec<_>>(), before);
     }
 }

@@ -4,47 +4,67 @@
 
 普通请求用 HTTP 和 JSON，实时进度用一条持续的事件流。这里定能做什么和要守的规矩，字段以 [`server/crates/protocol`](../server/crates/protocol/src/lib.rs) 为准。
 
-现在能用的有十一个：`GET /v1/work`、`GET /v1/machines`、`/v1/runs/{id}` 下面的五个，下单、看所有订单、看一张订单，还有命令行用的 `POST /v1/admin/say`，对一台机器说一句话。
-
 ## 界面用的
 
 | 想做的事 | 接口 |
 |---|---|
-| 我是谁，能做什么 | `GET /v1/me` |
-| 有哪些项目和流水线 | `GET /v1/projects` |
-| 订单列表，按人、项目、状态筛选 | `GET /v1/orders` |
-| 一张订单和它的每一版 | `GET /v1/orders/{id}` |
-| 一张订单的执行记录 | `GET /v1/orders/{id}/records` |
-| 用执行编号查机器、会话和原始输出 | `GET /v1/runs/{id}` |
-| 看一份产物，得到一个临时链接 | `GET /v1/runs/{id}/files/{number}` |
-| 每台机器在做什么 | `GET /v1/machines` |
-| 实时进度 | `GET /v1/events` |
-| 检查规格，并找出相关的老订单，不下单 | `POST /v1/orders/check` |
-| 下单，可以关联老订单，选接着当时的会话还是新开 | `POST /v1/orders` |
-| 补充内容 | `POST /v1/orders/{id}/answers` |
-| 提意见 | `POST /v1/orders/{id}/feedback` |
-| 满意，往下走 | `POST /v1/orders/{id}/approve` |
-| 撤销 | `POST /v1/orders/{id}/cancel` |
-| 管理机器、成员，清理会话和原始输出 | `/v1/admin/...` |
+| 用 GitHub 账号登录、退出 | `GET /login`、`POST /logout` |
+| 我是谁，是不是管理员 | `GET /v1/me` |
+| 工作仓库和它的流水线，配置写错时错在哪 | `GET /v1/shop` |
+| 看所有订单、看一张 | `GET /v1/orders`、`GET /v1/orders/{id}` |
+| 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
+| 所有订单的变化，发生一个推一个 | `GET /v1/events` |
+| 下单 | `POST /v1/orders` |
+| 操作一张订单：满意、退回、重试、暂停、继续、撤销 | `POST /v1/orders/{id}/commands` |
+| 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
+| 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
+| 每台机器在不在线 | `GET /v1/machines` |
 
-## 工头和机器用的
+浏览器登录后带着签名的 Cookie。命令行和自己写的程序带上管理口令，写成 `Authorization: Bearer 口令`。
+
+## 机器用的
 
 | 想做的事 | 接口 |
 |---|---|
-| 工头交接单结果：流水线和理由，或者要问的问题 | `POST /v1/orders/{id}/route` |
-| 机器用接入码加入，交自检结果 | `POST /v1/machines/join` |
 | 等派给自己的活 | `GET /v1/work` |
-| 报告还在做 | `POST /v1/runs/{id}/alive` |
+| 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
+| 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
-| 交结果 | `POST /v1/runs/{id}/result` |
+| 交结论 | `POST /v1/runs/{id}/result` |
+
+`POST /v1/admin/say` 对一台机器说一句话，只给命令行用。
+
+## 听事件
+
+每个变化都有一个编号，从小到大，不会重复：
+
+~~~text
+event: news
+id: 42
+data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":"check","reason":"…"}}
+~~~
+
+| `kind` | 发生了什么 |
+|---|---|
+| `placed` `pull_opened` | 下单了，草稿 PR 开好了 |
+| `queued` `started` | 轮到一个节点，有机器开始做 |
+| `delivered` | 交了结论：`passed` `rejected` `blocked` |
+| `returned` | 退回到前面的节点 |
+| `asking` `stopped` | 等人看，停下来等人处理 |
+| `commanded` | 有人操作了 |
+| `finished` `merged` `cancelled` | 做完、合并、撤销 |
+
+- 重连时带上最后一个编号，写在 `Last-Event-ID` 或 `?after=` 里，漏掉的会补发。
+- 收到 `reset`，说明中间缺得太多，或者 Server 的数据重来过。把订单全部重新取一遍。
+- 不认识的 `kind` 跳过就行，以后会加新的。
 
 ## 规矩
 
 - **以 GitHub 为准。** 订单和进度都能在工作仓库里找到出处，订单编号就是 Issue 编号。不能公开的内容只有登录的成员查得到。
 - **界面不用算权限。** 每张订单都带着当前这个人能做的操作，照着显示。
 - **重复发不会出事。** 每次操作带一个编号，同样的编号只生效一次。下单等 Issue 建好才回复，没等到就带着同一个编号再发一次。
-- **不会悄悄覆盖。** 操作时带上看到的版本，订单已经变了就拒绝。
+- **不能做的就拒绝。** 订单已经往前走了，再点「重试」会回一句为什么不行。
 - **锁过期就不收。** 执行编号就是锁。机器交结果时带着它，已经被收回的不算。
 - **断线能补上。** 界面重连时带上最后一个事件的编号，漏掉的会补发。机器重连时，没做完的活全部重发。
 - **只加不改。** `v1` 里不改名、不删除。必须改时出 `v2`，两版同时保留一段时间。

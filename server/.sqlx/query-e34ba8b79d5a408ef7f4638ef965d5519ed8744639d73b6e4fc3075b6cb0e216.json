@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT body FROM (\n               SELECT body, asked_at_ms FROM runs ORDER BY open DESC, asked_at_ms DESC LIMIT $1\n             ) AS recent ORDER BY asked_at_ms",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e34ba8b79d5a408ef7f4638ef965d5519ed8744639d73b6e4fc3075b6cb0e216"
+}

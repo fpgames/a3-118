@@ -59,6 +59,10 @@ impl Storage {
         Ok(Self { config, http: reqwest::Client::builder().timeout(TIMEOUT).build()? })
     }
 
+    pub fn origin(&self) -> &str {
+        &self.config.origin
+    }
+
     pub async fn probe(&self, now_ms: u64) -> Result<(), StorageError> {
         self.size(&format!("{}probe", self.config.prefix), now_ms).await.map(|_| ())
     }

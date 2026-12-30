@@ -1,12 +1,16 @@
-use std::{collections::BTreeSet, fmt};
+use std::fmt;
 
-use crate::{DESCRIPTION_LIMIT, File, FileKind, OrderKey, RunId, SPEC_LIMIT, StepId};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CommandKey, File, MachineId, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT, SessionId, Skill, Step,
+    StepId, StepKind,
+};
 
 const TITLE_LIMIT: usize = 200;
-const OPEN: &str = "<pull>";
-const CLOSE: &str = "</pull>";
+const EARLIER_LIMIT: usize = 6_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct OrderId(pub u64);
 
 impl fmt::Display for OrderId {
@@ -25,29 +29,38 @@ pub enum SpecError {
     TooLong,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub title: String,
     pub want: String,
     pub skip: String,
     pub done: String,
-    pub expects: BTreeSet<FileKind>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Draft", into = "Draft")]
 pub struct Spec(Draft);
+
+impl TryFrom<Draft> for Spec {
+    type Error = SpecError;
+
+    fn try_from(draft: Draft) -> Result<Self, SpecError> {
+        Self::parse(draft)
+    }
+}
+
+impl From<Spec> for Draft {
+    fn from(spec: Spec) -> Self {
+        spec.0
+    }
+}
 
 impl Spec {
     pub fn parse(draft: Draft) -> Result<Self, SpecError> {
-        let Draft { title, want, skip, done, expects } = draft;
+        let Draft { title, want, skip, done } = draft;
         let trimmed = |text: String| text.trim().to_owned();
-        let draft = Draft {
-            title: trimmed(title),
-            want: trimmed(want),
-            skip: trimmed(skip),
-            done: trimmed(done),
-            expects,
-        };
+        let draft =
+            Draft { title: trimmed(title), want: trimmed(want), skip: trimmed(skip), done: trimmed(done) };
         let parts = [
             ("标题", &draft.title),
             ("要做什么", &draft.want),
@@ -83,25 +96,52 @@ impl Spec {
     pub fn done(&self) -> &str {
         &self.0.done
     }
-
-    pub fn expects(&self) -> &BTreeSet<FileKind> {
-        &self.0.expects
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Passed,
+    Rejected,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checked {
+    Passed,
     Failed,
+    Untested,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub what: String,
+    pub verdict: Checked,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub step: StepId,
+    pub number: u32,
+    pub run: RunId,
+    pub verdict: Verdict,
+    pub back: Option<StepId>,
+    pub by: Option<Person>,
+    pub note: String,
+    pub checks: Vec<Check>,
+    pub files: Vec<File>,
+    pub at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
-    pub id: StepId,
-    pub run: RunId,
+pub struct Delivery {
+    pub session: SessionId,
     pub verdict: Verdict,
-    pub files: Vec<File>,
-    pub at_ms: u64,
+    pub note: String,
+    pub checks: Vec<Check>,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,110 +163,281 @@ pub struct Found {
     pub id: OrderId,
     pub key: OrderKey,
     pub spec: Spec,
+    pub by: Person,
+    pub pipeline: Result<Pipeline, String>,
+    pub commit: Option<String>,
     pub closed: bool,
     pub pull: Option<Pull>,
-    pub steps: Vec<Step>,
+    pub attempts: Vec<Attempt>,
+    pub at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stage {
     Opening,
-    Queued { template: String },
-    Working { run: RunId },
-    Recording { run: RunId },
+    Queued { step: StepId, note: Option<String> },
+    Working { step: StepId, run: RunId, since_ms: u64 },
+    Asking { step: StepId },
+    Recording,
     Finishing,
     Ready,
+    Cancelling,
     Merged,
     Cancelled,
-    Stopped { reason: String },
+    Stopped { resume: Box<Stage>, reason: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MainSession {
+    pub machine: MachineId,
+    pub session: SessionId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placing {
+    pub key: OrderKey,
+    pub spec: Spec,
+    pub by: Person,
+    pub pipeline: Pipeline,
+    pub commit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub id: OrderId,
     pub key: OrderKey,
     pub spec: Spec,
+    pub by: Person,
+    pub pipeline: Pipeline,
+    pub commit: Option<String>,
     pub pull: Option<u64>,
-    pub steps: Vec<Step>,
+    pub attempts: Vec<Attempt>,
     pub stage: Stage,
+    pub paused: bool,
+    pub main: Option<MainSession>,
+    pub template: String,
+    pub description: Option<String>,
+    pub described: bool,
+    pub forgiven: usize,
+    pub commands: Vec<CommandKey>,
+    pub placed_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Approve { note: String },
+    Back { to: StepId, note: String },
+    Retry { note: String },
+    Pause,
+    Resume,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandKind {
+    Approve,
+    Back,
+    Retry,
+    Pause,
+    Resume,
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
-    Issue { key: OrderKey, spec: Spec },
-    Pull { order: OrderId, title: String },
-    Step { order: OrderId, pull: u64, step: Step, description: Option<String> },
-    Ready { order: OrderId, pull: u64 },
+    Issue(Placing),
+    Pull {
+        order: OrderId,
+        title: String,
+    },
+    Attempt {
+        order: OrderId,
+        pull: u64,
+        attempt: Attempt,
+        step: String,
+        back: Option<String>,
+        description: Option<String>,
+    },
+    Ready {
+        order: OrderId,
+        pull: u64,
+    },
+    Cancel {
+        order: OrderId,
+        pull: Option<u64>,
+    },
 }
 
-pub fn description(answer: &str) -> Option<&str> {
-    let (_, rest) = answer.rsplit_once(OPEN)?;
-    let (text, _) = rest.split_once(CLOSE)?;
-    let text = text.trim();
-    (1..=DESCRIPTION_LIMIT).contains(&text.len()).then_some(text)
+impl Command {
+    pub fn kind(&self) -> CommandKind {
+        match self {
+            Self::Approve { .. } => CommandKind::Approve,
+            Self::Back { .. } => CommandKind::Back,
+            Self::Retry { .. } => CommandKind::Retry,
+            Self::Pause => CommandKind::Pause,
+            Self::Resume => CommandKind::Resume,
+            Self::Cancel => CommandKind::Cancel,
+        }
+    }
+
+    pub fn note(&self) -> &str {
+        match self {
+            Self::Approve { note } | Self::Back { note, .. } | Self::Retry { note } => note,
+            Self::Pause | Self::Resume | Self::Cancel => "",
+        }
+    }
 }
 
-pub(crate) fn brief(id: OrderId, spec: &Spec, template: &str) -> String {
-    format!(
-        "你在替工厂做一张订单，下面是下单人的原话。照着做，不做没写的。\n\n\
-         # {}\n\n## 要做什么\n\n{}\n\n## 不做什么\n\n{}\n\n## 怎么算做好\n\n{}\n\n---\n\n\
-         做完以后，最后一条回复里写一份 PR 说明，放在 {OPEN} 和 {CLOSE} 之间，照这份模板写：\n\n\
-         {OPEN}\n{}\n{CLOSE}\n\n\
-         - 关联的 Issue 是 {id}。\n\
-         - 只写真的做过的。没测的写没测，用不上的写无，模板里的提示不要留着。\n\
-         - 它会放到 GitHub 上，不能写本机路径、机器名和密钥。",
-        spec.title(),
-        spec.want(),
-        spec.skip(),
-        spec.done(),
-        template.trim(),
-    )
+impl Order {
+    pub fn standing_at(&self) -> Option<&StepId> {
+        match &self.stage {
+            Stage::Queued { step, .. } | Stage::Working { step, .. } | Stage::Asking { step } => Some(step),
+            Stage::Stopped { resume, .. } => match resume.as_ref() {
+                Stage::Queued { step, .. } => Some(step),
+                Stage::Opening => Some(&self.pipeline.first().id),
+                Stage::Working { .. }
+                | Stage::Asking { .. }
+                | Stage::Recording
+                | Stage::Finishing
+                | Stage::Ready
+                | Stage::Cancelling
+                | Stage::Merged
+                | Stage::Cancelled
+                | Stage::Stopped { .. } => self.attempts.last().map(|attempt| &attempt.step),
+            },
+            Stage::Opening => Some(&self.pipeline.first().id),
+            Stage::Recording
+            | Stage::Finishing
+            | Stage::Ready
+            | Stage::Cancelling
+            | Stage::Merged
+            | Stage::Cancelled => self.attempts.last().map(|attempt| &attempt.step),
+        }
+    }
+
+    pub fn returns(&self) -> usize {
+        self.attempts.iter().filter(|attempt| attempt.verdict == Verdict::Rejected).count()
+    }
+
+    pub fn next_number(&self, step: &StepId) -> u32 {
+        let done = self.attempts.iter().filter(|attempt| attempt.step == *step).count();
+        u32::try_from(done + 1).expect("一张订单做不了几十亿次")
+    }
+
+    pub fn can(&self) -> Vec<CommandKind> {
+        use CommandKind::{Approve, Back, Cancel, Pause, Resume, Retry};
+        let hold = if self.paused { Resume } else { Pause };
+        match &self.stage {
+            Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } | Stage::Recording => {
+                vec![hold, Cancel]
+            }
+            Stage::Asking { .. } => vec![Approve, Back, Cancel],
+            Stage::Stopped { resume, .. } if matches!(**resume, Stage::Queued { .. }) => {
+                vec![Retry, Back, Cancel]
+            }
+            Stage::Stopped { .. } => vec![Retry, Cancel],
+            Stage::Ready => vec![Back, Cancel],
+            Stage::Finishing => vec![Cancel],
+            Stage::Cancelling | Stage::Merged | Stage::Cancelled => vec![],
+        }
+    }
+}
+
+pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>) -> String {
+    let StepKind::Session { skill, team, .. } = &step.kind else { return String::new() };
+    let (spec, name, number) = (&order.spec, &step.name, order.next_number(&step.id));
+    let mut parts = vec![format!("工厂 {} 号订单，现在做「{name}」这个节点，第 {number} 次。", order.id.0)];
+    if *team {
+        parts.push(TEAM.to_owned());
+    }
+    parts.push("# 任务单\n\n## 订单\n\n下面是下单人的原话。照着做，不做没写的。".to_owned());
+    parts.push(format!("**{}**", spec.title()));
+    parts.push(format!("要做什么：{}", spec.want()));
+    parts.push(format!("不做什么：{}", spec.skip()));
+    parts.push(format!("怎么算做好：{}", spec.done()));
+    parts.push(format!("## 这个节点\n\n「{name}」，第 {number} 次。"));
+    parts.push(match skill {
+        Some(Skill { name, text }) => format!("照下面的 Skill（{name}）做：\n\n{}", text.trim()),
+        None => "把订单从头到尾做完，自己检查过再交。".to_owned(),
+    });
+    let earlier = earlier(order);
+    if !earlier.is_empty() {
+        parts.push(format!("## 前面的结论\n\n{earlier}"));
+    }
+    if let Some(note) = note {
+        parts.push(format!("下单人补充：{note}"));
+    }
+    if !order.described && !team {
+        parts.push(format!(
+            "## PR 说明\n\n交的时候在 pull 里写一份 PR 说明，照这份模板。关联的 Issue 是 {}。只写真的做过的，\
+             用不上的写无，模板里的提示不要留着。\n\n{}",
+            order.id,
+            order.template.trim()
+        ));
+    }
+    parts.push("说明、检查结果和 PR 说明都会放到 GitHub 上，不能写本机路径、机器名和密钥。".to_owned());
+    parts.join("\n\n")
+}
+
+const TEAM: &str = "这个节点要由协同会话来做，不是你做。用 cindy_orca 开一个协同会话，把下面「任务单」开始的全部内容\
+                    原样交给它，包括最后怎么交。它会自己把结论交给工厂，你不要替它交，也不要替它改结论。\
+                    等它回报以后结束协同，回复一句「已转交」就行。\n\n\
+                    开协同时，start_team 的 worker_permission_mode 一定写 auto。写 bypassPermissions 会停下来等人点确认，\
+                    这里没有人。create_worker 的 agent 写 pi。";
+
+fn earlier(order: &Order) -> String {
+    let mut seen = Vec::new();
+    let mut lines = Vec::new();
+    let mut left = EARLIER_LIMIT;
+    for attempt in order.attempts.iter().rev() {
+        if seen.contains(&&attempt.step) {
+            continue;
+        }
+        seen.push(&attempt.step);
+        let name =
+            order.pipeline.step(&attempt.step).map_or(attempt.step.as_str(), |step| step.name.as_str());
+        let verdict = match attempt.verdict {
+            Verdict::Passed => "通过",
+            Verdict::Rejected => "没通过",
+            Verdict::Blocked => "做不了",
+        };
+        let who = attempt.by.as_ref().map(|_| "下单人写的，").unwrap_or_default();
+        let mut line = format!("- 「{name}」第 {} 次，{who}{verdict}：{}", attempt.number, attempt.note);
+        for check in attempt.checks.iter().filter(|check| check.verdict == Checked::Failed) {
+            line = format!("{line}\n  - 没过：{} {}", check.what, check.note);
+        }
+        if line.len() > left {
+            break;
+        }
+        left -= line.len();
+        lines.push(line);
+    }
+    lines.reverse();
+    lines.join("\n")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Draft, OrderId, Spec, SpecError, brief, description};
-    use crate::{DESCRIPTION_LIMIT, SPEC_LIMIT};
-
-    fn draft() -> Draft {
-        let text = |text: &str| text.to_owned();
-        Draft {
-            title: text(" 做一盏灯 "),
-            want: text("一盏台灯"),
-            skip: text("不做开关"),
-            done: text("看得出是灯"),
-            ..Draft::default()
-        }
-    }
+    use super::{Draft, Spec, SpecError};
+    use crate::SPEC_LIMIT;
 
     #[test]
     fn an_order_needs_every_part() {
-        let spec = Spec::parse(draft()).unwrap();
-        assert_eq!(spec.title(), "做一盏灯");
-        let empty = Draft { skip: "  ".to_owned(), done: String::new(), ..draft() };
+        let text = |text: &str| text.to_owned();
+        let draft = Draft {
+            title: text(" 做一盏灯 "),
+            want: text("一盏台灯"),
+            skip: text("不做开关"),
+            done: text("是灯"),
+        };
+        assert_eq!(Spec::parse(draft.clone()).unwrap().title(), "做一盏灯");
+        let empty = Draft { skip: text("  "), done: String::new(), ..draft.clone() };
         assert_eq!(Spec::parse(empty), Err(SpecError::Missing(vec!["不做什么", "怎么算做好"])));
-        let two_lines = Draft { title: "一\n二".to_owned(), ..draft() };
+        let two_lines = Draft { title: text("一\n二"), ..draft.clone() };
         assert_eq!(Spec::parse(two_lines), Err(SpecError::Title));
-        let long = Draft { want: "x".repeat(SPEC_LIMIT), ..draft() };
+        let long = Draft { want: "x".repeat(SPEC_LIMIT), ..draft };
         assert_eq!(Spec::parse(long), Err(SpecError::TooLong));
-    }
-
-    #[test]
-    fn the_description_is_taken_from_the_last_pair_of_marks() {
-        assert_eq!(description("好了\n<pull>\n## 做了什么\n一盏灯\n</pull>\n"), Some("## 做了什么\n一盏灯"));
-        assert_eq!(description("照 <pull>模板</pull> 写：<pull>正文</pull>"), Some("正文"));
-        for bad in ["", "没写", "<pull>没关上", "<pull> \n </pull>", "</pull>反了<pull>"] {
-            assert_eq!(description(bad), None, "{bad}");
-        }
-        assert_eq!(description(&format!("<pull>{}</pull>", "x".repeat(DESCRIPTION_LIMIT + 1))), None);
-    }
-
-    #[test]
-    fn the_brief_quotes_the_order_and_the_template() {
-        let text = brief(OrderId(12), &Spec::parse(draft()).unwrap(), "## 能做什么\n");
-        for part in ["做一盏灯", "一盏台灯", "不做开关", "看得出是灯", "## 能做什么", "#12"]
-        {
-            assert!(text.contains(part), "{part}");
-        }
     }
 }
