@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use a3_app::{Client, Setup, Tools, World, serve};
@@ -77,7 +77,7 @@ impl Factory {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
         let tools = Tools { storage, workspace: None, door: None, store: None };
-        let setup = Setup { access, world: World::real(), tools, web: Some(site()) };
+        let setup = Setup { access, world: World::real(), tools, web: Some(SITE.clone()) };
         tokio::spawn(serve(listener, setup, std::future::pending()));
         Self { url, storage: endpoint, shelf }
     }
@@ -116,13 +116,13 @@ impl Factory {
     }
 }
 
-fn site() -> PathBuf {
+static SITE: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("site");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("index.html"), "首页").unwrap();
     fs::write(folder.join("main.js"), "程序").unwrap();
     folder
-}
+});
 
 async fn send(upload: &Upload, body: &'static str) -> StatusCode {
     let request = reqwest::Client::new().put(&upload.url).body(body);
