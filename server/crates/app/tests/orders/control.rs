@@ -406,7 +406,8 @@ async fn a_pipeline_drawn_on_the_page_runs_after_one_press_and_can_be_deleted_wh
     server.done(Method::POST, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
     assert_eq!(server.drawn("words").await["steps"][1]["back"], "write");
     assert_eq!((server.proposal().await, github.branches()), (None, vec!["main".to_owned()]));
-    let written = github.file("main", ".agents/skills/write/SKILL.md").unwrap();
+    let written = github.file("main", ".a3-118/skills/write/SKILL.md").unwrap();
+    assert_eq!(github.file("main", ".agents/skills/write/SKILL.md"), None);
     assert!(
         written.starts_with("---\nname: write\ndescription: ") && written.ends_with("\n\n写三句，短一点\n")
     );
@@ -614,4 +615,31 @@ async fn machines_fetch_the_code_through_the_factory_and_only_read() {
 
 fn text_of(joined: &Value) -> String {
     text(joined, "code")
+}
+
+#[tokio::test]
+async fn a_skill_kept_for_the_factory_comes_before_the_shared_one() {
+    let github = workshop().await;
+    github.put_file(".a3-118/skills/do/SKILL.md", "---\nname: do\n---\n\n照工厂的做");
+    github.put_file(".a3-118/skills/only-here/SKILL.md", "只有工厂用");
+    let server = Server::start(&github).await;
+    let listed = server.done(Method::GET, "/v1/workshop/skills", Value::Null).await;
+    let names: Vec<_> = listed.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(names.iter().filter(|name| **name == "do").count(), 1, "{names:?}");
+    assert!(names.contains(&"only-here") && names.contains(&"review"), "{names:?}");
+    let shown = server.done(Method::GET, "/v1/workshop/skills/do", Value::Null).await;
+    assert_eq!(text(&shown, "text"), "照工厂的做");
+
+    let machine = server.machine();
+    let order = server.place("review").await;
+    server.ready(order).await;
+    assert!(text(&machine.seen()[0], "text").contains("照工厂的做"));
+
+    let commit = text(&server.bench().await, "commit");
+    let skills = json!([{ "name": "do", "text": "照工厂新的做" }]);
+    let edit = json!({ "commit": commit, "pipeline": server.drawn("review").await, "skills": skills });
+    server.done(Method::POST, "/v1/workshop/pipelines", edit).await;
+    let own = github.file("a3-118-config", ".a3-118/skills/do/SKILL.md").unwrap();
+    assert_eq!(own, "---\nname: do\n---\n\n照工厂新的做\n");
+    assert!(github.file("a3-118-config", ".agents/skills/do/SKILL.md").unwrap().contains("照 do 做"));
 }

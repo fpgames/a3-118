@@ -132,8 +132,9 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   expect(await use(link, "deliver", args)).toEqual({ ok: false, message: "用错了模型" });
   expect(asked).toHaveLength(3);
   inspected = { ok: true, used: "Coast 3" };
-  expect(await use(link, "deliver", args)).toMatchObject({ ok: true });
-  expect(asked.at(-1)).toMatchObject(["r1", { used: "Coast 3" }]);
+  const named = { ...args, title: "[功能] 灯", pull: "## 做了什么" };
+  expect(await use(link, "deliver", named)).toMatchObject({ ok: true });
+  expect(asked.at(-1)).toMatchObject(["r1", { used: "Coast 3", title: "[功能] 灯", pull: "## 做了什么" }]);
   const inspect = () => Promise.resolve(inspected);
   const save = () => Promise.reject(new Error("用不到"));
   const quiet = { settled: () => undefined, alive: () => undefined };
@@ -218,6 +219,12 @@ test("把代码包交给工厂，不收就把原因原样告诉会话", async ()
     "2 个提交，3 个文件，加 40 行，减 5 行",
   );
   expect(asked).toEqual([["r1", "s-1", "d-1"]]);
+  const page = "https://github.com/someone/game/blob/a1";
+  pushing = () => ({
+    ok: true,
+    value: { commit: "a1", commits: 1, files: 1, added: 1, removed: 0, page },
+  });
+  expect(JSON.stringify(await use(link, "push_code", args))).toContain(`(${page}/图在仓库里的路径?raw=true)`);
   pushing = () => ({ ok: false, reason: "src/a.rs 第 3 行有密钥" });
   expect(await use(link, "push_code", args)).toEqual({ ok: false, message: "src/a.rs 第 3 行有密钥" });
   expect(JSON.stringify(await use(link, "push_code", { run: "r1" }))).toContain("没有收到代码包");

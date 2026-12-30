@@ -371,7 +371,9 @@ fn step(
             }
             Some(text) => Some(Skill { name, text: text.clone() }),
             None if complete => {
-                return place.wrong(format!("找不到 Skill {name}，要有 .agents/skills/{name}/SKILL.md"));
+                return place.wrong(format!(
+                    "找不到 Skill {name}，要有 .a3-118/skills/{name}/SKILL.md 或者 .agents/skills/{name}/SKILL.md"
+                ));
             }
             None => Some(Skill { name, text: String::new() }),
         },

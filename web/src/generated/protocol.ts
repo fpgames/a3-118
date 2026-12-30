@@ -68,6 +68,7 @@ export const RunResult = z.discriminatedUnion("kind", [
     verdict: Verdict,
     note: z.string(),
     checks: z.array(Check).optional(),
+    title: z.string().nullable().optional(),
     pull: z.string().nullable().optional(),
     used: z.string().nullable().optional(),
   }),
@@ -258,6 +259,16 @@ export const Code = z.object({
   removed: z.int().nonnegative(),
 });
 export type Code = z.infer<typeof Code>;
+
+export const Pushed = z.object({
+  commit: z.string(),
+  commits: z.int().nonnegative(),
+  files: z.int().nonnegative(),
+  added: z.int().nonnegative(),
+  removed: z.int().nonnegative(),
+  page: z.string().nullable().optional(),
+});
+export type Pushed = z.infer<typeof Pushed>;
 
 export const Input = z.object({
   name: z.string(),

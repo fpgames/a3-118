@@ -125,6 +125,8 @@ async fn code_written_on_a_machine_ends_up_on_the_branch_of_its_order() {
     for _ in 0..2 {
         let (status, reply) = server.hand_code(&machine_token(), &run, "s-main", &bundle).await;
         assert_eq!((status, reply.get("commits")), (StatusCode::OK, Some(&json!(1))), "{reply}");
+        let page = format!("{}/someone/game/blob/{}", github.url, text(&reply, "commit"));
+        assert_eq!(text(&reply, "page"), page);
     }
     assert_eq!((desk.there(&branch).as_str(), desk.there("main").as_str()), ("改一下\n开头", "开头"));
 

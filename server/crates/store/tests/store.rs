@@ -33,6 +33,7 @@ fn order(stage: Stage) -> Order {
         main: None,
         unfit: BTreeSet::new(),
         template: String::new(),
+        title: None,
         description: None,
         described: false,
         forgiven: 0,

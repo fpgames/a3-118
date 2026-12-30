@@ -7,7 +7,7 @@ use axum::{body::Body, http::header::CONTENT_TYPE, response::Response};
 use tracing::warn;
 
 pub(crate) fn source(mirror: &Mirror, depot: &Depot) -> CodeSource {
-    let name = mirror.name().to_owned();
+    let (name, page) = (mirror.name().to_owned(), depot.page().to_owned());
     let (mirror, depot) = (mirror.clone(), depot.clone());
     CodeSource {
         take: Arc::new(move |order, bundle| {
@@ -17,6 +17,7 @@ pub(crate) fn source(mirror: &Mirror, depot: &Depot) -> CodeSource {
             )
         }),
         name,
+        page,
         fetch: Arc::new(move |call| {
             let mirror = mirror.clone();
             Box::pin(async move { fetch(mirror, call).await })

@@ -154,6 +154,7 @@ pub struct Delivery {
     pub verdict: Verdict,
     pub note: String,
     pub checks: Vec<Check>,
+    pub title: Option<String>,
     pub description: Option<String>,
     pub used: Option<String>,
 }
@@ -278,6 +279,8 @@ pub struct Order {
     #[serde(default)]
     pub unfit: BTreeSet<MachineId>,
     pub template: String,
+    #[serde(default)]
+    pub title: Option<String>,
     pub description: Option<String>,
     pub described: bool,
     pub forgiven: usize,
@@ -319,6 +322,7 @@ pub enum Write {
         attempt: Attempt,
         step: String,
         back: Option<String>,
+        title: Option<String>,
         description: Option<String>,
     },
     Ready {
@@ -438,17 +442,26 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     if let Some(note) = note {
         parts.push(format!("下单人补充：{note}"));
     }
-    if !order.described && !team {
-        parts.push(format!(
-            "## PR 说明\n\n交的时候在 pull 里写一份 PR 说明，照这份模板。关联的 Issue 是 {}。只写真的做过的，\
-             用不上的写无，模板里的提示不要留着。\n\n{}",
-            order.id,
-            order.template.trim()
-        ));
+    if !team {
+        parts.push(if order.described { REDESCRIBE.to_owned() } else { describing(order) });
     }
     parts.push(NOTE.to_owned());
     parts.join("\n\n")
 }
+
+fn describing(order: &Order) -> String {
+    let (id, template) = (order.id, order.template.trim());
+    format!(
+        "## PR 说明\n\n交的时候在 pull 里写一份 PR 说明，照下面的模板。只写真的做过的，模板里的提示不要留着。\
+         用不上的部分照模板说的办，模板没说就写无。\n\n\
+         - 标题写在 title 里。模板或者项目自己的说明定了格式，就照它写。没定就不用写，会用订单的标题。\n\
+         - 说明里单独写一行「Closes {id}」，把 Issue 关联上。放在模板允许的地方，漏了会加在最后。\n\
+         - 项目自己有检查 PR 标题和说明的命令，交之前先跑通。\n\n{template}"
+    )
+}
+
+const REDESCRIBE: &str = "## PR 说明\n\nPR 已经有标题和说明了。这次做完，里面有哪句不对了，或者少了这次的证据和记录，\
+                          就在 title 和 pull 里交完整的新的。都还对，就不用写。";
 
 const NOTE: &str = "交结论时的说明会直接显示在看板的卡片上，给没看过过程的人看。第一句说结果，后面再说要他留意什么。\
                     不提工具名、节点名、第几次和执行编号，也不复述任务单。\n\n\

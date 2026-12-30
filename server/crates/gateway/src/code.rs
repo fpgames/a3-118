@@ -27,6 +27,7 @@ type Fetch = dyn Fn(CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> +
 #[derive(Clone)]
 pub struct CodeSource {
     pub name: String,
+    pub page: String,
     pub fetch: Arc<Fetch>,
     pub take: Arc<Take>,
 }

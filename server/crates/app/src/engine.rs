@@ -502,7 +502,8 @@ impl Engine {
                 delivery.used =
                     delivery.used.filter(|used| used.len() <= 200 && self.screen([&**used]).is_ok());
                 let checks = delivery.checks.iter().flat_map(|check| [&check.what, &check.note]);
-                let texts = [&delivery.note].into_iter().chain(&delivery.description).chain(checks);
+                let about = delivery.title.iter().chain(&delivery.description);
+                let texts = [&delivery.note].into_iter().chain(about).chain(checks);
                 self.screen(texts.map(String::as_str))?;
                 Outcome::Delivered(delivery)
             }

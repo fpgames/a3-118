@@ -276,16 +276,29 @@ async fn an_order_goes_back_once_and_everything_is_read_back_with_or_without_the
     let (github, database) = (workshop().await, Database::new().await);
     let server = Server::with(&github, &database).await;
     let machine = server.acting(|work| {
-        let first = attempt_of(work) && work.get("team") == Some(&json!(true));
-        vec![if first {
-            delivered(work, "rejected", "灯杆歪了")
-        } else {
-            delivered(work, "passed", "做好了")
-        }]
+        let (first, team) = (attempt_of(work), work.get("team") == Some(&json!(true)));
+        let verdict = if first && team { "rejected" } else { "passed" };
+        let mut body = delivered(work, verdict, if first && team { "灯杆歪了" } else { "做好了" });
+        if !team {
+            let (title, pull) = if first {
+                ("[功能] 一盏灯", "## 做了什么\n\n歪的灯\n\nCloses #1\n\n## 记录\n\n一")
+            } else {
+                ("[功能] 一盏直的灯", "## 做了什么\n\n一盏灯\n\nCloses #1\n\n## 记录\n\n一 二")
+            };
+            body.as_object_mut()
+                .unwrap()
+                .extend([("title".to_owned(), title.into()), ("pull".to_owned(), pull.into())]);
+        }
+        vec![body]
     });
     let number = server.place("review").await;
     let done = server.ready(number).await;
     check_finished(&github, number, 4);
+    let pull = only(github.pulls());
+    assert_eq!(text(&pull, "title"), "[功能] 一盏直的灯");
+    let body = text(&pull, "body");
+    let (body, _) = body.split_once("\n\n<!--").unwrap();
+    assert!(body.ends_with("## 记录\n\n一 二") && !body.contains("歪的灯"), "{body}");
     let steps: Vec<_> = done.attempts.iter().map(|attempt| (attempt.step.as_str(), attempt.number)).collect();
     assert_eq!(steps, [("do", 1), ("check", 1), ("do", 2), ("check", 2)]);
     let issue = text(&only(github.issues()), "body");
@@ -516,6 +529,7 @@ async fn private_things_never_reach_github() {
         vec![
             with("note", json!(leak)),
             with("pull", json!(leak)),
+            with("title", json!(leak)),
             with("checks", json!([{ "what": leak, "verdict": "passed" }])),
             with("pull", Value::Null),
             json!({ "kind": "answered", "session": "s-main", "answer": "好了" }),
@@ -526,7 +540,10 @@ async fn private_things_never_reach_github() {
     let number = server.place("one").await;
     server.ready(number).await;
     let codes: Vec<_> = machine.replies().iter().map(|reply| text(reply, "code")).collect();
-    assert_eq!(codes, ["not_public", "not_public", "not_public", "not_ready", "not_ready", "not_ready", ""]);
+    assert_eq!(
+        codes,
+        ["not_public", "not_public", "not_public", "not_public", "not_ready", "not_ready", "not_ready", ""]
+    );
     check_finished(&github, number, 1);
     let bodies = github.pulls().into_iter().chain(github.issues()).map(|entry| text(&entry, "body"));
     let written = bodies.chain(github.comments(number)).collect::<String>();

@@ -79,6 +79,7 @@ fn says(verdict: Verdict, by: &str, note: &str) -> Outcome {
         verdict,
         note: note.to_owned(),
         checks: vec![],
+        title: None,
         description,
         used: None,
     })
@@ -328,6 +329,40 @@ fn a_person_is_asked_only_where_the_pipeline_says() {
 }
 
 #[test]
+fn the_pull_request_is_named_and_described_again_whenever_the_work_changed() {
+    let mut shop = Shop::new("review");
+    let first = shop.sent.last().unwrap().text.clone();
+    for part in ["标题写在 title 里", "单独写一行「Closes #12」", "交之前先跑通", "## 做了什么"]
+    {
+        assert!(first.contains(part), "{part}");
+    }
+    let Outcome::Delivered(good) = says(Verdict::Passed, "main", "好了") else { panic!() };
+    let named = |title: &str, description: Option<&str>| {
+        Outcome::Delivered(Delivery {
+            title: Some(title.to_owned()),
+            description: description.map(ToOwned::to_owned),
+            ..good.clone()
+        })
+    };
+    let written = |shop: &Shop| match shop.writes.last() {
+        Some(Write::Attempt { title, description, .. }) => (title.clone(), description.clone()),
+        other => panic!("{other:?}"),
+    };
+    shop.delivers(named("[功能] 会亮的灯", Some("## 做了什么\n一盏灯"))).unwrap();
+    let expected = (Some("[功能] 会亮的灯".to_owned()), Some("## 做了什么\n一盏灯".to_owned()));
+    assert_eq!(written(&shop), expected);
+    shop.writes_down();
+    shop.delivers(says(Verdict::Rejected, "worker", "不够亮")).unwrap();
+    assert_eq!(written(&shop), (None, None), "上一次的不再写一遍");
+    shop.writes_down();
+
+    let again = shop.sent.last().unwrap().text.clone();
+    assert!(again.contains("交完整的新的") && !again.contains("## 做了什么"), "{again}");
+    shop.delivers(named("[功能] 更亮的灯", None)).unwrap();
+    assert_eq!(written(&shop), (Some("[功能] 更亮的灯".to_owned()), None));
+}
+
+#[test]
 fn who_may_deliver_what_is_checked() {
     let mut shop = Shop::new("review");
     let answered = Outcome::Answered { session: session("main"), answer: "好了".to_owned() };
@@ -337,6 +372,10 @@ fn who_may_deliver_what_is_checked() {
     let Outcome::Delivered(good) = says(Verdict::Passed, "main", "好了") else { panic!() };
     let bare = Delivery { description: None, ..good.clone() };
     assert_eq!(shop.delivers(Outcome::Delivered(bare)), Err(Refusal::NoDescription));
+    for title in [" ".to_owned(), "一行\n两行".to_owned(), "长".repeat(201)] {
+        let odd = Delivery { title: Some(title), ..good.clone() };
+        assert_eq!(shop.delivers(Outcome::Delivered(odd)), Err(Refusal::BadTitle));
+    }
     let check = Check { what: String::new(), verdict: Checked::Passed, note: String::new() };
     let vague = Delivery { checks: vec![check], ..good };
     assert_eq!(shop.delivers(Outcome::Delivered(vague)), Err(Refusal::BadChecks));
