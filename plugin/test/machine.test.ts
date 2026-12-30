@@ -26,6 +26,7 @@ class FakeLink implements Link {
   delivery: Delivery = { kind: "taken" };
 
   readonly state = (): LinkState => this.current;
+  readonly ready = (): Promise<boolean> => Promise.resolve(true);
   readonly answerLimitBytes = (): number => 1_000;
   next = (waitMs: number): Promise<Heard> => {
     this.waits.push(waitMs);

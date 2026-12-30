@@ -11,7 +11,7 @@ import {
   type Work,
 } from "../generated/protocol.ts";
 import type { Saved } from "../cindy/cindy.ts";
-import type { Answer, Delivery, Link } from "../link/link.ts";
+import { AWAY, type Answer, type Delivery, type Link } from "../link/link.ts";
 import type { Inspected, Waited } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
@@ -157,7 +157,7 @@ function received(delivery: Delivery): ToolReply {
     case "taken":
       return { ok: true, result: { done: true, note: "工厂收到了，这个节点交完了" } };
     case "later":
-      return { ok: false, message: "现在连不上工厂，过一会儿用同样的内容再交一次" };
+      return { ok: false, message: AWAY };
     case "incomplete":
     case "refused":
       return { ok: false, message: delivery.reason };
@@ -166,6 +166,7 @@ function received(delivery: Delivery): ToolReply {
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
   const { link, session, save, push, inspect, wait, settled, alive } = needs;
+  if (tool !== "not_yet" && !(await link.ready())) return { ok: false, message: AWAY };
   switch (tool) {
     case "hand_in": {
       const asked = HandIn.safeParse(args);

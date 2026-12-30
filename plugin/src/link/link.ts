@@ -41,6 +41,7 @@ export type Answer<T> =
 
 export interface Link {
   readonly state: () => LinkState;
+  readonly ready: () => Promise<boolean>;
   readonly answerLimitBytes: () => number;
   readonly next: (waitMs: number) => Promise<Heard>;
   readonly submit: (run: string, result: RunResult) => Promise<Delivery>;
@@ -70,7 +71,11 @@ interface Line {
   readonly heardAtMs: number;
 }
 
-const OFFLINE = { ok: false, reason: "现在连不上 Server，过一会儿再试" } as const;
+export const AWAY =
+  "现在连不上工厂的 Server，多半是在更新，一两分钟就好。东西没有丢，这不算做不了。先等一分钟，再把这一步原样来一次；连上以后，从没做成的那一步接着做";
+const OFFLINE = { ok: false, reason: AWAY } as const;
+const STOPPING = "stopping";
+const PATIENCE_MS = 25_000;
 const SILENCE_MS = 45_000;
 const NAP_MS = 2_000;
 const FIRST_RETRY_MS = 1_000;
@@ -178,14 +183,25 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
   };
 
   const understood = <T extends z.ZodType>(reply: Reply, shape: T): Answer<z.infer<T>> => {
-    if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
+    if (reply.kind === "unreachable") return OFFLINE;
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
     const failure = Complaint.safeParse(json(reply.body));
+    if (failure.success ? failure.data.code === STOPPING : reply.status >= 500) return OFFLINE;
     return { ok: false, reason: failure.success ? failure.data.message : `Server 回了 ${reply.status}` };
   };
 
+  const isOnline = (): boolean => state.kind === "online";
+
   return {
     state: () => state,
+    ready: async () => {
+      const untilMs = nowMs() + PATIENCE_MS;
+      while (!isOnline() && nowMs() < untilMs) {
+        retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
+        await sleep(NAP_MS);
+      }
+      return isOnline();
+    },
     answerLimitBytes: () => answerLimitBytes,
     next: async (waitMs) => {
       const server = await cindy.server();

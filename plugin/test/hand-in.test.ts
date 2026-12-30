@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Code, HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
 import type { Saved } from "../src/cindy/cindy.ts";
-import type { Answer, Delivery, Link } from "../src/link/link.ts";
+import { AWAY, type Answer, type Delivery, type Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
 import type { Inspected, Waited } from "../src/roles/machine.ts";
 
@@ -15,6 +15,7 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
   const unused = () => Promise.reject(new Error("这里用不到"));
   return {
     state: () => ({ kind: "unset" }),
+    ready: () => Promise.resolve(true),
     answerLimitBytes: () => 0,
     next: unused,
     submit: unused,
@@ -221,4 +222,17 @@ test("把代码包交给工厂，不收就把原因原样告诉会话", async ()
   expect(await use(link, "push_code", args)).toEqual({ ok: false, message: "src/a.rs 第 3 行有密钥" });
   expect(JSON.stringify(await use(link, "push_code", { run: "r1" }))).toContain("没有收到代码包");
   expect(asked).toHaveLength(1);
+});
+
+test("连不上 Server 时什么都不交，说清楚这不算做不了", async () => {
+  const link: Link = { ...linkWith(down, down), ready: () => Promise.resolve(false) };
+  const run = "r1";
+  const calls = [
+    ["push_code", { run, dir_deposit: { token: "t" } }],
+    ["deliver", { run, verdict: "blocked", note: "推不上去" }],
+    ["hand_in", { run, files: [FILE] }],
+    ["get_files", { run }],
+  ] as const;
+  for (const [tool, args] of calls) expect(await use(link, tool, args)).toEqual({ ok: false, message: AWAY });
+  expect(await use(link, "not_yet", { run })).toMatchObject({ ok: true });
 });

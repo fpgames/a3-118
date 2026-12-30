@@ -25,7 +25,8 @@ function start(): void {
   docker(["rm", "-f", NAME]);
   const made = docker([
     ...["run", "-d", "--name", NAME, "-p", `127.0.0.1:${PORT}:5432`, "-e", `POSTGRES_PASSWORD=${PASSWORD}`],
-    ...["--tmpfs", "/var/lib/postgresql/data", "postgres:17-alpine", "-c", "max_connections=300"],
+    ...["--shm-size", "1g", "--tmpfs", "/var/lib/postgresql/data"],
+    ...["postgres:17-alpine", "-c", "max_connections=300"],
   ]);
   if (made.status !== 0) throw new Error(`测试用的 Postgres 起不来：${made.stderr}`);
   for (let count = 0; count < TRIES && !ready(); count += 1) pause();

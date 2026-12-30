@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 import type { Heard, Opened, Reply } from "../src/cindy/cindy.ts";
-import { createLink, type Link, type LinkState } from "../src/link/link.ts";
+import { AWAY, createLink, type Link, type LinkState } from "../src/link/link.ts";
 
 const SERVER = "a3-118.example.com";
 const GIVEN = { run: "r1", text: "你好", delivers: true, team: false };
@@ -15,9 +15,11 @@ let coming: (Heard | string)[];
 let calls: string[];
 let states: LinkState[];
 let link: Link;
+let nap: () => Promise<void>;
 
 beforeEach(() => {
   now = 0;
+  nap = () => Promise.resolve();
   server = SERVER;
   opened = { kind: "open", connection: "c1" };
   reply = { kind: "replied", status: 200, body: '{"receipt":"applied"}' };
@@ -30,7 +32,7 @@ beforeEach(() => {
     nowMs: () => now,
     sleep: (ms) => {
       now += ms;
-      return Promise.resolve();
+      return nap();
     },
     report: (state) => states.push(state),
     cindy: {
@@ -186,8 +188,8 @@ test("报文件和核对：说得清为什么不行", async () => {
     body: JSON.stringify({ code: "storage_failed", message: "连不上产物存储" }),
   };
   expect(await link.check("r1")).toEqual({ ok: false, reason: "连不上产物存储" });
-  reply = { kind: "replied", status: 504, body: "<html>" };
-  expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 504" });
+  reply = { kind: "replied", status: 418, body: "<html>" };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 418" });
 });
 
 test("报到时知道哪些还没做完，之后听得到哪些不用做了", async () => {
@@ -252,4 +254,48 @@ test("报到时告诉项目从哪里拉，拉好了说一声", async () => {
   });
   expect(await link.prepared({ kind: "ready" })).toBe(true);
   expect(calls.at(-1)).toContain(`https://${SERVER}/v1/project`);
+});
+
+test("断线时先替会话等着，连上就接着做，等太久才说连不上", async () => {
+  coming.push(HELLO);
+  await link.next(0);
+  expect(await link.ready()).toBe(true);
+  expect(now).toBe(0);
+
+  opened = { kind: "unreachable", reason: "没开" };
+  coming.push({ kind: "lost", reason: "断了" });
+  await link.next(0);
+  expect(last()).toMatchObject({ kind: "offline" });
+  expect(await link.ready()).toBe(false);
+  expect(now).toBeGreaterThanOrEqual(25_000);
+  expect(now).toBeLessThan(30_000);
+
+  const failed = () => calls.filter((call) => call.startsWith("打开")).length;
+  while (failed() < 9) await link.next(0);
+  opened = { kind: "open", connection: "c2" };
+  coming.push(HELLO);
+  let busy = false;
+  nap = async () => {
+    if (busy) return;
+    busy = true;
+    await link.next(0);
+    busy = false;
+  };
+  const from = now;
+  expect(await link.ready()).toBe(true);
+  expect(now - from).toBeLessThan(10_000);
+});
+
+test("Server 正在关掉或者还没起来，都算连不上，不当成拒绝", async () => {
+  coming.push(HELLO);
+  await link.next(0);
+  const away = { ok: false, reason: AWAY };
+  reply = { kind: "replied", status: 502, body: "<html>502</html>" };
+  expect(await link.check("r1")).toEqual(away);
+  reply = { kind: "replied", status: 503, body: JSON.stringify({ code: "stopping", message: "正在关" }) };
+  expect(await link.check("r1")).toEqual(away);
+  reply = { kind: "unreachable", reason: "超时" };
+  expect(await link.check("r1")).toEqual(away);
+  reply = { kind: "replied", status: 403, body: "<html>403</html>" };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 403" });
 });
