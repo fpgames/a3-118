@@ -667,7 +667,8 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     let admit = |number: &str| format!("/v1/knocks/{number}");
     let named = |name: &str| json!({ "machine": name });
 
-    for bad in ["short", &machine_token(), &admin_token(), &format!("a3k_{}", "z".repeat(64))] {
+    let (odd, brief) = (format!("a3k_{}", "z".repeat(64)), format!("a3k_{}", "a".repeat(63)));
+    for bad in ["short", &machine_token(), &admin_token(), &odd, &brief] {
         assert_eq!(knock(bad).await.0, StatusCode::UNAUTHORIZED, "{bad}");
     }
     assert_eq!(waiting().await, json!([]));
