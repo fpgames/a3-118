@@ -10,7 +10,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction, migrate::Migrator};
 use tokio::time::sleep;
 use tracing::{error, warn};
 
-static MIGRATIONS: Migrator = sqlx::migrate!();
+static MIGRATIONS: Migrator = Migrator { ignore_missing: true, ..sqlx::migrate!() };
 
 const LOCK: i64 = 3118;
 const RUNS_LOADED: i64 = 2_000;
