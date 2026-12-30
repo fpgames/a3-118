@@ -60,7 +60,11 @@ const Connections = z.array(
 );
 const Stream = z.object({ ok: z.literal(true), status: z.number(), connectionId: z.string().optional() });
 const About = z.object({ context: z.object({ region: z.string() }) });
-const Standing = z.object({ phase: z.string(), current_action_summary: z.string().nullish() });
+const Standing = z.object({
+  phase: z.string(),
+  active: z.boolean().optional(),
+  current_action_summary: z.string().nullish(),
+});
 const OnDisk = z.object({
   ok: z.literal(true),
   status: z.number(),
@@ -286,6 +290,10 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
         runtime: runtime(worker.agent_kind, worker.providerId ?? "", worker.model),
         broken: worker.status === "error",
       }));
+    },
+    isBusy: async (session) => {
+      const about = { session_id: session };
+      return (await helper(raw, "get_session_runtime", about, Standing, "看会话忙不忙")).active === true;
     },
     prompt: async (session) => {
       const { workers } = await ask(raw.tasks.getTeam, { taskId: session }, Team, "看协同");

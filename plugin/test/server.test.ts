@@ -159,7 +159,7 @@ function plug(cindy: FakeCindy, token = MAC) {
     sleep,
     report: (state) => states.push(state),
   });
-  const machine = createMachine({ cindy, link, nowMs: () => Date.now(), sleep: () => Promise.resolve() });
+  const machine = createMachine({ cindy, link, nowMs: () => Date.now() });
   const until = async (ready: () => boolean | Promise<boolean>): Promise<void> => {
     const deadline = Date.now() + 8_000;
     while (!(await ready())) {

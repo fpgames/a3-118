@@ -69,6 +69,7 @@ type Sessions = Pick<
   | "runtimeOf"
   | "workers"
   | "prompt"
+  | "isBusy"
   | "send"
   | "getRun"
   | "cancel"
@@ -91,6 +92,7 @@ export class FakeCindy implements Sessions {
   team: Worker[] = [];
   held: Prompt | undefined;
   blind = false;
+  busy = false;
   liked: Preferences = { favorites: [], recents: [] };
 
   readonly models = (device?: string): Promise<Listing> =>
@@ -102,6 +104,8 @@ export class FakeCindy implements Sessions {
     this.answer(() => this.runtimes.get(session) ?? { engine: "pi", provider: "team", model: "usual" });
 
   readonly workers = (): Promise<readonly Worker[]> => this.answer(() => this.team);
+
+  readonly isBusy = (): Promise<boolean> => Promise.resolve(this.busy);
 
   readonly prompt = (): Promise<Prompt | undefined> =>
     this.blind ? Promise.reject(new CindyError("REFUSED", "看不了", false)) : Promise.resolve(this.held);

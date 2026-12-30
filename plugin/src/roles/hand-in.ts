@@ -54,7 +54,7 @@ const WHERE =
 
 const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
   still:
-    "你的命令没返回，是在等人点确认，工厂已经叫人了。这不算做不了，不要换做法，也不要结束。接着等那条命令，还没动静就原样再交一次，这里会替你等着",
+    "你的命令没返回，是在等人点确认，工厂已经叫人了。工作区没有坏，这不算做不了。不要结束，也不要另开命令：接着等那条命令返回，每次等久一点，等到有结果再往下做",
   gone: "那张确认卡片没了，看那条命令的结果。成了就接着做。超时了是还没人来得及点，把同一条命令再跑一次，不算做不了。明说不允许，又没有别的办法，再交做不了",
 };
 
@@ -97,6 +97,10 @@ export function lacking(run: string, reason: string): string {
 
 export function nudge(run: string): string {
   return `${run} 还没有交结论。做完了就调用 A3-118 插件的 deliver。做不了也要交，verdict 写 blocked，说明缺什么。还在做，或者在等协同，就调用 not_yet，run 填 ${run}。`;
+}
+
+export function resume(run: string): string {
+  return `${run} 还没做完。你刚才有条命令在等人点确认，还没点你就停下了，工作区没有坏。成了就接着做，没成就把同一条命令再跑一次，让确认卡片重新弹出来，然后一直等它返回，不要自己结束。做完调用 A3-118 插件的 deliver。`;
 }
 
 function upload({ upload }: Ticket): string {

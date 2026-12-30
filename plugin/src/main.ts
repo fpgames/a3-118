@@ -28,7 +28,7 @@ const nowMs = (): number => Date.now();
 
 const host = realCindy(cindy, (path, init) => fetch(path, init));
 const link = createLink({ version: VERSION, cindy: host, nowMs, sleep, report: tell });
-const machine = createMachine({ cindy: host, link, nowMs, sleep });
+const machine = createMachine({ cindy: host, link, nowMs });
 
 channel.onmessage = ({ data }: MessageEvent<unknown>) => {
   const message = Message.safeParse(data);
