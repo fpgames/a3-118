@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
-import { choices, pipelines } from "../model/order.ts";
+import { choices, pipelines, repo } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
 import { GitHubMark } from "../parts/github.tsx";
 import { go, usePath } from "../parts/hooks.ts";
@@ -46,6 +46,21 @@ function Wordmark() {
     <span class="logo">
       A3<i>-</i>118
     </span>
+  );
+}
+
+function RepoLink({ url }: { readonly url: string }) {
+  const found = repo(url);
+  if (!found) return null;
+  const { owner, name } = found;
+  return (
+    <a class="repo" href={url} target="_blank" rel="noreferrer" title={`在 GitHub 打开 ${owner}/${name}`}>
+      <GitHubMark />
+      <span>
+        <i>{owner}/</i>
+        {name}
+      </span>
+    </a>
   );
 }
 
@@ -106,6 +121,7 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
             }}
           />
         )}
+        <RepoLink url={view.shop.repo_url} />
         <span class="who">
           <span class={`lamp ${view.live ? "" : "off"}`} title={view.live ? "实时" : "断开了，正在重连"} />
           {view.me.login}

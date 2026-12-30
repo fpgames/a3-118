@@ -10,6 +10,7 @@ import {
   gist,
   lanes,
   pipelines,
+  repo,
   size,
   status,
   tell,
@@ -59,6 +60,16 @@ describe("卡片放在哪条泳道", () => {
     const merged = Array.from({ length: 9 }, (_, index) => order(index + 2, { state: { kind: "merged" } }));
     const done = lanes(PIPELINE, [ready, ...merged]).at(-1);
     expect(done?.orders.map(({ number }) => number)).toEqual([1, 10, 9, 8, 7, 6, 5]);
+  });
+});
+
+describe("工作仓库", () => {
+  test.each([
+    ["https://github.com/someone/game", { owner: "someone", name: "game" }],
+    ["https://git.example.com/team/web/", { owner: "team", name: "web" }],
+    ["", undefined],
+  ])("%s", (url, expected) => {
+    expect(repo(url)).toEqual(expected);
   });
 });
 

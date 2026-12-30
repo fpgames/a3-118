@@ -276,6 +276,35 @@ dialog .options {
   margin-top: 12px;
   box-shadow: none;
 }
+.repo {
+  flex: 0 1000 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 22px;
+  height: 44px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.repo .mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+.repo span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repo i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--spark);
+}
+.repo:hover,
+.repo:hover i {
+  color: var(--primary);
+}
 .who {
   margin-left: auto;
   display: flex;
@@ -1035,12 +1064,24 @@ textarea::placeholder {
 }
 
 @media (max-width: 1180px) {
+  .top {
+    gap: 20px;
+  }
+  .repo i {
+    display: none;
+  }
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
   .two {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .home .logo {
+    display: none;
   }
 }
 
@@ -1061,9 +1102,14 @@ textarea::placeholder {
     width: 38px;
     height: 38px;
   }
-  .home .logo {
-    font-size: 27px;
-    line-height: 38px;
+  .repo {
+    flex: 1;
+    gap: 7px;
+    font-size: 15px;
+  }
+  .repo .mark {
+    width: 19px;
+    height: 19px;
   }
   .top .picker {
     order: 3;

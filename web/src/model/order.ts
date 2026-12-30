@@ -172,6 +172,16 @@ export function pipelines(
   return [...all.values()];
 }
 
+export interface Repo {
+  readonly owner: string;
+  readonly name: string;
+}
+
+export function repo(url: string): Repo | undefined {
+  const [name, owner] = url.replace(/\/+$/u, "").split("/").toReversed();
+  return name && owner ? { owner, name } : undefined;
+}
+
 export function choices(all: readonly PipelineView[], orders: readonly OrderView[]): readonly Choice[] {
   return all.map(({ id, name, when, steps }) => {
     const ours = orders.filter((order) => order.pipeline.id === id);
