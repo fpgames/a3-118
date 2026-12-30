@@ -3,17 +3,18 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, App, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine, Event,
-    Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind, Offer,
-    Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt, PromptKind, Pull,
-    PullState, Receipt, Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict, Work,
-    Write,
+    Action, App, Check, Checked, Code, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine,
+    Event, Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind,
+    Offer, Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt, PromptKind,
+    Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict,
+    Work, Write,
 };
 use proptest::prelude::*;
 
 const MINUTE_MS: u64 = 60_000;
 const PIPELINES: &str = r#"{"pipelines":{
     "one":{"steps":[{"id":"do","output":["image"]}]},
+    "write":{"steps":[{"id":"do","output":["code"]}]},
     "review":{"maxBack":2,"steps":[{"id":"do"},{"id":"check","name":"检查","team":true,"back":"do"}]},
     "poster":{"steps":[{"id":"sketch"},{"id":"pick","name":"你挑一张","human":true,"back":"sketch"},{"id":"paint"}]},
     "strict":{"steps":[{"id":"do"},{"id":"check"}]}}}"#;
@@ -222,6 +223,8 @@ fn an_order_walks_every_step_and_one_main_session_does_it_all() {
             && second.text.contains("「do」第 1 次，通过：好了")
     );
     assert!(!second.text.contains("## PR 说明"));
+    let arranged = second.text.split("# 任务单").next().unwrap();
+    assert!(!arranged.contains('你'), "两个会话都会看到这段话，说「你」分不清是谁：{arranged}");
     shop.passes("worker");
     assert_eq!(shop.writes.last(), Some(&Write::Ready { order: OrderId(12), pull: 13 }));
     shop.does(Event::Readied { order: OrderId(12) });
@@ -604,6 +607,7 @@ fn attempt(name: &str, number: usize, verdict: Verdict, back: Option<&str>) -> a
         files: vec![],
         at_ms: 5,
         used: None,
+        code: None,
     }
 }
 
@@ -1060,4 +1064,31 @@ fn only_the_machine_doing_the_work_can_say_its_session_asks() {
     assert_eq!(shop.at(), "在做 do");
     let late = shop.tries(Event::Prompted { run, machine: mac(), prompt });
     assert_eq!(late, Ok(Receipt::AlreadyDone), "上一次执行的卡片不算这一次的");
+}
+
+#[test]
+fn code_is_pushed_only_by_the_main_session_of_a_step_that_asks_for_it() {
+    let mut shop = Shop::new("one");
+    let run = shop.sent[0].run.clone();
+    let by =
+        |shop: &Shop, machine: MachineId, who: &str| shop.factory.may_push(&run, &machine, &session(who));
+    assert_eq!(by(&shop, mac(), "main"), Err(Refusal::NoCodeHere));
+
+    shop = Shop::new("write");
+    let run = shop.sent[0].run.clone();
+    let by =
+        |shop: &Shop, machine: MachineId, who: &str| shop.factory.may_push(&run, &machine, &session(who));
+    assert_eq!(by(&shop, mac(), "main"), Ok(OrderId(12)));
+    assert_eq!(by(&shop, mac(), "worker"), Err(Refusal::OnlyByMain));
+    assert_eq!(by(&shop, win(), "main"), Err(Refusal::NotYours(run.clone())));
+
+    let code = Code { commit: "a1".to_owned(), commits: 2, files: 3, added: 40, removed: 5 };
+    let pushed = |code: &Code| Event::Pushed { run: run.clone(), machine: mac(), code: code.clone() };
+    shop.does(pushed(&code));
+    assert_eq!(shop.tries(pushed(&code)), Ok(Receipt::AlreadyDone));
+    assert!(matches!(shop.news.last(), Some(NewsKind::Pushed { commits: 2, files: 3, .. })));
+    assert_eq!(shop.factory.run(&run).unwrap().missing(), []);
+    shop.command(1, Command::Cancel).unwrap();
+    assert_eq!(by(&shop, mac(), "main"), Err(Refusal::AlreadyFinished(run.clone())));
+    assert_eq!(shop.tries(pushed(&Code { commits: 3, ..code })), Err(Refusal::AlreadyFinished(run.clone())));
 }

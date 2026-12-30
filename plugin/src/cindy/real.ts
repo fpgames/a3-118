@@ -232,6 +232,14 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       if (!file) return { kind: "failed", reason: `存储回了 ${status}` };
       return { kind: "saved", name: file.file_name, bytes: file.bytes };
     },
+    uploadFile: async (callId, { url, ticket, field, about }) => {
+      const uploadDir = { token: ticket, fields: about, fileField: field };
+      const answer = await raw.fetch({ url, callId, method: "POST", uploadDir, timeoutMs: SAVE_TIMEOUT_MS });
+      const trouble = Trouble.safeParse(answer);
+      if (trouble.success) return { kind: "unreachable", reason: trouble.data.message };
+      const reply = understand(Text, answer, "传代码");
+      return { kind: "replied", status: reply.status, body: reply.body };
+    },
     models: async (device) => {
       const query = device === undefined ? "" : `?agent_device_id=${encodeURIComponent(device)}`;
       return listing(await inTime(look(sameOrigin, `/agent-models${query}`)));

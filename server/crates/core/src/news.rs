@@ -22,6 +22,7 @@ pub enum NewsKind {
     Asking { step: StepId },
     Prompted { step: StepId, what: PromptKind },
     Answered { step: StepId },
+    Pushed { step: StepId, commits: u32, files: u32 },
     Stopped { reason: String },
     Commanded { by: Person, command: CommandKind, step: Option<StepId>, note: String },
     Finished,

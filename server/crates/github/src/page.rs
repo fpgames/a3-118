@@ -1,4 +1,4 @@
-use a3_core::{Attempt, Check, Checked, Edit, File, OrderId, Person, Placing, StepKind, Verdict};
+use a3_core::{Attempt, Check, Checked, Code, Edit, File, OrderId, Person, Placing, StepKind, Verdict};
 use regex::Regex;
 use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -77,6 +77,12 @@ pub(crate) fn attempt(attempt: &Attempt, step: &str, back: Option<&str>) -> Stri
         });
         parts.push(table("| 查了什么 | 结论 | 说明 |\n|---|---|---|", rows));
     }
+    if let Some(Code { commit, commits, files, added, removed }) = &attempt.code {
+        let short = commit.get(..7).unwrap_or(commit);
+        parts.push(format!(
+            "代码推到了 {short}：{commits} 个提交，改了 {files} 个文件，加 {added} 行，减 {removed} 行。"
+        ));
+    }
     if !attempt.files.is_empty() {
         let rows = attempt.files.iter().map(|File { offer, .. }| {
             format!("| {} | {} | `{}` |", cell(offer.name.as_str()), size(offer.bytes), offer.md5)
@@ -111,6 +117,7 @@ pub(crate) fn log_line(attempt: &Attempt) -> String {
         "note": attempt.note,
         "files": attempt.files.len(),
         "model": attempt.used,
+        "commit": attempt.code.as_ref().map(|code| &code.commit),
     });
     format!("{line}\n")
 }
@@ -129,7 +136,7 @@ pub(crate) fn read_moment(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use a3_core::{
-        Attempt, Check, Checked, File, FileName, Md5, Offer, OrderId, Person, RunId, StepId, Verdict,
+        Attempt, Check, Checked, Code, File, FileName, Md5, Offer, OrderId, Person, RunId, StepId, Verdict,
     };
 
     use super::{attempt, finished, log_line, moment, read_moment, size};
@@ -154,6 +161,13 @@ mod tests {
             files: vec![File { number: 1, offer, stored: true }],
             at_ms: 1_700_000_000_000,
             used: Some("GPT-6 Luna".to_owned()),
+            code: Some(Code {
+                commit: "0123456789abcdef".to_owned(),
+                commits: 2,
+                files: 3,
+                added: 40,
+                removed: 5,
+            }),
         }
     }
 
@@ -179,6 +193,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("| 亮不亮 | 没测 | 没有灯泡 下次再看 |"), "{text}");
+        assert!(text.contains("推到了 0123456：2 个提交，改了 3 个文件，加 40 行，减 5 行"), "{text}");
         assert!(text.contains("| 灯\\|正面.png | 1.5 MB | `d41d8cd98f00b204e9800998ecf8427e` |"), "{text}");
         let by = Attempt { by: Some(Person::parse("someone").unwrap()), ..lamp() };
         assert!(attempt(&by, "检查", Some("做")).starts_with("**someone 看了「检查」：没通过，退回「做」**"));

@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { Cindy } from "../cindy/cindy.ts";
+import type { Cindy, Reply } from "../cindy/cindy.ts";
 import {
+  Code,
   Dropped,
   HandedIn,
   Hello,
@@ -40,6 +41,7 @@ export type Answer<T> =
 
 export interface Link {
   readonly state: () => LinkState;
+  readonly ready: () => Promise<boolean>;
   readonly answerLimitBytes: () => number;
   readonly next: (waitMs: number) => Promise<Heard>;
   readonly submit: (run: string, result: RunResult) => Promise<Delivery>;
@@ -48,6 +50,7 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
+  readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Code>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (state: ProjectState) => Promise<boolean>;
 }
@@ -68,6 +71,11 @@ interface Line {
   readonly heardAtMs: number;
 }
 
+export const AWAY =
+  "现在连不上工厂的 Server，多半是在更新，一两分钟就好。东西没有丢，这不算做不了。先等一分钟，再把这一步原样来一次；连上以后，从没做成的那一步接着做";
+const OFFLINE = { ok: false, reason: AWAY } as const;
+const STOPPING = "stopping";
+const PATIENCE_MS = 25_000;
 const SILENCE_MS = 45_000;
 const NAP_MS = 2_000;
 const FIRST_RETRY_MS = 1_000;
@@ -170,16 +178,30 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     body: unknown,
     shape: T,
   ): Promise<Answer<z.infer<T>>> => {
-    if (state.kind !== "online") return { ok: false, reason: "现在连不上 Server，过一会儿再试" };
-    const reply = await cindy.post(`https://${state.server}/v1/${path}`, JSON.stringify(body));
-    if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
+    if (state.kind !== "online") return OFFLINE;
+    return understood(await cindy.post(`https://${state.server}/v1/${path}`, JSON.stringify(body)), shape);
+  };
+
+  const understood = <T extends z.ZodType>(reply: Reply, shape: T): Answer<z.infer<T>> => {
+    if (reply.kind === "unreachable") return OFFLINE;
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
     const failure = Complaint.safeParse(json(reply.body));
+    if (failure.success ? failure.data.code === STOPPING : reply.status >= 500) return OFFLINE;
     return { ok: false, reason: failure.success ? failure.data.message : `Server 回了 ${reply.status}` };
   };
 
+  const isOnline = (): boolean => state.kind === "online";
+
   return {
     state: () => state,
+    ready: async () => {
+      const untilMs = nowMs() + PATIENCE_MS;
+      while (!isOnline() && nowMs() < untilMs) {
+        retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
+        await sleep(NAP_MS);
+      }
+      return isOnline();
+    },
     answerLimitBytes: () => answerLimitBytes,
     next: async (waitMs) => {
       const server = await cindy.server();
@@ -228,6 +250,10 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
     inputs: (run) => ask(`runs/${encodeURIComponent(run)}/inputs`, {}, Inputs),
     attach: async (run, session) =>
       (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+    code: async (run, send) => {
+      if (state.kind !== "online") return OFFLINE;
+      return understood(await send(`https://${state.server}/v1/runs/${encodeURIComponent(run)}/code`), Code);
+    },
     prompted: async (run, prompt) => {
       const body = prompt === undefined ? {} : { prompt };
       return (await ask(`runs/${encodeURIComponent(run)}/prompt`, body, ResultReply)).ok;

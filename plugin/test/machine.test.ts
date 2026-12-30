@@ -26,6 +26,7 @@ class FakeLink implements Link {
   delivery: Delivery = { kind: "taken" };
 
   readonly state = (): LinkState => this.current;
+  readonly ready = (): Promise<boolean> => Promise.resolve(true);
   readonly answerLimitBytes = (): number => 1_000;
   next = (waitMs: number): Promise<Heard> => {
     this.waits.push(waitMs);
@@ -66,6 +67,7 @@ class FakeLink implements Link {
     const failed = ["failed", "unfit"].includes(result.kind) && this.delivery.kind === "incomplete";
     return Promise.resolve(failed ? { kind: "taken" } : this.delivery);
   };
+  readonly code = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly offer = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly check = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly inputs = (): Promise<never> => Promise.reject(new Error("这里用不到"));

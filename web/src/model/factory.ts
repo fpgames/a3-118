@@ -11,7 +11,7 @@ import { ago } from "./order.ts";
 
 export interface Flaw {
   readonly step?: number;
-  readonly field: "pipeline" | "name" | "skill" | "back" | "place";
+  readonly field: "pipeline" | "name" | "skill" | "back" | "place" | "output";
   readonly text: string;
 }
 
@@ -155,6 +155,8 @@ export function flaws(draft: Draft, saved: readonly SkillText[]): readonly Flaw[
     };
     if (step.name.trim() === "") wrong("name", `${which}没写名字`);
     if (step.human && index === 0) wrong("place", "第 1 步不能停下来等你看，这时还没有东西可看");
+    if (step.team && step.output?.includes("code") === true)
+      wrong("output", `${called}由协同会话做，不能交代码，代码由主会话交`);
     if (typeof step.back === "string" && !backTargets(pipeline, index).some(({ id }) => id === step.back)) {
       const at = pipeline.steps.findIndex(({ id }) => id === step.back);
       const target = pipeline.steps[at];

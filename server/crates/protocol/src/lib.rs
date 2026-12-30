@@ -219,6 +219,7 @@ pub enum FileKind {
     Video,
     Model,
     Document,
+    Code,
     Other,
 }
 
@@ -499,6 +500,15 @@ pub struct Shop {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Code {
+    pub commit: String,
+    pub commits: u32,
+    pub files: u32,
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AttemptView {
     pub step: String,
     pub number: u32,
@@ -516,6 +526,8 @@ pub struct AttemptView {
     pub at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<Code>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -583,6 +595,11 @@ pub enum NewsView {
     },
     Answered {
         step: String,
+    },
+    Pushed {
+        step: String,
+        commits: u32,
+        files: u32,
     },
     Stopped {
         reason: String,
@@ -716,6 +733,7 @@ pub enum ErrorCode {
     Stopping,
     AlreadyFinished,
     BadFile,
+    BadCode,
     UnknownFile,
     MissingFiles,
     NoStorage,
@@ -764,6 +782,7 @@ pub struct Protocol {
     pub file_link: FileLink,
     pub attach: Attach,
     pub prompted: Prompted,
+    pub code: Code,
     pub inputs: Inputs,
     pub place_order: PlaceOrder,
     pub command_order: CommandOrder,

@@ -1,5 +1,14 @@
 {
   "pipelines": {
+    "dev": {
+      "name": "开发",
+      "when": "要改代码",
+      "steps": [
+        { "id": "write", "name": "写代码", "skill": "develop", "output": ["code"] },
+        { "id": "check", "name": "检查", "skill": "check-code", "team": true, "back": "write" },
+        { "id": "accept", "name": "你验收", "human": true, "back": "write" }
+      ]
+    },
     "quick": {
       "name": "一个人做完",
       "when": "小事，不用别人检查",

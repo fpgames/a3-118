@@ -20,6 +20,7 @@ const use = (link: Link, tool: string, args: unknown) =>
       save: () => Promise.reject(new Error("用不到")),
       inspect: () => Promise.resolve({ ok: true }),
       wait: () => Promise.resolve("nobody"),
+      push: () => Promise.reject(new Error("用不到")),
       settled: () => undefined,
       alive: () => undefined,
     },

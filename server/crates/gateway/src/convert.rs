@@ -1,8 +1,8 @@
 use a3_core::{
-    App, Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast,
-    File, FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
-    PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill,
-    Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
+    App, Ask, Attempt, Check, Checked, Code, Command, CommandKind, Config, Delivery, Draft, Engine, Entry,
+    Fast, File, FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome,
+    Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState, SessionId,
+    Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
 };
 use a3_protocol as wire;
 
@@ -251,6 +251,7 @@ fn attempt(attempt: Attempt) -> wire::AttemptView {
         verdict: verdict(attempt.verdict),
         back: attempt.back.map(|back| back.to_string()),
         by: attempt.by.map(|by| by.to_string()),
+        code: attempt.code.map(code),
         note: attempt.note,
         checks: checks.collect(),
         files: attempt.files.iter().map(file).collect(),
@@ -282,6 +283,9 @@ pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
         NewsKind::Prompted { step, what } => {
             wire::NewsView::Prompted { step: text(step), what: prompt_kind(what) }
         }
+        NewsKind::Pushed { step, commits, files } => {
+            wire::NewsView::Pushed { step: text(step), commits, files }
+        }
         NewsKind::Answered { step } => wire::NewsView::Answered { step: text(step) },
         NewsKind::Stopped { reason } => wire::NewsView::Stopped { reason },
         NewsKind::Commanded { by, command, step, note } => {
@@ -294,6 +298,11 @@ pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
     };
     let OrderId(order) = news.order;
     wire::EventView { seq, order, at_ms: news.at_ms, news: kind }
+}
+
+pub(crate) fn code(code: Code) -> wire::Code {
+    let Code { commit, commits, files, added, removed } = code;
+    wire::Code { commit, commits, files, added, removed }
 }
 
 fn prompt_kind(what: PromptKind) -> wire::PromptKind {
@@ -385,6 +394,7 @@ fn kind(kind: FileKind) -> wire::FileKind {
         FileKind::Video => wire::FileKind::Video,
         FileKind::Model => wire::FileKind::Model,
         FileKind::Document => wire::FileKind::Document,
+        FileKind::Code => wire::FileKind::Code,
         FileKind::Other => wire::FileKind::Other,
     }
 }
@@ -395,6 +405,7 @@ fn wanted(kind: wire::FileKind) -> FileKind {
         wire::FileKind::Video => FileKind::Video,
         wire::FileKind::Model => FileKind::Model,
         wire::FileKind::Document => FileKind::Document,
+        wire::FileKind::Code => FileKind::Code,
         wire::FileKind::Other => FileKind::Other,
     }
 }

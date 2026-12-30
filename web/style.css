@@ -909,8 +909,14 @@ figcaption {
   gap: 0 30px;
   align-items: start;
 }
-.split > .say {
+.split > .say,
+.split > .hint,
+.split > .line {
   grid-column: 1 / -1;
+}
+.body > .hint + .line,
+.body > .say + .line {
+  margin-top: 12px;
 }
 .split > .two {
   grid-template-columns: minmax(0, 1fr);

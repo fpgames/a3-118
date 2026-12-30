@@ -2,7 +2,7 @@ use a3_core::{NameError, Refusal, SpecError};
 use a3_protocol::{ErrorCode, Failure};
 use axum::{
     Json,
-    extract::rejection::JsonRejection,
+    extract::{multipart::MultipartError, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -29,6 +29,8 @@ pub(crate) enum Problem {
     Spec(#[from] SpecError),
     #[error(transparent)]
     Body(#[from] JsonRejection),
+    #[error("代码包没有收全：{0}")]
+    Parcel(#[from] MultipartError),
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]
@@ -53,6 +55,9 @@ impl Problem {
             Self::Trouble(Trouble::Storage(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::StorageFailed),
             Self::Trouble(Trouble::NoWorkspace) => (StatusCode::CONFLICT, ErrorCode::NoWorkspace),
             Self::Trouble(Trouble::GitHub(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::GithubFailed),
+            Self::Trouble(Trouble::BadCode(_)) | Self::Parcel(_) => {
+                (StatusCode::CONFLICT, ErrorCode::BadCode)
+            }
             Self::Trouble(Trouble::NotPublic(_)) => (StatusCode::CONFLICT, ErrorCode::NotPublic),
             Self::Trouble(Trouble::NoStore) => (StatusCode::CONFLICT, ErrorCode::NoStore),
             Self::Trouble(Trouble::Away(_)) => (StatusCode::CONFLICT, ErrorCode::NoAnswer),
@@ -78,7 +83,8 @@ impl Problem {
                 }
                 Refusal::UnknownFile(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownFile),
                 Refusal::MissingFiles(_) => (StatusCode::CONFLICT, ErrorCode::MissingFiles),
-                Refusal::NoDescription
+                Refusal::NoCodeHere
+                | Refusal::NoDescription
                 | Refusal::NotDelivered
                 | Refusal::NothingToDeliver
                 | Refusal::BadNote

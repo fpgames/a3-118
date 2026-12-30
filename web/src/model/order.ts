@@ -1,5 +1,6 @@
 import type {
   AttemptView,
+  Code,
   CommandKind,
   EventView,
   FileView,
@@ -36,6 +37,7 @@ const KINDS: Readonly<Record<string, string>> = {
   video: "视频",
   model: "模型",
   document: "文档",
+  code: "代码",
   other: "文件",
 };
 const SHOWN_AFTER_MERGE = 6;
@@ -149,6 +151,9 @@ export function status(order: OrderView, nowMs: number): string {
       return "已撤销";
   }
 }
+
+export const amount = ({ commits, files, added, removed }: Code): string =>
+  `${commits} 个提交，${files} 个文件，加 ${added} 行，减 ${removed} 行`;
 
 export function about({ human, team, output }: StepView): string {
   if (human) return "停下来等你";
@@ -306,6 +311,8 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
       return `停在${step(news.step)}，等你看`;
     case "prompted":
       return `${step(news.step)}的会话停下来，${PROMPTS[news.what]}`;
+    case "pushed":
+      return `${step(news.step)}推了代码，${news.commits} 个提交，${news.files} 个文件`;
     case "answered":
       return `有人处理了，${step(news.step)}接着做`;
     case "stopped":

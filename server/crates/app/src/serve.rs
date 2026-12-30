@@ -30,7 +30,8 @@ pub async fn serve(listener: TcpListener, setup: Setup, stop: impl Future<Output
     let now_ms = world.now_ms.clone();
     let files = tools.storage.as_ref().map(|storage| storage.origin().to_owned());
     let probed = probe(tools.storage.clone(), now_ms());
-    let code = tools.mirror.as_ref().map(mirror::source);
+    let code =
+        tools.mirror.as_ref().zip(tools.depot.as_ref()).map(|(mirror, depot)| mirror::source(mirror, depot));
     let engine = Engine::open(&access, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
     let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files, code };

@@ -3,7 +3,9 @@ import type { EventView, OrderView } from "../src/generated/protocol.ts";
 import {
   DONE,
   QUEUE,
+  about,
   ago,
+  amount,
   cells,
   choices,
   clock,
@@ -158,6 +160,14 @@ describe("卡片上的字", () => {
     expect(gist(order(1))).toBeUndefined();
   });
 
+  test("交的代码写成一句话", () => {
+    const code = { commit: "a1", commits: 2, files: 3, added: 40, removed: 5 };
+    expect(amount(code)).toBe("2 个提交，3 个文件，加 40 行，减 5 行");
+    expect(about({ id: "do", name: "写", human: false, team: false, output: ["code", "image"] })).toBe(
+      "主会话 · 交代码、图片",
+    );
+  });
+
   test("只有真的交过图片才有图，用最近的那张", () => {
     const file = { number: 2, name: "a.png", kind: "image", bytes: 1, md5: "", stored: true } as const;
     const text = { ...file, number: 1, name: "a.md", kind: "document" } as const;
@@ -206,6 +216,9 @@ describe("动态", () => {
     expect(said({ kind: "asking", step: "pick" })).toBe("停在「挑一张」，等你看");
     expect(said({ kind: "prompted", step: "pick", what: "question" })).toBe(
       "「挑一张」的会话停下来，等你回答",
+    );
+    expect(said({ kind: "pushed", step: "pick", commits: 2, files: 3 })).toBe(
+      "「挑一张」推了代码，2 个提交，3 个文件",
     );
     expect(said({ kind: "answered", step: "pick" })).toBe("有人处理了，「挑一张」接着做");
     expect(

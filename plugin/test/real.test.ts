@@ -327,6 +327,29 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
   expect(await cindy.hasProject("/projects/game")).toBe(false);
 });
 
+test("请 Cindy 把会话交来的包传出去，凭票据，不碰内容", async () => {
+  const asked: unknown[] = [];
+  const answers: unknown[] = [
+    { ok: true, status: 409, body: "没有改动" },
+    { ok: false, message: "票据无效" },
+  ];
+  const fetch = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve(answers.shift());
+  };
+  const cindy = realCindy(raw({}, fetch), unused);
+  const upload = {
+    url: "https://a.example.com/code",
+    ticket: "d-1",
+    field: "code",
+    about: { session: "s-1" },
+  };
+  expect(await cindy.uploadFile("c-1", upload)).toEqual({ kind: "replied", status: 409, body: "没有改动" });
+  expect(await cindy.uploadFile("c-1", upload)).toEqual({ kind: "unreachable", reason: "票据无效" });
+  const uploadDir = { token: "d-1", fields: { session: "s-1" }, fileField: "code" };
+  expect(asked[0]).toMatchObject({ callId: "c-1", method: "POST", uploadDir });
+});
+
 test("请 Cindy 把文件直接存进会话的文件夹", async () => {
   const asked: unknown[] = [];
   const answers: unknown[] = [

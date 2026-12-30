@@ -136,6 +136,8 @@ export class FakeCindy implements Sessions {
 
   readonly saveFile = (): Promise<never> => Promise.reject(new Error("存文件由插件的工具去做"));
 
+  readonly uploadFile = (): Promise<never> => Promise.reject(new Error("传代码由插件的工具去做"));
+
   readonly hideProject = (project: string): Promise<void> => {
     this.projects.delete(project);
     return Promise.resolve();

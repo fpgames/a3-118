@@ -16,7 +16,7 @@ a3-gateway = { path = "crates/gateway" }
 a3-github = { path = "crates/github" }
 a3-protocol = { path = "crates/protocol" }
 a3-store = { path = "crates/store" }
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["multipart"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -34,7 +34,7 @@ sqlx = { version = "0.9", default-features = false, features = ["json", "macros"
 subtle = "2"
 thiserror = "2.0.27"
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
-tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.7", default-features = false, features = ["fs", "set-header"] }
 tracing = "0.1.45"

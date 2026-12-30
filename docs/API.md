@@ -45,6 +45,7 @@
 | 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
+| 交代码包，由 Server 推到这张单的分支 | `POST /v1/runs/{id}/code` |
 | 交结论 | `POST /v1/runs/{id}/result` |
 
 `POST /v1/admin/say` 对一台机器说一句话，只给命令行用。

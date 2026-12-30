@@ -6,10 +6,10 @@
 
 | 文件 | 做什么 |
 |---|---|
-| [Dockerfile](Dockerfile) | 打镜像，里面有 Server 和界面 |
+| [Dockerfile](Dockerfile) | 打镜像，里面有 Server、界面和推代码用的 git |
 | [compose.yaml](compose.yaml) | 在主机上跑起来的例子 |
 | [.env.example](.env.example) | 要填的环境变量。复制成 `.env` 再填，`.env` 不提交 |
-| [nginx.conf](nginx.conf) | 前面用 nginx 接 HTTPS 时的例子。事件流和 `/git/` 要关掉缓冲，`/v1/admin/` 不对外。`/git/` 的地址里带着机器的凭据，不记访问日志 |
+| [nginx.conf](nginx.conf) | 前面用 nginx 接 HTTPS 时的例子。事件流和 `/git/` 要关掉缓冲，交代码的地址要放宽大小，`/v1/admin/` 不对外。`/git/` 的地址里带着机器的凭据，不记访问日志 |
 
 ~~~sh
 docker build -f deploy/Dockerfile -t a3-118-server .

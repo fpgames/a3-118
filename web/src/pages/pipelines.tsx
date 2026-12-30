@@ -42,6 +42,7 @@ const KINDS: readonly (readonly [FileKind, string])[] = [
   ["video", "视频"],
   ["model", "模型文件"],
   ["document", "文档"],
+  ["code", "代码"],
 ];
 const DOERS = [
   { id: "main", name: "主会话" },
@@ -508,7 +509,7 @@ function StepForm(props: StepFormProps) {
           </Field>
         )}
         {!step.human && (
-          <Field name="必须交什么">
+          <Field name="必须交什么" flaw={flawOf("output")}>
             <div class="checks">
               {KINDS.map(([kind, name]) => (
                 <label key={kind}>
