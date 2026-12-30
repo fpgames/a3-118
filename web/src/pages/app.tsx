@@ -128,7 +128,7 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
         <section class="banner bad">
           <div>
             <h2>
-              <Slant>流水线配置写错了，先不收新订单</Slant>
+              <Slant>现在不能下新订单</Slant>
             </h2>
             <p>{view.shop.problem}</p>
           </div>

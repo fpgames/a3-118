@@ -383,7 +383,9 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>) -> String {
 
 const TEAM: &str = "这个节点要由协同会话来做，不是你做。用 cindy_orca 开一个协同会话，把下面「任务单」开始的全部内容\
                     原样交给它，包括最后怎么交。它会自己把结论交给工厂，你不要替它交，也不要替它改结论。\
-                    等它回报以后结束协同，回复一句「已转交」就行。";
+                    等它回报以后结束协同，回复一句「已转交」就行。\n\n\
+                    开协同时，start_team 的 worker_permission_mode 一定写 auto。写 bypassPermissions 会停下来等人点确认，\
+                    这里没有人。create_worker 的 agent 写 pi。";
 
 fn earlier(order: &Order) -> String {
     let mut seen = Vec::new();

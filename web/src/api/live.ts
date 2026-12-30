@@ -37,6 +37,7 @@ export interface Live {
 
 const RETRY_MS = 3_000;
 const SHOP_MS = 60_000;
+const BROKEN_SHOP_MS = 5_000;
 
 export function createLive({ api, listen, after }: LiveNeeds): Live {
   const watchers = new Set<() => void>();
@@ -104,17 +105,22 @@ export function createLive({ api, listen, after }: LiveNeeds): Live {
     const [live, heard] = view.kind === "inside" ? [view.live, view.heard] : [true, 0];
     const known = new Map(orders.value.map((order) => [order.number, order]));
     show({ kind: "inside", me: me.value, shop: shop.value, orders: known, live, heard });
-    cancel = after(SHOP_MS, () => void look());
+    lookLater(shop.value);
     if (loading === changed) loading = undefined;
     stale = stale.union(changed);
     void refresh();
+  };
+
+  const lookLater = (shop: Shop | undefined): void => {
+    const broken = typeof shop?.problem === "string";
+    cancel = after(broken ? BROKEN_SHOP_MS : SHOP_MS, () => void look());
   };
 
   const look = async (): Promise<void> => {
     const shop = await api.shop();
     if (shop.kind === "ok") change({ shop: shop.value });
     if (shop.kind === "outside") leave();
-    else cancel = after(SHOP_MS, () => void look());
+    else lookLater(shop.kind === "ok" ? shop.value : undefined);
   };
 
   const check = async (): Promise<void> => {

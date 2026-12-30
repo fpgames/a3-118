@@ -5,6 +5,7 @@ use a3_core::{
     Pull, PullState, RunId, Spec, Verdict, Write,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
+use futures_util::future::try_join_all;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -209,13 +210,12 @@ impl Workspace {
             Some(text) => match Pipelines::skills(&text) {
                 Err(problem) => Err(problem.to_string()),
                 Ok(names) => {
-                    let mut skills = BTreeMap::new();
-                    for name in names {
+                    let reading = names.into_iter().map(async |name| {
                         let found = self.api.text(&at(&format!(".agents/skills/{name}/SKILL.md"))).await?;
-                        skills.extend(
-                            found.map(|text| (name, template::without_front_matter(&text).to_owned())),
-                        );
-                    }
+                        let skill = found.map(|text| template::without_front_matter(&text).to_owned());
+                        Ok::<_, GitHubError>(skill.map(|skill| (name, skill)))
+                    });
+                    let skills: BTreeMap<_, _> = try_join_all(reading).await?.into_iter().flatten().collect();
                     Pipelines::parse(&text, &skills).map_err(|problem| problem.to_string())
                 }
             },

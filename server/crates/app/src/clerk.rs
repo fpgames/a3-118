@@ -58,6 +58,7 @@ struct Clerk {
 
 impl Clerk {
     async fn work(mut self, mut waiting: mpsc::UnboundedReceiver<Write>) {
+        self.configure().await;
         let mut timer = interval(self.pace.refresh);
         timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {

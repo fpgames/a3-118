@@ -199,7 +199,10 @@ fn an_order_walks_every_step_and_one_main_session_does_it_all() {
     shop.passes("main");
     let second = shop.sent.last().unwrap().clone();
     assert_eq!((second.session, second.team), (Some(session("main")), true));
-    assert!(second.text.contains("协同会话") && second.text.contains("「do」第 1 次，通过：好了"));
+    assert!(
+        second.text.contains("worker_permission_mode 一定写 auto")
+            && second.text.contains("「do」第 1 次，通过：好了")
+    );
     assert!(!second.text.contains("## PR 说明"));
     shop.passes("worker");
     assert_eq!(shop.writes.last(), Some(&Write::Ready { order: OrderId(12), pull: 13 }));
@@ -438,9 +441,13 @@ fn orders_are_refused_until_the_configuration_is_right() {
     tries(broken).unwrap();
     assert_eq!(tries(placed(1, "灯", "one")), Err(Refusal::BadConfig("第 2 个节点".to_owned())));
     tries(Event::Configured { config: Ok(config()), commit: None }).unwrap();
-    let strange = PipelineId::parse("nothing").unwrap();
-    assert_eq!(tries(placed(1, "灯", "nothing")), Err(Refusal::UnknownPipeline(strange)));
     assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::Applied));
+    tries(Event::Configured { config: Err("又写错了".to_owned()), commit: None }).unwrap();
+    assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::AlreadyDone));
+    assert_eq!(tries(placed(2, "灯", "one")), Err(Refusal::BadConfig("又写错了".to_owned())));
+    tries(Event::Configured { config: Ok(config()), commit: None }).unwrap();
+    let strange = PipelineId::parse("nothing").unwrap();
+    assert_eq!(tries(placed(3, "灯", "nothing")), Err(Refusal::UnknownPipeline(strange)));
     assert_eq!(tries(placed(1, "灯", "one")), Ok(Receipt::AlreadyDone));
     assert_eq!(tries(placed(1, "椅子", "one")), Err(Refusal::RepeatedOrder(key(1))));
 }

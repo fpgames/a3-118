@@ -22,6 +22,8 @@ function world(orders: OrderView[]) {
   let hearing: Hearing | undefined;
   let state: "fine" | "down" | "out" = "fine";
   let closed = 0;
+  let problem: string | undefined;
+  const waits: number[] = [];
   const reply = async <T>(value: () => T, ms = 0): Promise<Answer<T>> => {
     const answer = state === "fine" ? ok(value()) : state === "down" ? failed : outside;
     await pass(ms);
@@ -30,7 +32,8 @@ function world(orders: OrderView[]) {
   const needs: LiveNeeds = {
     api: {
       me: () => reply(() => ({ login: "someone", admin: true })),
-      shop: () => reply(() => ({ repo_url: "https://github.com/someone/game", pipelines: [PIPELINE] })),
+      shop: () =>
+        reply(() => ({ repo_url: "https://github.com/someone/game", pipelines: [PIPELINE], problem })),
       orders: () => reply(() => [...server.values()], 15),
       order: (number) => {
         asked.push(number);
@@ -45,7 +48,8 @@ function world(orders: OrderView[]) {
         },
       };
     },
-    after: (_, work) => {
+    after: (ms, work) => {
+      waits.push(ms);
       later.push(work);
       return () => {
         later.splice(0, later.length, ...later.filter((one) => one !== work));
@@ -58,6 +62,10 @@ function world(orders: OrderView[]) {
     server,
     asked,
     waiting: () => later.length,
+    waits,
+    breakShop: (what: string | undefined) => {
+      problem = what;
+    },
     hear: () => {
       if (!hearing) throw new Error("还没有开始听");
       return hearing;
@@ -156,6 +164,18 @@ describe("界面跟着工厂走", () => {
       await settle();
     }
     expect(waiting()).toBe(1);
+  });
+
+  test("流水线配置有问题时，隔一小会儿就再看一次", async () => {
+    const { live, breakShop, wait, waits, inside } = world([order(1)]);
+    breakShop("写错了");
+    await live.start();
+    expect(inside().shop.problem).toBe("写错了");
+    breakShop(undefined);
+    await wait();
+    expect(inside().shop.problem).toBeUndefined();
+    const [broken = 0, fine = 0] = waits;
+    expect(broken).toBeLessThan(fine);
   });
 
   test("开始时连不上，过一会儿自己再来", async () => {

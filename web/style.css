@@ -59,6 +59,7 @@
 }
 html {
   background: var(--deep);
+  scrollbar-color: var(--mid) var(--deep);
 }
 body {
   color: var(--white);

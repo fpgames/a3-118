@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, MainSession, News, NewsKind,
-    ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, Placing, Pull, PullState, Receipt, Refusal,
-    RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
+    ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt,
+    Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -56,23 +56,26 @@ impl Orders {
         }
     }
 
+    pub fn again(
+        &self,
+        key: &OrderKey,
+        spec: &Spec,
+        pipeline: &PipelineId,
+    ) -> Option<Result<Change, Refusal>> {
+        let known = self.all().find(|order| order.key == *key).map(|order| (&order.spec, &order.pipeline));
+        let waiting = || self.placing.get(key).map(|placing| (&placing.spec, &placing.pipeline));
+        let (earlier, on) = known.or_else(waiting)?;
+        let same = earlier == spec && on.id == *pipeline;
+        Some(if same { Ok(ignored()) } else { Err(Refusal::RepeatedOrder(key.clone())) })
+    }
+
     pub fn place(&mut self, placing: Placing) -> Result<Change, Refusal> {
-        let same =
-            |spec: &Spec, pipeline: &Pipeline| *spec == placing.spec && pipeline.id == placing.pipeline.id;
-        let known = self.all().find(|order| order.key == placing.key);
-        let earlier = known
-            .map(|order| same(&order.spec, &order.pipeline))
-            .or_else(|| self.placing.get(&placing.key).map(|earlier| same(&earlier.spec, &earlier.pipeline)));
-        match earlier {
-            Some(true) => Ok(ignored()),
-            Some(false) => Err(Refusal::RepeatedOrder(placing.key)),
-            None if self.known.len() + self.placing.len() >= ORDER_LIMIT => Err(Refusal::TooManyOrders),
-            None => {
-                self.placed.insert(placing.key.clone());
-                self.placing.insert(placing.key.clone(), placing.clone());
-                Ok((Receipt::Applied, vec![Action::Write(Write::Issue(placing))]))
-            }
+        if self.known.len() + self.placing.len() >= ORDER_LIMIT {
+            return Err(Refusal::TooManyOrders);
         }
+        self.placed.insert(placing.key.clone());
+        self.placing.insert(placing.key.clone(), placing.clone());
+        Ok((Receipt::Applied, vec![Action::Write(Write::Issue(placing))]))
     }
 
     pub fn opened(&mut self, key: &OrderKey, id: OrderId, now_ms: u64) -> Change {

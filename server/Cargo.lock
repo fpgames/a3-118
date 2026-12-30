@@ -91,6 +91,7 @@ version = "0.1.0"
 dependencies = [
  "a3-core",
  "base64 0.22.1",
+ "futures-util",
  "hmac",
  "regex",
  "reqwest",

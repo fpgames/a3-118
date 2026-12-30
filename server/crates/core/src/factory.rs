@@ -404,6 +404,9 @@ impl Factory {
     }
 
     fn place(&mut self, key: OrderKey, spec: Spec, by: Person, pipeline: &PipelineId) -> Change {
+        if let Some(settled) = self.orders.again(&key, &spec, pipeline) {
+            return settled;
+        }
         let config = match &self.config {
             None => return Err(Refusal::NoConfig),
             Some(Err(problem)) => return Err(Refusal::BadConfig(problem.clone())),
