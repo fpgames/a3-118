@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
-import { pipelines, tabs } from "../model/order.ts";
+import { choices, pipelines } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
 import { GitHubMark } from "../parts/github.tsx";
 import { go, usePath } from "../parts/hooks.ts";
-import { Plate, Slant } from "../parts/plate.tsx";
-import { tabPlate } from "../parts/shape.ts";
+import { Picker } from "../parts/picker.tsx";
+import { Slant } from "../parts/plate.tsx";
 import { Stage } from "../parts/stage.tsx";
 import { Board } from "./board.tsx";
 import { Detail } from "./detail.tsx";
@@ -41,12 +41,20 @@ export function App({ api, live }: AppProps) {
   );
 }
 
+function Wordmark() {
+  return (
+    <span class="logo">
+      A3<i>-</i>118
+    </span>
+  );
+}
+
 function Door() {
   const why = WHY[new URLSearchParams(location.search).get("login") ?? ""];
   return (
     <main class="door">
-      <h1 class="logo">
-        A3<i>-</i>118
+      <h1>
+        <Wordmark />
       </h1>
       <p>一间 Agent 工厂。用 GitHub 账号登录，在工作仓库里能写入的人都能进来。</p>
       {why !== undefined && <p class="problem">{why}</p>}
@@ -75,33 +83,29 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
   const wanted = order?.pipeline.id ?? id;
   const current = all.find((pipeline) => pipeline.id === wanted) ?? all[0];
-  const nav = useRef<HTMLElement>(null);
-  useEffect(() => {
-    nav.current?.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [current?.id]);
   return (
     <div class="wrap">
       <header class="top">
-        <nav ref={nav}>
-          {tabs(all, orders).map(({ id: tab, name, count }) => {
-            const on = tab === current?.id;
-            const text = <Slant>{name}</Slant>;
-            return (
-              <button
-                key={tab}
-                type="button"
-                class={on ? "on" : ""}
-                aria-current={on ? "page" : undefined}
-                onClick={() => {
-                  go(`/p/${tab}`);
-                }}
-              >
-                {on ? <Plate paints={[{ shape: tabPlate, fill: "var(--primary)" }]}>{text}</Plate> : text}
-                {count > 0 && <em>{count}</em>}
-              </button>
-            );
-          })}
-        </nav>
+        <a
+          class="home"
+          href="/"
+          onClick={(event) => {
+            event.preventDefault();
+            go("/");
+          }}
+        >
+          <img src="/icon.png" alt="" />
+          <Wordmark />
+        </a>
+        {current && (
+          <Picker
+            choices={choices(all, orders)}
+            chosen={current.id}
+            choose={(next) => {
+              go(`/p/${next}`);
+            }}
+          />
+        )}
         <span class="who">
           <span class={`lamp ${view.live ? "" : "off"}`} title={view.live ? "实时" : "断开了，正在重连"} />
           {view.me.login}

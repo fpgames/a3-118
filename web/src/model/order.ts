@@ -19,10 +19,13 @@ export interface Lane {
   readonly orders: readonly OrderView[];
 }
 
-export interface Tab {
+export interface Choice {
   readonly id: string;
   readonly name: string;
-  readonly count: number;
+  readonly when: string;
+  readonly route: string;
+  readonly waiting: number;
+  readonly busy: number;
 }
 
 const KINDS: Readonly<Record<string, string>> = {
@@ -169,12 +172,13 @@ export function pipelines(
   return [...all.values()];
 }
 
-export function tabs(all: readonly PipelineView[], orders: readonly OrderView[]): readonly Tab[] {
-  return all.map(({ id, name }) => ({
-    id,
-    name,
-    count: orders.filter((order) => order.pipeline.id === id && needsYou(order)).length,
-  }));
+export function choices(all: readonly PipelineView[], orders: readonly OrderView[]): readonly Choice[] {
+  return all.map(({ id, name, when, steps }) => {
+    const ours = orders.filter((order) => order.pipeline.id === id);
+    const busy = ours.filter((order) => ["waiting", "working"].includes(mood(order)));
+    const route = steps.map((step) => step.name).join(" → ");
+    return { id, name, when, route, waiting: ours.filter(needsYou).length, busy: busy.length };
+  });
 }
 
 export const fileUrl = (run: string, file: FileView): string => `/v1/runs/${run}/files/${file.number}/open`;

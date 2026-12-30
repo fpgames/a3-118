@@ -1,8 +1,10 @@
 import { useRef, useState } from "preact/hooks";
 import { freshKey, type Api } from "../api/api.ts";
 import type { OrderView, PipelineView } from "../generated/protocol.ts";
+import { choices } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
+import { Picker } from "../parts/picker.tsx";
 
 const FIELDS = [
   ["title", "一句话说要什么", 1],
@@ -42,31 +44,10 @@ export function Place({ api, pipelines, chosen, placed, close }: PlaceProps) {
     if (answer.kind === "ok") placed(answer.value);
     else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
-  const about = pipelines.find((one) => one.id === pipeline);
   return (
     <Dialog title="下单" onClose={close}>
-      <div class="choices" role="radiogroup" aria-label="走哪条流水线">
-        {pipelines.map((one) => (
-          <button
-            key={one.id}
-            type="button"
-            role="radio"
-            aria-checked={one.id === pipeline}
-            class={one.id === pipeline ? "on" : ""}
-            onClick={() => {
-              setPipeline(one.id);
-            }}
-          >
-            {one.name}
-          </button>
-        ))}
-      </div>
-      {about && (
-        <p class="route">
-          {about.steps.map((step) => step.name).join(" → ")}
-          {about.when !== "" && <small>{about.when}</small>}
-        </p>
-      )}
+      <Picker choices={choices(pipelines, [])} chosen={pipeline} choose={setPipeline} />
+      <p class="hint">{pipelines.find((one) => one.id === pipeline)?.when}</p>
       {FIELDS.map(([field, name, rows]) => (
         <label key={field}>
           {name}

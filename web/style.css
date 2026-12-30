@@ -132,42 +132,72 @@ a {
 }
 
 .top {
+  position: relative;
+  z-index: 5;
   height: 100px;
   display: flex;
   align-items: center;
   gap: 28px;
 }
-.top nav {
-  flex: 1;
+.home {
   display: flex;
-  gap: 26px;
   align-items: center;
-  min-width: 0;
-  padding: 10px 18px 10px 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 14px;
 }
-.top nav button {
-  position: relative;
-  font: 30px/52px var(--title);
-  padding: 0 8px;
+.home img {
+  width: 52px;
+  height: 52px;
+  clip-path: polygon(8% 0, 100% 4%, 92% 100%, 0 94%);
+}
+.home .logo {
+  font-size: 38px;
+  line-height: 52px;
   white-space: nowrap;
 }
-.top nav button:hover {
+.home:hover .logo {
   color: var(--primary);
 }
-.top nav button.on {
+.picker {
+  position: relative;
+  min-width: 0;
+}
+.picked {
+  position: relative;
+  max-width: 100%;
+  font: 30px/52px var(--title);
   color: var(--ink);
-  font-size: 33px;
-  padding: 0;
+  white-space: nowrap;
+  transition: transform 0.12s;
 }
-.top nav .plate {
-  padding: 0 26px;
+.picked:hover {
+  transform: scale(1.03);
 }
-.top nav em {
-  position: absolute;
-  right: -15px;
-  top: -4px;
+.picked .plate {
+  max-width: 100%;
+  padding: 0 24px 0 26px;
+}
+.picked .plate-text {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.picked .slant {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.down {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  transition: transform 0.12s;
+}
+.picked[aria-expanded="true"] .down {
+  transform: rotate(180deg);
+}
+.picker em {
   min-width: 23px;
   height: 23px;
   padding: 0 5px;
@@ -177,7 +207,77 @@ a {
   text-align: center;
   border-radius: 12px;
 }
+.picked em {
+  position: absolute;
+  right: -12px;
+  top: -5px;
+}
+.options {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 12px);
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  background: var(--popup);
+  border: 1px solid var(--glass-shine);
+  border-top: 3px solid var(--primary);
+  box-shadow: 0 18px 50px rgba(4, 12, 24, 0.6);
+}
+.options button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 22px;
+  text-align: left;
+  border-top: 1px solid var(--glass-edge);
+}
+.options button:first-child {
+  border-top: 0;
+}
+.options button > span {
+  flex: 1;
+  min-width: 0;
+}
+.options b {
+  display: block;
+  font: 22px/30px var(--title);
+}
+.options small {
+  display: block;
+  font-size: 14px;
+  line-height: 21px;
+}
+.options small.route {
+  color: var(--spark);
+}
+.options i {
+  font-style: normal;
+  font-size: 14px;
+  color: var(--spark);
+  white-space: nowrap;
+}
+.options button[aria-selected="true"] {
+  box-shadow: inset 5px 0 var(--primary);
+}
+.options button[aria-selected="true"] b {
+  color: var(--primary);
+}
+.options button:hover,
+.options button:focus-visible {
+  background: var(--glass-hot);
+  outline: 0;
+}
+dialog .options {
+  position: static;
+  width: auto;
+  max-height: 44vh;
+  margin-top: 12px;
+  box-shadow: none;
+}
 .who {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -895,7 +995,6 @@ textarea::placeholder {
   background: var(--white);
   color: var(--ink);
 }
-.route small,
 .hint {
   display: block;
   font-size: 14px;
@@ -955,36 +1054,31 @@ textarea::placeholder {
     gap: 6px 12px;
     padding-top: 12px;
   }
-  .top nav {
-    order: 3;
-    flex: none;
-    width: calc(100% + 32px);
-    margin: 0 -16px;
-    padding: 9px 16px 6px;
-    gap: 18px;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .home {
+    gap: 9px;
   }
-  .top nav button {
-    font-size: 21px;
+  .home img {
+    width: 38px;
+    height: 38px;
+  }
+  .home .logo {
+    font-size: 27px;
     line-height: 38px;
-    padding: 0 4px;
   }
-  .top nav button.on {
-    font-size: 22px;
+  .top .picker {
+    order: 3;
+    flex: 1 1 calc(100% - 140px);
+    padding: 8px 0 6px;
   }
-  .top nav .plate {
-    padding: 0 16px;
+  .top > .big {
+    order: 4;
   }
-  .top nav em {
-    top: -7px;
-    right: -11px;
+  .picked {
+    font-size: 23px;
+    line-height: 44px;
   }
-  .top nav button.on em {
-    right: -8px;
-  }
-  .who {
-    margin: 0 auto 0 0;
+  .top .options {
+    width: calc(100vw - 32px);
   }
   .big {
     height: 46px;
@@ -1144,7 +1238,7 @@ textarea::placeholder {
     gap: 20px;
     justify-content: space-between;
   }
-  .logo {
+  .door .logo {
     font-size: 88px;
     line-height: 88px;
   }

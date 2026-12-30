@@ -4,6 +4,7 @@ import {
   DONE,
   QUEUE,
   cells,
+  choices,
   clock,
   cover,
   gist,
@@ -11,7 +12,6 @@ import {
   pipelines,
   size,
   status,
-  tabs,
   tell,
   worthTelling,
 } from "../src/model/order.ts";
@@ -70,11 +70,19 @@ describe("流水线标签", () => {
     expect(pipelines([PIPELINE], [{ ...open, state: { kind: "merged" } }])).toEqual([PIPELINE]);
   });
 
-  test("红点只数要人处理的", () => {
-    const all = [order(1, { state: stopped }), order(2, { state: { kind: "asking" } }), order(3)];
-    expect(tabs([PIPELINE, old], all)).toEqual([
-      { id: "poster", name: "出图", count: 2 },
-      { id: "old", name: "旧的", count: 0 },
+  test("要人处理的和正在做的分开数，写明每一步", () => {
+    const all = [
+      order(1, { state: stopped }),
+      order(2, { state: { kind: "asking" } }),
+      order(3),
+      order(4, { state: working }),
+      order(5, { state: { kind: "ready" } }),
+      order(6, { state: { kind: "merged" } }),
+    ];
+    const route = "草图 → 挑一张 → 检查";
+    expect(choices([PIPELINE, old], all)).toEqual([
+      { id: "poster", name: "出图", when: "", route, waiting: 2, busy: 2 },
+      { id: "old", name: "旧的", when: "", route, waiting: 0, busy: 0 },
     ]);
   });
 });
