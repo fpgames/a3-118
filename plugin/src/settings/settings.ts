@@ -11,7 +11,6 @@ const Outcome = z.object({ ok: z.boolean(), error: z.string().optional() });
 
 const REASONS: Readonly<Record<string, string>> = {
   INVALID_HOST: "地址只填域名，不带 https:// 和斜杠",
-  INVALID_TOKEN: "接入码不能为空",
   CONFIRM_DENIED: "刚才没有允许连接这个地址",
 };
 
@@ -23,13 +22,22 @@ const element = <T extends HTMLElement>(id: string, type: new () => T): T => {
 
 const form = element("form", HTMLFormElement);
 const host = element("host", HTMLInputElement);
-const token = element("token", HTMLInputElement);
 const connect = element("connect", HTMLButtonElement);
 const connected = element("connected", HTMLDivElement);
 const server = element("server", HTMLSpanElement);
 const disconnect = element("disconnect", HTMLButtonElement);
 const status = element("status", HTMLParagraphElement);
 const channel = new BroadcastChannel(CHANNEL);
+
+const hostOf = (typed: string): string =>
+  typed
+    .trim()
+    .replace(/^https:\/\//u, "")
+    .replace(/\/.*$/u, "");
+const newKey = (): string => {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return `a3k_${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+};
 
 let connection: string | undefined;
 
@@ -40,7 +48,7 @@ async function refresh(): Promise<void> {
   form.hidden = current !== undefined;
   connected.hidden = current === undefined;
   server.textContent = current?.host ?? "";
-  if (!current) status.textContent = "在工厂的「机器」页加一台机器，把地址和接入码填到这里";
+  if (!current) status.textContent = "填工厂的地址，点连接。密钥会自动生成，不用抄";
   channel.postMessage({ type: "ask" } satisfies Message);
 }
 
@@ -48,11 +56,10 @@ async function save(): Promise<void> {
   connect.disabled = true;
   status.textContent = "正在连接，Cindy 会先问你是否允许";
   try {
-    const body = JSON.stringify({ host: host.value.trim(), token: token.value });
+    const body = JSON.stringify({ host: hostOf(host.value), token: newKey() });
     const response = await fetch(`/connections/${CONNECTION}`, { method: "POST", body });
     const outcome = Outcome.parse(await response.json());
     if (outcome.ok) {
-      token.value = "";
       await refresh();
     } else {
       status.textContent = REASONS[outcome.error ?? ""] ?? `没有存下来：${outcome.error ?? response.status}`;
@@ -75,6 +82,9 @@ function show(message: Message): void {
     case "unset":
     case "connecting":
       status.textContent = "正在连接";
+      return;
+    case "knocking":
+      status.textContent = `短号 ${state.number}。到工厂的「机器」页，核对是这个号再点同意`;
       return;
     case "online":
       status.textContent = `已连上，这台机器叫 ${state.machine}`;

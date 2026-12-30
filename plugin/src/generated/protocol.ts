@@ -501,6 +501,12 @@ export type JoinMachine = z.infer<typeof JoinMachine>;
 export const Joined = z.object({ code: z.string() });
 export type Joined = z.infer<typeof Joined>;
 
+export const Knocked = z.object({ number: z.string() });
+export type Knocked = z.infer<typeof Knocked>;
+
+export const KnockView = z.object({ number: z.string(), since_ms: z.int().nonnegative() });
+export type KnockView = z.infer<typeof KnockView>;
+
 export const Chosen = z.object({
   pipeline: z.string(),
   step: z.string(),
