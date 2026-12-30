@@ -3,6 +3,7 @@ import { lineOf, type File } from "../files.ts";
 
 const LINK = /!?\[[^\]\n]*\]\((?<target>[^)\s]+)\)/gu;
 const FENCE = /^(?<mark>~~~|```)(?<language>\w*)\n(?<body>[\s\S]*?)^\k<mark>$/gmu;
+const SKILLS = ".agents/skills";
 const HEADING = /^#{1,6} (?<title>.+)$/gmu;
 
 export function checkDocs(files: readonly File[], exists: (path: string) => boolean): readonly string[] {
@@ -76,7 +77,19 @@ function checkIndexes(files: readonly File[], texts: ReadonlyMap<string, string>
     return [...names].flatMap((name) => (text.includes(link(name)) ? [] : [`${index} 漏了 ${link(name)}`]));
   };
   const modules = files.flatMap(({ path }) => (/^[^/]+\/INDEX\.md$/u.test(path) ? [path] : []));
+  const docs = files.flatMap(({ path }) => (path.startsWith("docs/") && path.endsWith(".md") ? [path] : []));
+  const shelves = new Set(docs.map((path) => posix.dirname(path)).filter((shelf) => shelf !== "docs"));
   return [
+    ...docs
+      .filter((path) => posix.dirname(path) === "docs")
+      .map((path) => `${path} 没有放进目录，放到用得着它的那个目录里`),
+    ...listed("AGENTS.md", shelves, (shelf) => `(${shelf}/INDEX.md)`),
+    ...[...shelves].flatMap((shelf) => {
+      const names = docs.filter((path) => posix.dirname(path) === shelf).map((path) => posix.basename(path));
+      const others = names.filter((name) => name !== "INDEX.md");
+      return listed(`${shelf}/INDEX.md`, others, (name) => `(${name})`);
+    }),
+    ...listed("AGENTS.md", inside(SKILLS), (name) => `(${SKILLS}/${name}/SKILL.md)`),
     ...listed("AGENTS.md", modules, (path) => path),
     ...listed("server/INDEX.md", inside("server/crates"), (name) => `crates/${name}`),
     ...listed("plugin/INDEX.md", inside("plugin/src"), (name) => `src/${name}`),

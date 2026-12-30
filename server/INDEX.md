@@ -1,6 +1,6 @@
 # Server
 
-[架构](../docs/ARCHITECTURE.md) · [一张订单怎么走](../docs/DESIGN.md) · [接口](../docs/API.md) · [程序架构](../docs/PROGRAM.md#server-的模块)
+[工厂的文档](../docs/factory/INDEX.md) · [技术文档](../docs/tech/INDEX.md)
 
 订单收不收、下一步是什么、派给哪台机器、谁有权限，都在这里决定。读写 GitHub 也只在这里。
 
@@ -36,7 +36,7 @@ cargo run --manifest-path server/Cargo.toml -- do 订单编号 retry --note "缺
 
 测试要用数据库，`npm run test:server` 会用 Docker 起一个临时的，用完就是空的。
 
-口令至少 32 个字符。要下单，先配[工作仓库](../docs/CONFIG.md#工作仓库和密钥)。要收文件，先配[产物存储](../docs/CONFIG.md#产物存储)。写之前读完[编码规范](../docs/CODE.md)，改完运行 `npm run check:server`。
+口令至少 32 个字符。要下单，先配[工作仓库](../docs/factory/config.md#工作仓库和密钥)。要收文件，先配[产物存储](../docs/factory/config.md#产物存储)。写之前按[技术索引](../docs/tech/INDEX.md)读完有关的几篇，改完运行 `npm run check:server`。
 
 - 界面怎么显示 → [web](../web/INDEX.md)
 - 在 Cindy 里开会话 → [plugin](../plugin/INDEX.md)
