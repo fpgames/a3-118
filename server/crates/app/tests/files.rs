@@ -2,6 +2,8 @@
 
 use std::{
     collections::BTreeMap,
+    fs,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -49,6 +51,7 @@ async fn give(State(shelf): State<Shelf>, Path(key): Path<String>) -> Result<Byt
 
 struct Factory {
     url: String,
+    storage: String,
     shelf: Shelf,
 }
 
@@ -61,7 +64,7 @@ impl Factory {
         tokio::spawn(async { axum::serve(store, routes).await });
         let settings = Settings {
             kind: "s3".to_owned(),
-            endpoint,
+            endpoint: endpoint.clone(),
             region: "auto".to_owned(),
             bucket: "my-factory".to_owned(),
             prefix: "a3-118".to_owned(),
@@ -74,9 +77,9 @@ impl Factory {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
         let tools = Tools { storage, workspace: None, door: None, store: None };
-        let setup = Setup { access, world: World::real(), tools, web: None };
+        let setup = Setup { access, world: World::real(), tools, web: Some(site()) };
         tokio::spawn(serve(listener, setup, std::future::pending()));
-        Self { url, shelf }
+        Self { url, storage: endpoint, shelf }
     }
 
     fn client(&self) -> Client {
@@ -111,6 +114,14 @@ impl Factory {
         let body = json!({ "kind": "answered", "session": "s-1", "answer": "好了" });
         self.post(&format!("{run}/result"), &body).await
     }
+}
+
+fn site() -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("site");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("index.html"), "首页").unwrap();
+    fs::write(folder.join("main.js"), "程序").unwrap();
+    folder
 }
 
 async fn send(upload: &Upload, body: &'static str) -> StatusCode {
@@ -157,6 +168,23 @@ async fn files_go_straight_to_the_storage_and_can_be_fetched_again() {
     assert_eq!(names, [format!("my-factory/a3-118/{run}/1.png"), format!("my-factory/a3-118/{run}/2.glb")]);
     let link = factory.client().link(&run, 2).await.unwrap();
     assert_eq!(reqwest::get(link.url).await.unwrap().text().await.unwrap(), "model");
+}
+
+#[tokio::test]
+async fn the_site_is_always_fresh_and_only_shows_pictures_from_the_storage() {
+    let factory = Factory::start(true).await;
+    for (path, content) in [("/", "首页"), ("/main.js", "程序"), ("/o/7", "首页")] {
+        let reply = reqwest::get(format!("{}{path}", factory.url)).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK, "{path}");
+        let header = |name: &str| reply.headers().get(name).unwrap().to_str().unwrap().to_owned();
+        assert_eq!(header("cache-control"), "no-cache");
+        let policy = header("content-security-policy");
+        assert!(policy.contains("default-src 'self'"), "{policy}");
+        assert!(policy.contains(&format!("img-src 'self' {}", factory.storage)), "{policy}");
+        assert_eq!(reply.text().await.unwrap(), content);
+    }
+    let unknown = reqwest::get(format!("{}/v1/orders", factory.url)).await.unwrap();
+    assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

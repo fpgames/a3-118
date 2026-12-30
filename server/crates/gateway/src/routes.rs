@@ -99,7 +99,9 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
     };
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     let policy = policy(files.as_deref());
+    let fresh = HeaderValue::from_static("no-cache");
     site.layer(SetResponseHeaderLayer::overriding(CONTENT_SECURITY_POLICY, policy))
+        .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, fresh))
         .layer(fixed(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(REFERRER_POLICY, "no-referrer"))
 }

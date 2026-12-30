@@ -28,7 +28,7 @@
 |---|---|
 | 等派给自己的活 | `GET /v1/work` |
 | 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
-| 前面的节点交过什么，换成临时的下载链接 | `GET /v1/runs/{id}/inputs` |
+| 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
 | 交结论 | `POST /v1/runs/{id}/result` |
