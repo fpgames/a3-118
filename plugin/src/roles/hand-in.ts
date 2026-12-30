@@ -55,7 +55,7 @@ const WHERE =
 const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
   still:
     "你的命令没返回，是在等人点确认，工厂已经叫人了。这不算做不了，不要换做法，也不要结束。接着等那条命令，还没动静就原样再交一次，这里会替你等着",
-  answered: "刚才有人点过确认了，看那条命令的结果，接着做。点的是不允许，又没有别的办法，再交做不了",
+  gone: "那张确认卡片没了，看那条命令的结果。成了就接着做。超时了是还没人来得及点，把同一条命令再跑一次，不算做不了。明说不允许，又没有别的办法，再交做不了",
 };
 
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");

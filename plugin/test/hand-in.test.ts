@@ -182,8 +182,8 @@ test("命令在等人点确认时，不收做不了，别的照收", async () =>
   const deliver = (verdict: string) => use(link, "deliver", { run: "r9", verdict, note: "命令没返回" });
   waited = "still";
   expect(JSON.stringify(await deliver("blocked"))).toContain("不算做不了");
-  waited = "answered";
-  expect(JSON.stringify(await deliver("blocked"))).toContain("有人点过确认了");
+  waited = "gone";
+  expect(JSON.stringify(await deliver("blocked"))).toContain("再跑一次");
   expect(sent).toEqual([]);
   expect(await deliver("rejected")).toMatchObject({ ok: true });
   waited = "nobody";

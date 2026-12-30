@@ -647,6 +647,6 @@ test("会话想交做不了时，先替它等人点", async () => {
   };
   naps = [() => undefined, answer];
   const again = now;
-  expect(await machine.wait("r1")).toBe("answered");
+  expect(await machine.wait("r1")).toBe("gone");
   expect(now - again).toBe(20_000);
 });

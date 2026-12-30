@@ -55,7 +55,7 @@ export interface MachineNeeds {
   readonly sleep: (ms: number) => Promise<void>;
 }
 
-export type Waited = "nobody" | "still" | "answered";
+export type Waited = "nobody" | "still" | "gone";
 
 export type Inspected =
   { readonly ok: true; readonly used?: string } | { readonly ok: false; readonly reason: string };
@@ -266,7 +266,7 @@ export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Mach
         if (!(error instanceof CindyError)) throw error;
         return undefined;
       });
-      if (!prompt) return seen === "still" ? "answered" : "nobody";
+      if (!prompt) return seen === "still" ? "gone" : "nobody";
       if (nowMs() >= untilMs) return "still";
       await sleep(LOOK_EVERY_MS);
     }
