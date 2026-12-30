@@ -6,6 +6,7 @@ import { useTool } from "./roles/hand-in.ts";
 import { createMachine } from "./roles/machine.ts";
 
 declare const cindy: RawHost;
+declare const VERSION: string;
 
 const RECOVER_MS = 5_000;
 const ToolCall = z.object({
@@ -26,7 +27,7 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const nowMs = (): number => Date.now();
 
 const host = realCindy(cindy, (path, init) => fetch(path, init));
-const link = createLink({ cindy: host, nowMs, sleep, report: tell });
+const link = createLink({ version: VERSION, cindy: host, nowMs, sleep, report: tell });
 const machine = createMachine({ cindy: host, link, nowMs });
 
 channel.onmessage = ({ data }: MessageEvent<unknown>) => {
@@ -37,11 +38,13 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
 async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
   const context = Context.safeParse(args);
   const session = context.success ? context.data.session_context.session_id : undefined;
-  const { settled, alive } = machine;
-  const reply = await useTool({ link, session, settled, alive }, tool, args).catch((error: unknown) => {
-    console.error(`${tool} 出错了`, error);
-    return { ok: false, message: "插件出错了，再试一次" };
-  });
+  const { inspect, settled, alive } = machine;
+  const reply = await useTool({ link, session, inspect, settled, alive }, tool, args).catch(
+    (error: unknown) => {
+      console.error(`${tool} 出错了`, error);
+      return { ok: false, message: "插件出错了，再试一次" };
+    },
+  );
   await cindy.send({ type: "tool-result", callId, ...reply });
 }
 

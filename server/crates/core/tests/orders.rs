@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use a3_core::{
     Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Event, Factory,
-    FileKind, FileName, Found, MachineId, Md5, News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome,
-    Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec,
-    Stage, StepId, Verdict, Work, Write,
+    FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind, Offer, Order, OrderId,
+    OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId,
+    SessionId, Spec, Stage, StepId, StepKey, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
@@ -78,6 +78,7 @@ fn says(verdict: Verdict, by: &str, note: &str) -> Outcome {
         note: note.to_owned(),
         checks: vec![],
         description,
+        used: None,
     })
 }
 
@@ -114,7 +115,7 @@ impl Shop {
             saved: Disk::default(),
         };
         shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
-        shop.does(Event::Connected { machine: mac() });
+        shop.does(Event::Connected { machine: mac(), version: None });
         shop
     }
 
@@ -399,10 +400,10 @@ fn an_order_stays_on_the_machine_that_has_its_session() {
     let mut shop = Shop::new("strict");
     shop.delivers(says(Verdict::Passed, "main", "好了")).unwrap();
     shop.does(Event::Disconnected { machine: mac() });
-    shop.does(Event::Connected { machine: win() });
+    shop.does(Event::Connected { machine: win(), version: None });
     shop.writes_down();
     assert_eq!(shop.at(), "等着做 check");
-    shop.does(Event::Connected { machine: mac() });
+    shop.does(Event::Connected { machine: mac(), version: None });
     assert_eq!(shop.at(), "在做 check");
     assert_eq!(shop.factory.run(&run(shop.runs)).unwrap().machine, mac());
 }
@@ -438,7 +439,7 @@ fn a_machine_that_stays_away_stops_its_orders() {
     assert_eq!(shop.at(), "停下 那台电脑离线超过 10 分钟");
     shop.command(1, Command::Retry { note: String::new() }).unwrap();
     assert_eq!(shop.at(), "等着做 do");
-    shop.does(Event::Connected { machine: mac() });
+    shop.does(Event::Connected { machine: mac(), version: None });
     assert_eq!(shop.at(), "在做 do");
     assert_eq!(shop.sent.len(), 2);
 }
@@ -446,12 +447,10 @@ fn a_machine_that_stays_away_stops_its_orders() {
 #[test]
 fn a_machine_that_never_returns_after_a_restart_stops_its_orders() {
     let mut shop = Shop::new("strict");
-    let Disk { orders, placing, runs } = std::mem::take(&mut shop.saved);
-    shop.saved = Disk { orders: orders.clone(), placing: placing.clone(), runs: runs.clone() };
+    let kept = shop.saved.kept();
     shop.factory = Factory::new([mac(), win()]);
     shop.now_ms = 60 * MINUTE_MS;
-    let (orders, placing, runs) = (orders.into_values(), placing.into_values(), runs.into_values());
-    shop.factory.restore(orders.collect(), placing.collect(), runs.collect(), shop.now_ms);
+    shop.factory.restore(kept, shop.now_ms);
     shop.now_ms += 9 * MINUTE_MS;
     shop.does(Event::Ticked);
     assert_eq!(shop.at(), "在做 do");
@@ -538,6 +537,7 @@ fn attempt(name: &str, number: usize, verdict: Verdict, back: Option<&str>) -> a
         checks: vec![],
         files: vec![],
         at_ms: 5,
+        used: None,
     }
 }
 
@@ -632,6 +632,8 @@ struct Disk {
     orders: BTreeMap<OrderId, Order>,
     placing: BTreeMap<OrderKey, Placing>,
     runs: BTreeMap<RunId, Run>,
+    machines: BTreeMap<MachineId, Machine>,
+    models: BTreeMap<StepKey, Model>,
 }
 
 impl Disk {
@@ -649,10 +651,36 @@ impl Disk {
                 None => self.placing.remove(&key),
             };
         }
+        for id in changes.machines {
+            match factory.machine(&id) {
+                Some(machine) => self.machines.insert(id, machine.clone()),
+                None => self.machines.remove(&id),
+            };
+        }
+        for step in changes.models {
+            match factory.models().get(&step) {
+                Some(model) => self.models.insert(step, model.clone()),
+                None => self.models.remove(&step),
+            };
+        }
         changes.news
     }
 
+    fn kept(&self) -> Kept {
+        Kept {
+            orders: self.orders.values().cloned().collect(),
+            placing: self.placing.values().cloned().collect(),
+            runs: self.runs.values().cloned().collect(),
+            machines: self.machines.values().cloned().collect(),
+            models: self.models.clone().into_iter().collect(),
+        }
+    }
+
     fn has_all_of(&self, factory: &Factory) {
+        for (id, machine) in &self.machines {
+            assert_eq!(factory.machine(id), Some(machine), "机器的设置变了，却没有存");
+        }
+        assert_eq!(factory.models(), &self.models, "选的模型变了，却没有存");
         for order in factory.orders() {
             assert_eq!(self.orders.get(&order.id), Some(order), "这张订单变了，却没有存");
         }
@@ -739,7 +767,7 @@ impl Trial {
     fn wake(&mut self) {
         self.hear(Event::Configured { config: Ok(config()), commit: None });
         self.look();
-        self.hear(Event::Connected { machine: mac() });
+        self.hear(Event::Connected { machine: mac(), version: None });
     }
 
     fn hear(&mut self, event: Event) {
@@ -778,14 +806,9 @@ impl Trial {
         self.waiting.clear();
         self.sent.clear();
         let disk = if keeping { std::mem::take(&mut self.disk) } else { Disk::default() };
-        let (orders, placing, runs) = (disk.orders.clone(), disk.placing.clone(), disk.runs.clone());
+        let kept = disk.kept();
         self.disk = disk;
-        let actions = self.factory.restore(
-            orders.into_values().collect(),
-            placing.into_values().collect(),
-            runs.into_values().collect(),
-            1,
-        );
+        let actions = self.factory.restore(kept, 1);
         self.act(actions);
         self.wake();
     }
@@ -842,7 +865,7 @@ impl Trial {
             Turn::Leave => {
                 self.hear(Event::Disconnected { machine: mac() });
                 self.sent.clear();
-                self.hear(Event::Connected { machine: mac() });
+                self.hear(Event::Connected { machine: mac(), version: None });
             }
             Turn::Look => self.look(),
         }

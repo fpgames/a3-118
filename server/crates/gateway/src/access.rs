@@ -1,7 +1,12 @@
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, PoisonError, RwLock},
+};
 
 use a3_core::{MachineId, NameError};
 use axum::http::{HeaderMap, header::AUTHORIZATION};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 const SHORTEST_SECRET: usize = 32;
@@ -44,10 +49,45 @@ pub enum AccessError {
     Name(#[from] NameError),
 }
 
+pub fn fingerprint(code: &str) -> String {
+    Sha256::digest(code.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().concat()
+}
+
+#[derive(Clone, Default)]
+pub struct Keys(Arc<RwLock<BTreeMap<MachineId, String>>>);
+
+impl fmt::Debug for Keys {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("***")
+    }
+}
+
+impl Keys {
+    pub fn replace(&self, all: BTreeMap<MachineId, String>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = all;
+    }
+
+    pub fn give(&self, machine: MachineId, code: &str) {
+        self.0.write().unwrap_or_else(PoisonError::into_inner).insert(machine, fingerprint(code));
+    }
+
+    pub fn revoke(&self, machine: &MachineId) {
+        self.0.write().unwrap_or_else(PoisonError::into_inner).remove(machine);
+    }
+
+    fn holder(&self, code: &str) -> Option<MachineId> {
+        let given = fingerprint(code);
+        let keys = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let holder = keys.iter().find(|(_, key)| key.as_bytes().ct_eq(given.as_bytes()).into());
+        holder.map(|(machine, _)| machine.clone())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Access {
     admin: Secret,
     machines: Vec<(MachineId, Secret)>,
+    keys: Keys,
 }
 
 impl Access {
@@ -66,7 +106,19 @@ impl Access {
             }
             known.push((name, secret));
         }
-        Ok(Self { admin, machines: known })
+        let keys = Keys::default();
+        for (name, secret) in &known {
+            keys.give(name.clone(), secret.reveal());
+        }
+        Ok(Self { admin, machines: known, keys })
+    }
+
+    pub fn keys(&self) -> Keys {
+        self.keys.clone()
+    }
+
+    pub fn fingerprints(&self) -> Vec<(MachineId, String)> {
+        self.machines.iter().map(|(name, secret)| (name.clone(), fingerprint(secret.reveal()))).collect()
     }
 
     pub fn machines(&self) -> impl Iterator<Item = &MachineId> {
@@ -90,8 +142,7 @@ impl Access {
     }
 
     pub(crate) fn machine(&self, headers: &HeaderMap) -> Option<MachineId> {
-        let given = bearer(headers)?;
-        self.machines.iter().find(|(_, secret)| secret.matches(given)).map(|(name, _)| name.clone())
+        self.keys.holder(bearer(headers)?)
     }
 }
 
@@ -101,7 +152,29 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, AccessError, Secret};
+    use a3_core::MachineId;
+    use axum::http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
+
+    use super::{Access, AccessError, Secret, fingerprint};
+
+    #[test]
+    fn a_code_works_from_the_moment_it_is_given_until_it_is_taken_back() {
+        let old = "b".repeat(32);
+        let access = Access::parse(&"a".repeat(32), &format!("mac-7={old}")).unwrap();
+        let who = |code: &str| {
+            let bearer = HeaderValue::from_str(&format!("Bearer {code}")).unwrap();
+            access.machine(&HeaderMap::from_iter([(AUTHORIZATION, bearer)])).map(|name| name.to_string())
+        };
+        let (mac, win) = (MachineId::parse("mac-7").unwrap(), MachineId::parse("win-1").unwrap());
+        assert_eq!((who(&old).as_deref(), who("new-code")), (Some("mac-7"), None));
+        access.keys().give(mac, "new-code");
+        assert_eq!((who(&old), who("new-code").as_deref()), (None, Some("mac-7")));
+        access.keys().replace([(win.clone(), fingerprint("other"))].into());
+        assert_eq!((who("new-code"), who("other").as_deref()), (None, Some("win-1")));
+        access.keys().revoke(&win);
+        assert_eq!(who("other"), None);
+        assert_eq!(who(&fingerprint("other")), None);
+    }
 
     #[test]
     fn secrets_are_long_unique_and_never_printed() {

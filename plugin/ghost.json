@@ -4,7 +4,7 @@
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
   "whenToUse": "工厂派来的活里写着要交图片、视频、模型、文档，或者要调用 deliver 交结论时",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",
@@ -12,7 +12,8 @@
   "settingsHtml": "settings.html",
   "showTaskPreferences": false,
   "agent": {
-    "tasks": true
+    "tasks": true,
+    "modelPreferences": true
   },
   "network": {
     "hosts": [],
@@ -20,7 +21,7 @@
       {
         "key": "server",
         "label": "工厂 Server",
-        "hint": "地址和口令由管理员给",
+        "hint": "地址和接入码在工厂的「机器」页拿",
         "inject": {
           "header": "Authorization",
           "format": "Bearer {value}"

@@ -1,3 +1,47 @@
+import type { Engine, Fast, Favorite, Group, Model } from "../generated/protocol.ts";
+
+export interface Entry {
+  readonly id: string;
+  readonly name: string;
+  readonly engine: Engine;
+  readonly engineName: string | undefined;
+  readonly provider: string;
+  readonly providerName: string;
+  readonly about: string;
+  readonly efforts: readonly string[];
+  readonly effortNames: Readonly<Record<string, string>>;
+  readonly usualEffort: string | undefined;
+  readonly speeds: readonly Fast[];
+  readonly shown: boolean;
+}
+
+export type Listing =
+  | {
+      readonly kind: "open";
+      readonly entries: readonly Entry[];
+      readonly locations: readonly { readonly device: string; readonly name: string }[];
+      readonly groups: readonly Group[];
+    }
+  | { readonly kind: "closed"; readonly reason: string };
+
+export interface Preferences {
+  readonly favorites: readonly Favorite[];
+  readonly recents: readonly Favorite[];
+}
+
+export interface Runtime {
+  readonly engine: Engine;
+  readonly provider: string;
+  readonly model: string;
+  readonly device?: string;
+}
+
+export interface Worker {
+  readonly session: string;
+  readonly runtime: Runtime;
+  readonly broken: boolean;
+}
+
 export interface Session {
   readonly id: string;
   readonly revision: number;
@@ -27,7 +71,12 @@ export interface Cindy {
   readonly read: (connection: string, cursor: number, waitMs: number) => Promise<Heard>;
   readonly close: (connection: string) => Promise<void>;
   readonly post: (url: string, body: string) => Promise<Reply>;
-  readonly createSession: (requestKey: string, title: string) => Promise<Session>;
+  readonly models: (device?: string) => Promise<Listing>;
+  readonly preferences: () => Promise<Preferences>;
+  readonly createSession: (requestKey: string, title: string, model?: Model) => Promise<Session>;
+  readonly setModel: (session: Session, model: Model) => Promise<Session>;
+  readonly runtimeOf: (session: string) => Promise<Runtime>;
+  readonly workers: (session: string) => Promise<readonly Worker[]>;
   readonly getSession: (id: string) => Promise<Session>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;
   readonly getRun: (hostRun: string) => Promise<HostRun>;

@@ -10,6 +10,7 @@ import {
   type Work,
 } from "../generated/protocol.ts";
 import type { Delivery, Link } from "../link/link.ts";
+import type { Inspected } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   image: "图片",
@@ -35,6 +36,7 @@ export type ToolReply =
 export interface ToolNeeds {
   readonly link: Link;
   readonly session: string | undefined;
+  readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
 }
@@ -109,7 +111,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, settled, alive } = needs;
+  const { link, session, inspect, settled, alive } = needs;
   switch (tool) {
     case "hand_in": {
       const asked = HandIn.safeParse(args);
@@ -139,7 +141,10 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
       if (session === undefined) return { ok: false, message: "Cindy 没有说是哪个会话在交，需要更新 Cindy" };
       const { run, ...result } = asked.data;
-      const delivery = await link.submit(run, { kind: "delivered", session, ...result });
+      const inspected = await inspect(run, session);
+      if (!inspected.ok) return { ok: false, message: inspected.reason };
+      const used = inspected.used === undefined ? {} : { used: inspected.used };
+      const delivery = await link.submit(run, { kind: "delivered", session, ...result, ...used });
       if (delivery.kind === "taken") settled(run);
       return received(delivery);
     }

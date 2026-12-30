@@ -15,6 +15,10 @@ pub(crate) enum Problem {
     Unauthorized,
     #[error("没有这个仓库的写入权限")]
     NotAllowed,
+    #[error("只有仓库的管理员能改")]
+    AdminOnly,
+    #[error("没有这个 Skill")]
+    NoSkill,
     #[error("Server 正在停下")]
     Stopping,
     #[error(transparent)]
@@ -34,6 +38,8 @@ impl Problem {
         match self {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::NotAllowed => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
+            Self::AdminOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
+            Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
             Self::Stopping | Self::Trouble(Trouble::Store) => {
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Stopping)
             }
@@ -46,15 +52,22 @@ impl Problem {
             Self::Trouble(Trouble::NoWorkspace) => (StatusCode::CONFLICT, ErrorCode::NoWorkspace),
             Self::Trouble(Trouble::GitHub(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::GithubFailed),
             Self::Trouble(Trouble::NotPublic(_)) => (StatusCode::CONFLICT, ErrorCode::NotPublic),
+            Self::Trouble(Trouble::NoStore) => (StatusCode::CONFLICT, ErrorCode::NoStore),
+            Self::Trouble(Trouble::Away(_)) => (StatusCode::CONFLICT, ErrorCode::NoAnswer),
+            Self::Trouble(Trouble::NoAnswer) => (StatusCode::GATEWAY_TIMEOUT, ErrorCode::NoAnswer),
+            Self::Trouble(Trouble::BadPipeline(_)) => (StatusCode::BAD_REQUEST, ErrorCode::BadPipeline),
+            Self::Trouble(Trouble::ProposalWaiting(_)) => (StatusCode::CONFLICT, ErrorCode::ProposalWaiting),
+            Self::Trouble(Trouble::Stale(_)) => (StatusCode::CONFLICT, ErrorCode::Stale),
             Self::Trouble(Trouble::NoLogin) => (StatusCode::NOT_FOUND, ErrorCode::NoLogin),
             Self::Refused(refusal) | Self::Trouble(Trouble::Refused(refusal)) => match refusal {
                 Refusal::UnknownMachine(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
+                Refusal::RepeatedMachine(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedMachine),
+                Refusal::StillWorking(..) => (StatusCode::CONFLICT, ErrorCode::Busy),
                 Refusal::UnknownRun(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
                 Refusal::RepeatedRun(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedRun),
                 Refusal::NotYours(_) => (StatusCode::FORBIDDEN, ErrorCode::NotYours),
                 Refusal::NothingToContinue(_) => (StatusCode::CONFLICT, ErrorCode::NothingToContinue),
                 Refusal::SessionElsewhere(_) => (StatusCode::CONFLICT, ErrorCode::SessionElsewhere),
-                Refusal::BadText => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::AnswerTooLong => (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong),
                 Refusal::Full | Refusal::TooManyOrders => (StatusCode::INSUFFICIENT_STORAGE, ErrorCode::Full),
                 Refusal::AlreadyFinished(_) => (StatusCode::CONFLICT, ErrorCode::AlreadyFinished),
@@ -73,9 +86,13 @@ impl Problem {
                 Refusal::NoConfig => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::BadConfig),
                 Refusal::BadConfig(_) => (StatusCode::CONFLICT, ErrorCode::BadConfig),
                 Refusal::NotNow(_) => (StatusCode::CONFLICT, ErrorCode::NotNow),
-                Refusal::UnknownPipeline(_) | Refusal::NoSuchStep(_) | Refusal::NoReason => {
-                    (StatusCode::BAD_REQUEST, ErrorCode::BadRequest)
-                }
+                Refusal::BadText
+                | Refusal::PlainMachine(_)
+                | Refusal::BadTuning
+                | Refusal::BadModel
+                | Refusal::UnknownPipeline(_)
+                | Refusal::NoSuchStep(_)
+                | Refusal::NoReason => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::UnknownOrder(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownOrder),
                 Refusal::RepeatedOrder(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedOrder),
             },

@@ -106,7 +106,13 @@ struct Serve {
     listen: SocketAddr,
     #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
     admin_token: String,
-    #[arg(long, env = "A3_MACHINES", hide_env_values = true, help = "名字=口令，多台用逗号隔开")]
+    #[arg(
+        long,
+        env = "A3_MACHINES",
+        default_value = "",
+        hide_env_values = true,
+        help = "名字=口令，多台用逗号隔开。平时在界面里加机器，不用写"
+    )]
     machines: String,
     #[command(flatten)]
     files: Files,
@@ -273,7 +279,7 @@ impl Server {
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt().json().with_writer(std::io::stderr).init();
-    match start(Cli::parse().command).await {
+    match Box::pin(start(Cli::parse().command)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             error!("{problem}");
@@ -368,7 +374,7 @@ fn state(order: &OrderView) -> String {
     let step = named.map_or("", |step| step.name.as_str());
     let text = match &order.state {
         OrderState::Opening => "正在开 PR".to_owned(),
-        OrderState::Queued => format!("「{step}」等机器"),
+        OrderState::Queued { .. } => format!("「{step}」等机器"),
         OrderState::Working { run, .. } => format!("「{step}」在做 {run}"),
         OrderState::Asking => format!("「{step}」等人看"),
         OrderState::Recording => format!("「{step}」正在记结果"),

@@ -1,12 +1,13 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 pub mod event {
     pub const HELLO: &str = "hello";
     pub const WORK: &str = "work";
     pub const DROPPED: &str = "dropped";
+    pub const LOOK: &str = "look";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
 }
@@ -34,6 +35,116 @@ pub struct Work {
     pub expects: Vec<FileKind>,
     pub delivers: bool,
     pub team: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    ClaudeCode,
+    Codex,
+    Pi,
+    Acp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Fast {
+    Off,
+    On,
+    Ultra,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Model {
+    pub engine: Engine,
+    pub provider: String,
+    pub model: String,
+    pub effort: String,
+    pub fast: Fast,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Look {
+    pub look: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    Own,
+    Computer,
+    Share,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EffortView {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ListedModel {
+    pub id: String,
+    pub name: String,
+    pub engine: Engine,
+    pub engine_name: String,
+    pub provider: String,
+    pub provider_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<EffortView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speeds: Vec<Fast>,
+    pub shown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Place {
+    pub kind: PlaceKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    pub models: Vec<ListedModel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Favorite {
+    pub provider: String,
+    pub model: String,
+    pub engine: Engine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub fast: Fast,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Catalog {
+    pub places: Vec<Place>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<Favorite>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recents: Vec<Favorite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -138,6 +249,11 @@ pub enum RunResult {
         checks: Vec<Check>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        used: Option<String>,
+    },
+    Unfit {
+        reason: String,
     },
     Failed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -266,12 +382,29 @@ pub struct CommandOrder {
     pub command: Command,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Wait {
+    NoMachine,
+    NotTaken,
+    Paused,
+    Away,
+    Busy,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OrderState {
     Opening,
-    Queued,
-    Working { run: String, since_ms: u64 },
+    Queued {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait: Option<Wait>,
+    },
+    Working {
+        run: String,
+        machine: String,
+        since_ms: u64,
+    },
     Asking,
     Recording,
     Finishing,
@@ -279,7 +412,9 @@ pub enum OrderState {
     Cancelling,
     Merged,
     Cancelled,
-    Stopped { reason: String },
+    Stopped {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -329,6 +464,8 @@ pub struct AttemptView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileView>,
     pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -412,9 +549,94 @@ pub struct Me {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Tuning {
+    pub enabled: bool,
+    pub slots: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipelines: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Doing {
+    pub order: u64,
+    pub title: String,
+    pub step: String,
+    pub since_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineView {
     pub machine: String,
     pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at_ms: Option<u64>,
+    pub tuning: Tuning,
+    pub doing: Vec<Doing>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JoinMachine {
+    pub machine: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Joined {
+    pub code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Chosen {
+    pub pipeline: String,
+    pub step: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkillText {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Running {
+    pub pipeline: String,
+    pub orders: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Proposal {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Workshop {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    pub pipelines: Vec<PipelineView>,
+    pub skills: Vec<SkillText>,
+    pub chosen: Vec<Chosen>,
+    pub running: Vec<Running>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<Proposal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SavePipeline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub pipeline: PipelineView,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillText>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -447,6 +669,14 @@ pub enum ErrorCode {
     NotNow,
     NoLogin,
     NotAllowed,
+    AdminOnly,
+    NoAnswer,
+    RepeatedMachine,
+    Busy,
+    BadPipeline,
+    ProposalWaiting,
+    Stale,
+    NoStore,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -479,4 +709,13 @@ pub struct Protocol {
     pub shop: Shop,
     pub event_view: EventView,
     pub me: Me,
+    pub look: Look,
+    pub catalog: Catalog,
+    pub tuning: Tuning,
+    pub join_machine: JoinMachine,
+    pub joined: Joined,
+    pub chosen: Chosen,
+    pub skill_text: SkillText,
+    pub workshop: Workshop,
+    pub save_pipeline: SavePipeline,
 }

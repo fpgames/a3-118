@@ -5,10 +5,12 @@ import {
   HandedIn,
   Hello,
   Inputs,
+  Look,
   PROTOCOL,
   ResultReply,
   Tickets,
   Work,
+  type Catalog,
   type Offer,
   type RunResult,
 } from "../generated/protocol.ts";
@@ -26,6 +28,7 @@ export type Delivery =
 export interface Heard {
   readonly works: readonly Work[];
   readonly dropped: readonly string[];
+  readonly looks: readonly string[];
   readonly open?: readonly string[];
 }
 
@@ -41,9 +44,11 @@ export interface Link {
   readonly check: (run: string) => Promise<Answer<HandedIn>>;
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
+  readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
 }
 
 export interface LinkNeeds {
+  readonly version: string;
   readonly cindy: Pick<Cindy, "server" | "open" | "read" | "close" | "post">;
   readonly nowMs: () => number;
   readonly sleep: (ms: number) => Promise<void>;
@@ -67,11 +72,11 @@ const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
 const Complaint = z.object({ code: z.string(), message: z.string() });
 const INCOMPLETE = "missing_files";
-const NOTHING: Heard = { works: [], dropped: [] };
+const NOTHING: Heard = { works: [], dropped: [], looks: [] };
 
 class LinkDown extends Error {}
 
-export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
+export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds): Link {
   let state: LinkState = { kind: "unset" };
   let line: Line | undefined;
   let failures = 0;
@@ -98,13 +103,15 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
 
   const dial = async (server: string): Promise<void> => {
     become({ kind: "connecting", server });
-    const opened = await cindy.open(`https://${server}/v1/work`);
+    const opened = await cindy.open(`https://${server}/v1/work?version=${encodeURIComponent(version)}`);
     switch (opened.kind) {
       case "open":
         line = { server, connection: opened.connection, cursor: 0, rest: "", heardAtMs: nowMs() };
         return;
       case "refused":
-        throw new LinkDown(opened.status === 401 ? "口令不对" : `Server 回了 ${opened.status}`);
+        throw new LinkDown(
+          opened.status === 401 ? "接入码不对，或者这台机器已经被移除了" : `Server 回了 ${opened.status}`,
+        );
       case "unreachable":
         throw new LinkDown(opened.reason);
     }
@@ -124,6 +131,8 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
         return { ...NOTHING, works: [read(Work, data)] };
       case "dropped":
         return { ...NOTHING, dropped: [read(Dropped, data).run] };
+      case "look":
+        return { ...NOTHING, looks: [read(Look, data).look] };
       default:
         return NOTHING;
     }
@@ -143,6 +152,7 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
     return {
       works: parts.flatMap((part) => part.works),
       dropped: parts.flatMap((part) => part.dropped),
+      looks: parts.flatMap((part) => part.looks),
       ...(open === undefined ? {} : { open }),
     };
   };
@@ -153,7 +163,7 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
     shape: T,
   ): Promise<Answer<z.infer<T>>> => {
     if (state.kind !== "online") return { ok: false, reason: "现在连不上 Server，过一会儿再试" };
-    const reply = await cindy.post(`https://${state.server}/v1/runs/${path}`, JSON.stringify(body));
+    const reply = await cindy.post(`https://${state.server}/v1/${path}`, JSON.stringify(body));
     if (reply.kind === "unreachable") return { ok: false, reason: `连不上 Server：${reply.reason}` };
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
     const failure = Complaint.safeParse(json(reply.body));
@@ -205,11 +215,12 @@ export function createLink({ cindy, nowMs, sleep, report }: LinkNeeds): Link {
       const { code, message } = failure.data;
       return { kind: code === INCOMPLETE ? "incomplete" : "refused", reason: message };
     },
-    offer: (run, files) => ask(`${encodeURIComponent(run)}/files`, { files }, Tickets),
-    check: (run) => ask(`${encodeURIComponent(run)}/files/stored`, {}, HandedIn),
-    inputs: (run) => ask(`${encodeURIComponent(run)}/inputs`, {}, Inputs),
+    offer: (run, files) => ask(`runs/${encodeURIComponent(run)}/files`, { files }, Tickets),
+    check: (run) => ask(`runs/${encodeURIComponent(run)}/files/stored`, {}, HandedIn),
+    inputs: (run) => ask(`runs/${encodeURIComponent(run)}/inputs`, {}, Inputs),
     attach: async (run, session) =>
-      (await ask(`${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+      (await ask(`runs/${encodeURIComponent(run)}/session`, { session }, ResultReply)).ok,
+    show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,
   };
 }
 

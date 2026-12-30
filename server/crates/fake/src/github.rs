@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{get, patch, post, put},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
@@ -78,6 +78,7 @@ struct Repo {
     writes: Vec<String>,
     page: usize,
     down: bool,
+    only_way: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -122,6 +123,8 @@ impl GitHub {
             .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit))
             .route("/repos/someone/game/git/ref/heads/{*branch}", get(branch))
             .route("/repos/someone/game/git/refs", post(open_branch))
+            .route("/repos/someone/game/git/refs/heads/{*branch}", patch(move_branch).delete(drop_branch))
+            .route("/repos/someone/game/pulls/{number}/merge", put(merge_pull))
             .route("/repos/someone/game/git/commits/{sha}", get(commit))
             .route("/repos/someone/game/git/commits", post(add_commit))
             .route("/repos/someone/game/git/trees", post(add_tree))
@@ -143,6 +146,10 @@ impl GitHub {
 
     pub fn set_page(&self, page: usize) {
         self.shared.repo().page = page;
+    }
+
+    pub fn merge_only_by(&self, way: &'static str) {
+        self.shared.repo().only_way = Some(way);
     }
 
     pub async fn hung(&self) {
@@ -223,18 +230,7 @@ impl GitHub {
     }
 
     pub fn merge(&self, number: u64) {
-        let mut repo = self.shared.repo();
-        repo.change(number, |entry| {
-            entry.closed = true;
-            let pull = entry.pull.as_mut().unwrap();
-            assert!(!pull.draft, "草稿不能合并");
-            pull.merged = true;
-        });
-        let body = repo.entries.get(index(number)).unwrap().body.clone();
-        let closed = body.lines().find_map(|line| line.strip_prefix("Closes #")?.trim().parse().ok());
-        if let Some(issue) = closed {
-            repo.change(issue, |entry| entry.closed = true);
-        }
+        self.shared.repo().merge(number);
     }
 }
 
@@ -268,6 +264,29 @@ impl Repo {
             pull,
         });
         self.entries.len().try_into().unwrap()
+    }
+
+    fn merge(&mut self, number: u64) {
+        let mut head = String::new();
+        self.change(number, |entry| {
+            entry.closed = true;
+            let pull = entry.pull.as_mut().unwrap();
+            assert!(!pull.draft, "草稿不能合并");
+            pull.merged = true;
+            head.clone_from(&pull.head);
+        });
+        let files = self.branches.get(&head).cloned().unwrap_or_default();
+        self.branches.get_mut(MAIN).unwrap().extend(files);
+        let body = self.entries.get(index(number)).unwrap().body.clone();
+        let closed = body.lines().find_map(|line| line.strip_prefix("Closes #")?.trim().parse().ok());
+        if let Some(issue) = closed {
+            self.change(issue, |entry| entry.closed = true);
+        }
+    }
+
+    fn committed(&self, body: &Value) -> Option<Files> {
+        let commit: usize = text(body, "sha").strip_prefix("commit-")?.parse().ok()?;
+        self.trees.get(self.commits.get(commit)?.0).cloned()
     }
 
     fn change(&mut self, number: u64, change: impl FnOnce(&mut Entry)) {
@@ -440,8 +459,11 @@ async fn comment(State(shared): State<Shared>, Path(number): Path<u64>, Json(bod
 
 async fn pulls(State(shared): State<Shared>, Query(asked): Asked) -> Response {
     let head = asked.get("head").and_then(|head| head.split_once(':')).map(|(_, head)| head.to_owned());
+    let all = asked.get("state").is_some_and(|state| state == "all");
     let matching = |entry: &Value| {
-        entry.get("pull_request").is_some() && head.as_deref().is_none_or(|head| text(entry, "head") == head)
+        entry.get("pull_request").is_some()
+            && head.as_deref().is_none_or(|head| text(entry, "head") == head)
+            && (all || text(entry, "state") == "open")
     };
     let found = shared.repo().numbered().filter(matching).collect();
     paged(&shared, "/pulls", &asked, found)
@@ -527,8 +549,12 @@ async fn commit(State(shared): State<Shared>, Path(sha): Path<String>) -> Reply 
 async fn add_tree(State(shared): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
     let mut repo = shared.repo();
     let items = body.get("tree").and_then(Value::as_array).into_iter().flatten();
-    let files = items.map(|item| (text(item, "path").to_owned(), text(item, "content").to_owned()));
-    repo.trees.push(files.collect());
+    let files: Vec<_> =
+        items.map(|item| (text(item, "path").to_owned(), text(item, "content").to_owned())).collect();
+    let base = text(&body, "base_tree").strip_prefix("tree-").and_then(|tree| tree.parse::<usize>().ok());
+    let mut tree = base.and_then(|base| repo.trees.get(base).cloned()).unwrap_or_default();
+    tree.extend(files);
+    repo.trees.push(tree);
     Json(json!({ "sha": format!("tree-{}", repo.trees.len() - 1) }))
 }
 
@@ -546,11 +572,38 @@ async fn open_branch(State(shared): State<Shared>, Json(body): Json<Value>) -> R
     if repo.branches.contains_key(&name) {
         return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "Reference already exists"));
     }
-    let commit = text(&body, "sha").strip_prefix("commit-").and_then(|commit| commit.parse::<usize>().ok());
-    let (tree, _) = commit.and_then(|commit| repo.commits.get(commit).copied()).ok_or_else(missing)?;
-    let files = repo.trees.get(tree).cloned().ok_or_else(missing)?;
+    let files = repo.committed(&body).ok_or_else(missing)?;
     repo.branches.insert(name, files);
     Ok(Json(json!({})))
+}
+
+async fn move_branch(
+    State(shared): State<Shared>,
+    Path(branch): Path<String>,
+    Json(body): Json<Value>,
+) -> Reply {
+    let mut repo = shared.repo();
+    let files = repo.committed(&body).ok_or_else(missing)?;
+    *repo.branches.get_mut(&branch).ok_or_else(missing)? = files;
+    Ok(Json(json!({})))
+}
+
+async fn drop_branch(State(shared): State<Shared>, Path(branch): Path<String>) -> Response {
+    match shared.repo().branches.remove(&branch) {
+        Some(_) => StatusCode::NO_CONTENT.into_response(),
+        None => refuse(StatusCode::UNPROCESSABLE_ENTITY, "Reference does not exist"),
+    }
+}
+
+async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
+    let mut repo = shared.repo();
+    let way = text(&body, "merge_method");
+    if repo.only_way.is_some_and(|only| only != way) {
+        let message = format!("{way} merges are not allowed on this repository.");
+        return Err(refuse(StatusCode::METHOD_NOT_ALLOWED, &message));
+    }
+    repo.merge(number);
+    Ok(Json(json!({ "merged": true })))
 }
 
 async fn root(state: State<Shared>, asked: Asked, headers: HeaderMap) -> Response {
@@ -576,7 +629,9 @@ async fn content(
     let inside = files.keys().filter_map(|name| {
         let rest = name.strip_prefix(&folder)?;
         let first = rest.split('/').next()?;
-        Some((first.to_owned(), json!({ "name": first, "path": format!("{folder}{first}") })))
+        let kind = if rest.contains('/') { "dir" } else { "file" };
+        let shown = json!({ "name": first, "path": format!("{folder}{first}"), "type": kind });
+        Some((first.to_owned(), shown))
     });
     let items: BTreeMap<_, _> = inside.collect();
     if items.is_empty() && !path.is_empty() {

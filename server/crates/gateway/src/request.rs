@@ -1,13 +1,16 @@
 use a3_core::{
-    Ask, Command, CommandKey, Config, Entry, FileKind, FileName, MachineId, Offer, Order, OrderId, OrderKey,
-    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, SessionId, Spec, Work,
+    Ask, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model, Offer,
+    Order, OrderId, OrderKey, Outcome, Person, PipelineId, Proposal, Receipt, Refusal, Run, RunId, SessionId,
+    Spec, StepId, StepKey, Tuning, Wait, Work,
 };
+use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[derive(Debug)]
 pub enum Call {
-    Do(Work),
+    Do(Box<Work>),
     Drop(RunId),
+    Look(String),
 }
 
 #[derive(Debug)]
@@ -34,6 +37,18 @@ pub enum Trouble {
     NoLogin,
     #[error("数据库出错了，稍后再试")]
     Store,
+    #[error("Server 没有配数据库，在界面里加的机器存不下来")]
+    NoStore,
+    #[error("{0} 不在线，看不到它有哪些模型")]
+    Away(MachineId),
+    #[error("那台电脑没有回应。看看 Cindy 是不是开着，再试一次")]
+    NoAnswer,
+    #[error("{0}")]
+    BadPipeline(String),
+    #[error("{0}")]
+    ProposalWaiting(String),
+    #[error("{0}")]
+    Stale(String),
 }
 
 #[derive(Debug)]
@@ -81,10 +96,58 @@ pub struct Shopfront {
     pub config: Option<Result<Config, String>>,
 }
 
+#[derive(Debug, Clone)]
+pub enum Told {
+    News(Entry),
+    Changed,
+}
+
 #[derive(Debug)]
 pub struct Following {
     pub backlog: Option<Vec<Entry>>,
-    pub coming: broadcast::Receiver<Entry>,
+    pub coming: broadcast::Receiver<Told>,
+}
+
+#[derive(Debug)]
+pub struct Shown {
+    pub order: Order,
+    pub wait: Option<Wait>,
+    pub machine: Option<MachineId>,
+}
+
+#[derive(Debug)]
+pub struct Doing {
+    pub order: OrderId,
+    pub title: String,
+    pub step: String,
+    pub since_ms: u64,
+}
+
+#[derive(Debug)]
+pub struct Station {
+    pub machine: Machine,
+    pub online: bool,
+    pub doing: Vec<Doing>,
+}
+
+#[derive(Debug)]
+pub struct Bench {
+    pub commit: Option<String>,
+    pub config: Option<Result<Config, String>>,
+    pub chosen: Vec<(StepKey, Model)>,
+    pub running: Vec<(PipelineId, usize)>,
+    pub proposal: Option<Proposal>,
+}
+
+#[derive(Debug)]
+pub enum Arrange {
+    Join { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
+    Rekey { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
+    Tune { machine: MachineId, tuning: Tuning, reply: oneshot::Sender<Result<Receipt, Refusal>> },
+    Leave { machine: MachineId, reply: oneshot::Sender<Result<Receipt, Refusal>> },
+    Choose { step: StepKey, model: Option<Model>, reply: oneshot::Sender<Result<Receipt, Refusal>> },
+    Look { machine: MachineId, reply: oneshot::Sender<Result<Catalog, Trouble>> },
+    Looked { machine: MachineId, look: String, catalog: Catalog, reply: oneshot::Sender<Receipt> },
 }
 
 #[derive(Debug)]
@@ -105,7 +168,7 @@ pub enum Request {
         key: CommandKey,
         by: Person,
         command: Command,
-        reply: oneshot::Sender<Result<Order, Trouble>>,
+        reply: oneshot::Sender<Result<Shown, Trouble>>,
     },
     Shop {
         reply: oneshot::Sender<Shopfront>,
@@ -158,6 +221,7 @@ pub enum Request {
     },
     Listen {
         machine: MachineId,
+        version: Option<String>,
         reply: oneshot::Sender<Result<Listening, Refusal>>,
     },
     Show {
@@ -169,17 +233,42 @@ pub enum Request {
         spec: Spec,
         by: Person,
         pipeline: PipelineId,
-        reply: oneshot::Sender<Result<Order, Trouble>>,
+        reply: oneshot::Sender<Result<Shown, Trouble>>,
     },
     Orders {
-        reply: oneshot::Sender<Vec<Order>>,
+        reply: oneshot::Sender<Vec<Shown>>,
     },
     Order {
         order: OrderId,
-        reply: oneshot::Sender<Option<Order>>,
+        reply: oneshot::Sender<Option<Shown>>,
     },
     Machines {
-        reply: oneshot::Sender<Vec<(MachineId, bool)>>,
+        reply: oneshot::Sender<Vec<Station>>,
+    },
+    Arrange(Arrange),
+    Bench {
+        reply: oneshot::Sender<Bench>,
+    },
+    Edit {
+        edit: Edit,
+        seen: Option<String>,
+        by: Person,
+        reply: oneshot::Sender<Result<Proposal, Trouble>>,
+    },
+    Accept {
+        number: u64,
+        reply: oneshot::Sender<Result<(), Trouble>>,
+    },
+    Withdraw {
+        number: u64,
+        reply: oneshot::Sender<Result<(), Trouble>>,
+    },
+    Skills {
+        reply: oneshot::Sender<Result<Vec<String>, Trouble>>,
+    },
+    Skill {
+        name: StepId,
+        reply: oneshot::Sender<Result<Option<String>, Trouble>>,
     },
 }
 

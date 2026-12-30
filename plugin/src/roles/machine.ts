@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
-import type { RunResult, Work } from "../generated/protocol.ts";
+import { Model, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
 import { briefing, lacking, nudge } from "./hand-in.ts";
+import * as models from "./models.ts";
 
 const Note = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opened"), session: z.string(), revision: z.number() }),
@@ -13,6 +14,8 @@ const Note = z.discriminatedUnion("kind", [
     hostRun: z.string(),
     reminders: z.number().default(0),
     delivers: z.boolean().default(false),
+    team: z.boolean().default(false),
+    model: Model.optional(),
     quietSinceMs: z.number().optional(),
   }),
 ]);
@@ -28,13 +31,29 @@ interface Waiting {
 export interface MachineNeeds {
   readonly cindy: Pick<
     Cindy,
-    "createSession" | "getSession" | "send" | "getRun" | "cancel" | "readMessage" | "load" | "save"
+    | "models"
+    | "preferences"
+    | "createSession"
+    | "getSession"
+    | "setModel"
+    | "runtimeOf"
+    | "workers"
+    | "send"
+    | "getRun"
+    | "cancel"
+    | "readMessage"
+    | "load"
+    | "save"
   >;
   readonly link: Link;
   readonly nowMs: () => number;
 }
 
+export type Inspected =
+  { readonly ok: true; readonly used?: string } | { readonly ok: false; readonly reason: string };
+
 export interface Machine {
+  readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly step: () => Promise<void>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -44,6 +63,8 @@ const BUSY_WAIT_MS = 2_000;
 const IDLE_WAIT_MS = 20_000;
 const GIVE_UP_MS = 10 * 60_000;
 const QUIET_MS = 10 * 60_000;
+const BROKEN_MS = 60_000;
+const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
 
@@ -111,13 +132,17 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     return session;
   };
 
-  const openSession = async ({ run, session }: Work): Promise<Session> =>
-    open(
-      run,
-      typeof session === "string"
-        ? await cindy.getSession(session)
-        : await cindy.createSession(`${run}-open`, `工厂 ${run}`),
-    );
+  const openSession = async ({ run, session, team, model }: Work): Promise<Session> => {
+    const own = team ? undefined : (model ?? undefined);
+    if (typeof session !== "string")
+      return open(run, await cindy.createSession(`${run}-open`, `工厂 ${run}`, own));
+    const known = await cindy.getSession(session);
+    return open(run, own === undefined ? known : await cindy.setModel(known, own));
+  };
+
+  const unfit = async (run: string, reason: string): Promise<void> => {
+    await deliver(run, { kind: "unfit", reason: fit(reason, link.answerLimitBytes()) });
+  };
 
   const send = async (session: Session, run: string, text: string): Promise<string> => {
     try {
@@ -129,7 +154,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   const ask = async ({ work, sinceMs }: Waiting): Promise<void> => {
-    const { run, delivers } = work;
+    const { run, delivers, team } = work;
+    const model = work.model ?? undefined;
     const text = work.text + briefing(work);
     const note = (await recall()).get(run);
     if (note?.kind === "asked") {
@@ -141,15 +167,22 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       return;
     }
     try {
+      const lack = note || model === undefined ? undefined : await models.lacking(cindy, model);
+      if (lack !== undefined) {
+        await unfit(run, lack);
+        return;
+      }
       const session = note ? { id: note.session, revision: note.revision } : await openSession(work);
       if (!(await link.attach(run, session.id))) return;
       const hostRun = await send(session, run, text);
-      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0, delivers });
+      const about = { delivers, team, ...(model === undefined ? {} : { model }) };
+      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0, ...about });
       waiting.delete(run);
     } catch (error) {
       if (!(error instanceof CindyError)) throw error;
       if (error.retryable && nowMs() - sinceMs < GIVE_UP_MS) return;
-      await giveBack(run, note?.session, error.message);
+      if (error.code === NO_ROUTE && model !== undefined) await unfit(run, error.message);
+      else await giveBack(run, note?.session, error.message);
     }
   };
 
@@ -167,8 +200,49 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   const watch = async (run: string, note: Asked): Promise<void> => {
+    const quietMs = nowMs() - (note.quietSinceMs ?? nowMs());
     if (note.quietSinceMs === undefined) await write(run, { ...note, quietSinceMs: nowMs() });
+    else if (note.team && quietMs >= BROKEN_MS && (await isBroken(note.session)))
+      await giveBack(run, note.session, "协同会话出错停下了，原因在那台电脑的会话里");
     else if (nowMs() - note.quietSinceMs >= QUIET_MS) await remind(run, note, nudge(run), "还是没有交结论");
+  };
+
+  const isBroken = async (session: string): Promise<boolean> => {
+    const workers = await cindy.workers(session);
+    return workers.length > 0 && workers.every(({ broken }) => broken);
+  };
+
+  const inspect = async (run: string, session: string): Promise<Inspected> => {
+    const note = (await recall()).get(run);
+    if (note?.kind !== "asked") return { ok: true };
+    const { team, model } = note;
+    try {
+      const workers = team ? await cindy.workers(note.session) : [];
+      const worker = workers.find((one) => one.session === session)?.runtime;
+      const used = session === note.session ? await cindy.runtimeOf(session) : worker;
+      if (!used) {
+        if (model === undefined) return { ok: true };
+        return { ok: false, reason: "还查不到你用的是哪个模型，过一会儿再交一次" };
+      }
+      const wanted = team && session === note.session ? undefined : model;
+      const name = await models.nameOf(cindy, used, wanted);
+      if (wanted === undefined || models.matches(used, wanted)) return { ok: true, used: name };
+      const again = "告诉主会话，照任务单里的参数重新开一个协同会话来做";
+      return { ok: false, reason: `这个节点指定用「${wanted.name}」，你用的是「${name}」，不能交。${again}` };
+    } catch (error) {
+      if (!(error instanceof CindyError)) throw error;
+      return model === undefined
+        ? { ok: true }
+        : { ok: false, reason: `现在查不到你用的是哪个模型，过一会儿再交一次。${error.message}` };
+    }
+  };
+
+  const show = async (look: string): Promise<void> => {
+    try {
+      await link.show(look, await models.collect(cindy));
+    } catch (error) {
+      console.error("模型清单没交上去", error);
+    }
   };
 
   const collect = async (run: string, note: Asked): Promise<void> => {
@@ -179,7 +253,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
         case "working":
           return;
         case "failed":
-          await giveBack(run, session, state.reason);
+          await giveBack(run, session, note.model ? `${note.model.name}：${state.reason}` : state.reason);
           return;
         case "answered": {
           if (note.delivers) {
@@ -210,6 +284,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   return {
+    inspect,
     settled: (run) => {
       settled.add(run);
     },
@@ -219,7 +294,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     step: async () => {
       await catchUp();
       const busy = waiting.size > 0 || (await recall()).size > 0;
-      const { works, dropped, open } = await link.next(busy ? BUSY_WAIT_MS : IDLE_WAIT_MS);
+      const { works, dropped, looks, open } = await link.next(busy ? BUSY_WAIT_MS : IDLE_WAIT_MS);
+      for (const look of looks) void show(look);
       const known = [...waiting.keys(), ...(await recall()).keys()];
       const gone = open === undefined ? [] : known.filter((run) => !open.includes(run));
       for (const work of works) {

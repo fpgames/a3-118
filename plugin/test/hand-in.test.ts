@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { HandedIn, Offer, RunResult, Tickets } from "../src/generated/protocol.ts";
 import type { Answer, Delivery, Link } from "../src/link/link.ts";
 import { briefing, useTool } from "../src/roles/hand-in.ts";
+import type { Inspected } from "../src/roles/machine.ts";
 
 const FILE: Offer = { name: "灯.glb", bytes: 3, md5: "0".repeat(32) };
 const UPLOAD = {
@@ -20,14 +21,22 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     check: () => Promise.resolve(checked),
     inputs: unused,
     attach: unused,
+    show: unused,
   };
 }
 
+let inspected: Inspected = { ok: true };
 const settled: string[] = [];
 const alive: string[] = [];
 const use = (link: Link, tool: string, args: unknown, session: string | undefined = "s-1") =>
   useTool(
-    { link, session, settled: (run) => settled.push(run), alive: (run) => alive.push(run) },
+    {
+      link,
+      session,
+      inspect: () => Promise.resolve(inspected),
+      settled: (run) => settled.push(run),
+      alive: (run) => alive.push(run),
+    },
     tool,
     args,
   );
@@ -107,7 +116,15 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   delivery = { kind: "later" };
   expect(await use(link, "deliver", args)).toMatchObject({ ok: false });
   expect(settled).toEqual(["r1"]);
-  const nobody = { link, session: undefined, settled: () => undefined, alive: () => undefined };
+  inspected = { ok: false, reason: "用错了模型" };
+  delivery = { kind: "taken" };
+  expect(await use(link, "deliver", args)).toEqual({ ok: false, message: "用错了模型" });
+  expect(asked).toHaveLength(3);
+  inspected = { ok: true, used: "Coast 3" };
+  expect(await use(link, "deliver", args)).toMatchObject({ ok: true });
+  expect(asked.at(-1)).toMatchObject(["r1", { used: "Coast 3" }]);
+  const inspect = () => Promise.resolve(inspected);
+  const nobody = { link, session: undefined, inspect, settled: () => undefined, alive: () => undefined };
   expect(await useTool(nobody, "deliver", args)).toMatchObject({ ok: false });
   expect(await use(link, "deliver", { ...args, verdict: "差不多" })).toMatchObject({ ok: false });
 });

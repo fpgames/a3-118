@@ -6,4 +6,4 @@ mod machine;
 
 pub use database::Database;
 pub use github::{Fault, GitHub, LOGIN, REPO, TOKEN};
-pub use machine::{Machine, Script, delivered};
+pub use machine::{Machine, Script, catalog, delivered};

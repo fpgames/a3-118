@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
+mod control;
+
 use std::{
     collections::BTreeSet,
     sync::{
@@ -169,7 +171,10 @@ impl Server {
                 sleep(Duration::from_millis(5)).await;
             }
         };
-        timeout(SOON, reached).await.unwrap_or_else(|_| panic!("没等到：{what}"))
+        let Ok(order) = timeout(SOON, reached).await else {
+            panic!("没等到：{what}，现在是 {:?}", client.order(number).await.map(|order| order.state))
+        };
+        order
     }
 
     async fn ready(&self, number: u64) -> OrderView {
@@ -366,7 +371,7 @@ async fn work_waits_while_github_is_away() {
     let github = workshop().await;
     let server = Server::start(&github).await;
     let number = server.place("one").await;
-    server.until(number, "等机器", |order| order.state == OrderState::Queued).await;
+    server.until(number, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     github.set_down(true);
     let _machine = server.machine();
     server.until(number, "等着记结果", |order| order.state == OrderState::Recording).await;
@@ -401,7 +406,7 @@ async fn only_what_the_server_signed_counts() {
 
     let server = Server::start(&github).await;
     let real = server.place("one").await;
-    server.until(real, "等机器", |order| order.state == OrderState::Queued).await;
+    server.until(real, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     github.add_comment(
         real,
         &fake_result.replace(&format!("\"order\":{forged}"), &format!("\"order\":{real}")),
@@ -411,7 +416,7 @@ async fn only_what_the_server_signed_counts() {
     drop(server);
 
     let server = Server::start(&github).await;
-    let order = server.until(real, "等机器", |order| order.state == OrderState::Queued).await;
+    let order = server.until(real, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     assert_eq!(order.attempts, []);
     let known: Vec<_> = server.client().orders().await.unwrap().iter().map(|order| order.number).collect();
     assert_eq!(known, [real]);

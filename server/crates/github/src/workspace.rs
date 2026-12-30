@@ -23,7 +23,7 @@ use crate::{
 const LOG_BRANCH: &str = "a3-118-log";
 const ISSUE_TEMPLATE: &str = ".a3-118/issue.md";
 const PULL_TEMPLATE: &str = ".a3-118/pull.md";
-const CONFIG: &str = ".a3-118/config.json";
+pub(crate) const CONFIG: &str = ".a3-118/config.json";
 const CONFIGS_KEPT: usize = 50;
 const USUAL_PULL_TEMPLATE: &str = "pull_request_template.md";
 const OVERLAP_MS: u64 = 5 * 60 * 1000;
@@ -36,11 +36,11 @@ const DRAFT: &str = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequ
                      {pullRequest{isDraft}}}";
 
 #[derive(Clone)]
-struct Home {
+pub(crate) struct Home {
     id: u64,
-    path: String,
-    owner: String,
-    branch: String,
+    pub path: String,
+    pub owner: String,
+    pub branch: String,
     login: String,
 }
 
@@ -58,11 +58,11 @@ struct Known {
 }
 
 pub struct Workspace {
-    api: Api,
+    pub(crate) api: Api,
     web: String,
     repo: String,
     seal: Seal,
-    screen: Screen,
+    pub(crate) screen: Screen,
     home: Option<Home>,
     known: BTreeMap<OrderId, Known>,
     read_at_ms: Option<u64>,
@@ -116,8 +116,8 @@ struct Comment {
 }
 
 #[derive(Deserialize)]
-struct Target {
-    sha: String,
+pub(crate) struct Target {
+    pub sha: String,
 }
 
 #[derive(Deserialize)]
@@ -126,8 +126,8 @@ struct Reference {
 }
 
 #[derive(Deserialize)]
-struct Commit {
-    tree: Target,
+pub(crate) struct Commit {
+    pub tree: Target,
 }
 
 #[derive(Deserialize)]
@@ -199,7 +199,7 @@ impl Workspace {
         Ok(Some(Event::Configured { config, commit: tip }))
     }
 
-    async fn config_at(&mut self, commit: &str) -> Result<Result<Pipelines, String>, GitHubError> {
+    pub(crate) async fn config_at(&mut self, commit: &str) -> Result<Result<Pipelines, String>, GitHubError> {
         if let Some(known) = self.configs.get(commit) {
             return Ok(known.clone());
         }
@@ -305,7 +305,7 @@ impl Workspace {
         Ok(())
     }
 
-    async fn home(&mut self) -> Result<Home, GitHubError> {
+    pub(crate) async fn home(&mut self) -> Result<Home, GitHubError> {
         if let Some(home) = &self.home {
             return Ok(home.clone());
         }
@@ -546,7 +546,7 @@ impl Workspace {
         }
     }
 
-    async fn tip(&self, home: &Home, branch: &str) -> Result<Option<String>, GitHubError> {
+    pub(crate) async fn tip(&self, home: &Home, branch: &str) -> Result<Option<String>, GitHubError> {
         let found: Option<Reference> = self.api.get(&format!("{}/git/ref/heads/{branch}", home.path)).await?;
         Ok(found.map(|found| found.object.sha))
     }

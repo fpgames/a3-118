@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, MainSession, News, NewsKind,
-    ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt,
-    Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
+    Action, Attempt, Command, CommandKey, CommandKind, Delivery, File, Found, MachineId, MainSession, Model,
+    News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Pull,
+    PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -96,6 +96,7 @@ impl Orders {
             stage: Stage::Opening,
             paused: false,
             main: None,
+            unfit: BTreeSet::new(),
             template: String::new(),
             description: None,
             described: false,
@@ -139,11 +140,11 @@ impl Orders {
         self.all().filter(waits).map(|order| order.id).collect()
     }
 
-    pub fn brief(&self, id: OrderId) -> Option<(&Step, String)> {
+    pub fn brief(&self, id: OrderId, model: Option<&Model>) -> Option<(&Step, String)> {
         let order = self.known.get(&id)?;
         let Stage::Queued { step, note } = &order.stage else { return None };
         let step = order.pipeline.step(step)?;
-        Some((step, brief(order, step, note.as_deref())))
+        Some((step, brief(order, step, note.as_deref(), model)))
     }
 
     pub fn overdue(&mut self, id: OrderId, reason: &str, now_ms: u64) {
@@ -157,12 +158,32 @@ impl Orders {
 
     pub fn working(&mut self, id: OrderId, run: RunId, now_ms: u64) {
         let Ok(order) = self.find(id) else { return };
-        let Stage::Queued { step, .. } = &order.stage else { return };
-        let step = step.clone();
+        let Stage::Queued { step, note } = &order.stage else { return };
+        let (step, note) = (step.clone(), note.clone());
         let number = order.next_number(&step);
-        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms };
+        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms, note };
         self.touched.insert(id);
         self.tell(id, now_ms, NewsKind::Started { step, number });
+    }
+
+    pub fn unfit(&mut self, id: OrderId, run: &RunId, machine: &MachineId) {
+        let Ok(order) = self.find(id) else { return };
+        let Stage::Working { step, run: current, note, .. } = &order.stage else { return };
+        if current == run {
+            order.stage = Stage::Queued { step: step.clone(), note: note.clone() };
+            order.unfit.insert(machine.clone());
+            self.touched.insert(id);
+        }
+    }
+
+    pub fn stuck(&mut self, id: OrderId, reason: String, now_ms: u64) {
+        let Ok(order) = self.find(id) else { return };
+        if matches!(order.stage, Stage::Queued { .. }) {
+            order.stage = Stage::Stopped { resume: Box::new(order.stage.clone()), reason: reason.clone() };
+            order.unfit.clear();
+            self.touched.insert(id);
+            self.tell(id, now_ms, NewsKind::Stopped { reason });
+        }
     }
 
     pub fn attached(&mut self, id: OrderId, main: MainSession) {
@@ -185,7 +206,7 @@ impl Orders {
             Some(StepKind::Session { team: true, .. })
         );
         match (team, from_main) {
-            (true, true) => Err(Refusal::NotByMain),
+            (true, true) if delivery.verdict != Verdict::Blocked => Err(Refusal::NotByMain),
             (false, false) if order.main.is_some() => Err(Refusal::OnlyByMain),
             _ if !team
                 && delivery.verdict == Verdict::Passed
@@ -212,7 +233,7 @@ impl Orders {
             return Vec::new();
         }
         let step = step.clone();
-        let Delivery { verdict, note, checks, description, .. } = delivery;
+        let Delivery { verdict, note, checks, description, used, .. } = delivery;
         let back = order
             .pipeline
             .step(&step)
@@ -226,8 +247,16 @@ impl Orders {
         let number = order.next_number(&step);
         let run = run.clone();
         let attempt =
-            Attempt { step, number, run, verdict, back, by: None, note, checks, files, at_ms: now_ms };
+            Attempt { step, number, run, verdict, back, by: None, note, checks, files, at_ms: now_ms, used };
         self.attempted(id, attempt)
+    }
+
+    pub fn lost_machine(&mut self, machine: &MachineId) {
+        let theirs = |order: &Order| order.main.as_ref().is_some_and(|main| main.machine == *machine);
+        for order in self.known.values_mut().filter(|order| theirs(order)) {
+            order.main = None;
+            self.touched.insert(order.id);
+        }
     }
 
     pub fn lost_session(&mut self, id: OrderId) {
@@ -260,6 +289,7 @@ impl Orders {
         let last = order.attempts.last().filter(|last| last.run == *run && order.stage == Stage::Recording);
         let Some(last) = last.cloned() else { return Ok(ignored()) };
         order.description = None;
+        order.unfit.clear();
         let (stage, news) = advance(order, &last);
         order.stage = stage;
         for kind in news {
@@ -358,6 +388,7 @@ impl Orders {
                 checks,
                 files,
                 at_ms: now_ms,
+                used: None,
             }
         };
         let attempt = match command {
@@ -563,6 +594,7 @@ fn rebuild(found: Found) -> Order {
         stage,
         paused: false,
         main: None,
+        unfit: BTreeSet::new(),
         template: String::new(),
         description: None,
         described,

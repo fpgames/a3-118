@@ -1,0 +1,449 @@
+use reqwest::Method;
+
+use super::*;
+
+const LUNA: &str = r#"{"engine":"codex","provider":"coast","model":"coast-3","effort":"low","fast":"off",
+    "device":"share:1","name":"Coast 3","source":"Coast · 小林分享"}"#;
+
+impl Server {
+    async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call_as(&format!("Bearer {}", admin_token()), "", method, path, body).await
+    }
+
+    async fn call_as(
+        &self,
+        bearer: &str,
+        cookie: &str,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let request = browser().request(method, format!("{}{path}", self.url)).header("cookie", cookie);
+        let request = if bearer.is_empty() { request } else { request.header("authorization", bearer) };
+        let request = if body.is_null() { request } else { request.json(&body) };
+        let reply = request.send().await.unwrap();
+        (reply.status(), reply.json().await.unwrap_or_default())
+    }
+
+    async fn done(&self, method: Method, path: &str, body: Value) -> Value {
+        let (status, reply) = self.call(method, path, body).await;
+        assert!(status.is_success(), "{path} 回了 {status}：{reply}");
+        reply
+    }
+
+    async fn refused(&self, method: Method, path: &str, body: Value) -> (String, String) {
+        let (status, reply) = self.call(method, path, body).await;
+        assert!(status.is_client_error() || status.is_server_error(), "{path} 不该成功：{reply}");
+        (text(&reply, "code"), text(&reply, "message"))
+    }
+
+    async fn join(&self, name: &str) -> String {
+        text(&self.done(Method::POST, "/v1/machines", json!({ "machine": name })).await, "code")
+    }
+
+    async fn tune(&self, name: &str, tuning: Value) {
+        self.done(Method::PUT, &format!("/v1/machines/{name}"), tuning).await;
+    }
+
+    async fn station(&self, name: &str) -> Value {
+        let all = self.done(Method::GET, "/v1/machines", Value::Null).await;
+        let all = all.as_array().cloned().unwrap();
+        all.into_iter().find(|machine| text(machine, "machine") == name).unwrap_or_default()
+    }
+
+    async fn online(&self, name: &str, wanted: bool) {
+        let settled = async {
+            while self.station(name).await.get("online") != Some(&json!(wanted)) {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(SOON, settled).await.unwrap_or_else(|_| panic!("{name} 在不在线没有变"));
+    }
+
+    async fn waiting(&self, number: u64, wanted: &str) {
+        let wait = |order: &OrderView| matches!(&order.state, OrderState::Queued { wait } if json!(wait) == json!(wanted));
+        self.until(number, wanted, wait).await;
+    }
+
+    async fn choose(&self, pipeline: &str, step: &str, model: &str) {
+        let model: Value = serde_json::from_str(model).unwrap();
+        let body = json!({ "pipeline": pipeline, "step": step, "model": model });
+        self.done(Method::PUT, "/v1/workshop/models", body).await;
+    }
+
+    async fn bench(&self) -> Value {
+        self.done(Method::GET, "/v1/workshop", Value::Null).await
+    }
+
+    async fn drawn(&self, id: &str) -> Value {
+        let bench = self.bench().await;
+        let all = bench.get("pipelines").and_then(Value::as_array).cloned().unwrap();
+        all.into_iter().find(|pipeline| text(pipeline, "id") == id).unwrap_or_default()
+    }
+
+    async fn proposal(&self) -> Option<u64> {
+        self.bench().await.pointer("/proposal/number").and_then(Value::as_u64)
+    }
+}
+
+fn hold() -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
+    |_| Vec::new()
+}
+
+fn two_steps(id: &str, name: &str) -> Value {
+    json!({ "id": id, "name": name, "when": "", "max_back": 3, "steps": [
+        { "id": "write", "name": "写", "human": false, "team": false, "skill": "write" },
+        { "id": "look", "name": "看", "human": false, "team": true, "skill": "do", "back": "write" },
+    ]})
+}
+
+#[tokio::test]
+async fn a_machine_is_added_tuned_paused_and_removed_without_touching_the_server() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    server.done(Method::DELETE, "/v1/machines/mac-7", Value::Null).await;
+    let code = server.join("win-1").await;
+    assert!(code.starts_with("a3m_") && code.len() > 40);
+    let twice = server.refused(Method::POST, "/v1/machines", json!({ "machine": "win-1" })).await;
+    assert_eq!(twice.0, "repeated_machine");
+    let plain = server.refused(Method::POST, "/v1/machines", json!({ "machine": "laptop" })).await;
+    assert!(plain.1.contains("laptop-7"), "{}", plain.1);
+
+    let win = Machine::start(&server.url, &code, Arc::new(hold()));
+    server.online("win-1", true).await;
+    assert_eq!(text(&server.station("win-1").await, "version"), "0.5.0");
+    server.tune("win-1", json!({ "enabled": true, "slots": 1 })).await;
+    let (first, second) = (server.place("one").await, server.place("one").await);
+    server.until(first, "开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+    server.waiting(second, "busy").await;
+    let station = server.station("win-1").await;
+    assert_eq!(station.pointer("/doing/0/order"), Some(&json!(first)));
+    assert_eq!(station.pointer("/doing/1"), None);
+    let busy = server.refused(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
+    assert_eq!(busy.0, "busy");
+
+    server.tune("win-1", json!({ "enabled": false, "slots": 5 })).await;
+    server.waiting(second, "paused").await;
+    server.tune("win-1", json!({ "enabled": true, "slots": 5, "pipelines": ["review"] })).await;
+    server.waiting(second, "not_taken").await;
+    drop(win);
+    server.online("win-1", false).await;
+    server.tune("win-1", json!({ "enabled": true, "slots": 5 })).await;
+    server.waiting(second, "away").await;
+    for bad in
+        [json!({ "enabled": true, "slots": 0 }), json!({ "enabled": true, "slots": 1, "pipelines": [] })]
+    {
+        assert_eq!(server.refused(Method::PUT, "/v1/machines/win-1", bad).await.0, "bad_request");
+    }
+    drop(server);
+
+    let server = Server::with(&github, &database).await;
+    assert_eq!(server.station("win-1").await.pointer("/tuning/slots"), Some(&json!(5)));
+    let win = Machine::diligent(&server.url, &code);
+    server.ready(first).await;
+    server.ready(second).await;
+    let fresh = text(&server.done(Method::POST, "/v1/machines/win-1/code", Value::Null).await, "code");
+    server.online("win-1", false).await;
+    let again = Machine::diligent(&server.url, &fresh);
+    server.online("win-1", true).await;
+    drop((win, again));
+    server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
+    assert_eq!(server.station("win-1").await, Value::Null);
+    let knock = |code: String| {
+        let request = browser().get(format!("{}/v1/work", server.url));
+        async move { request.bearer_auth(code).send().await.unwrap().status() }
+    };
+    assert_eq!((knock(code).await, knock(fresh).await), (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
+    assert!(server.place("one").await > second);
+}
+
+#[tokio::test]
+async fn a_machine_removed_for_good_does_not_come_back_with_the_settings_of_the_server() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    assert_eq!(text(&server.station("mac-7").await, "machine"), "mac-7");
+    server.done(Method::DELETE, "/v1/machines/mac-7", Value::Null).await;
+    let number = server.place("one").await;
+    server.waiting(number, "no_machine").await;
+    drop(server);
+    let server = Server::with(&github, &database).await;
+    assert_eq!(server.station("mac-7").await, Value::Null);
+}
+
+#[tokio::test]
+async fn only_an_admin_of_the_repository_can_change_the_factory() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let _machine = server.machine();
+    server.online("mac-7", true).await;
+    github.allow("writer", "write");
+    github.allow("boss", "admin");
+    let (_, writer) = server.enter(&github, "writer").await;
+    let (_, boss) = server.enter(&github, "boss").await;
+    let model: Value = serde_json::from_str(LUNA).unwrap();
+    let changes = [
+        (Method::POST, "/v1/machines", json!({ "machine": "win-1" })),
+        (Method::PUT, "/v1/machines/mac-7", json!({ "enabled": true, "slots": 2 })),
+        (Method::GET, "/v1/machines/mac-7/models", Value::Null),
+        (Method::PUT, "/v1/workshop/models", json!({ "pipeline": "one", "step": "do", "model": model })),
+        (
+            Method::POST,
+            "/v1/workshop/pipelines",
+            json!({ "pipeline": two_steps("new", "新的"),
+            "skills": [{ "name": "write", "text": "写清楚" }] }),
+        ),
+        (Method::GET, "/v1/workshop/skills", Value::Null),
+        (Method::GET, "/v1/workshop/skills/do", Value::Null),
+        (Method::DELETE, "/v1/machines/win-1", Value::Null),
+    ];
+    for (method, path, body) in &changes {
+        let (status, reply) = server.call_as("", "", method.clone(), path, body.clone()).await;
+        assert_eq!(
+            (status, text(&reply, "code").as_str()),
+            (StatusCode::UNAUTHORIZED, "unauthorized"),
+            "{path}"
+        );
+        let (status, reply) = server.call_as("", &writer, method.clone(), path, body.clone()).await;
+        assert_eq!((status, text(&reply, "code").as_str()), (StatusCode::FORBIDDEN, "admin_only"), "{path}");
+        let machine = format!("Bearer {}", machine_token());
+        let (status, _) = server.call_as(&machine, "", method.clone(), path, body.clone()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    assert!(github.pulls().is_empty());
+    for path in ["/v1/machines", "/v1/workshop"] {
+        assert_eq!(server.call_as("", &writer, Method::GET, path, Value::Null).await.0, StatusCode::OK);
+    }
+    for (method, path, body) in changes {
+        let (status, reply) = server.call_as("", &boss, method, path, body).await;
+        assert!(status.is_success(), "{path} 回了 {status}：{reply}");
+    }
+    assert!(text(&only(github.pulls()), "body").contains("@boss"));
+}
+
+#[tokio::test]
+async fn the_models_of_a_machine_are_asked_for_when_someone_wants_to_see_them() {
+    let github = workshop().await;
+    let server = Server::start(&github).await;
+    let path = "/v1/machines/mac-7/models";
+    let away = server.refused(Method::GET, path, Value::Null).await;
+    assert_eq!((away.0.as_str(), away.1.contains("mac-7 不在线")), ("no_answer", true));
+    let _machine = server.machine();
+    server.online("mac-7", true).await;
+    let (one, two) = tokio::join!(
+        server.done(Method::GET, path, Value::Null),
+        server.done(Method::GET, path, Value::Null),
+    );
+    assert_eq!(one, two);
+    let places = one.get("places").and_then(Value::as_array).unwrap();
+    assert_eq!(places.len(), 5);
+    assert_eq!(one.pointer("/places/4/device"), Some(&json!("share:1")));
+    let forged = format!("/v1/looks/{}", new_order_key());
+    let machine = format!("Bearer {}", machine_token());
+    let (_, reply) = server.call_as(&machine, "", Method::POST, &forged, one.clone()).await;
+    assert_eq!(text(&reply, "receipt"), "already_done");
+}
+
+#[tokio::test]
+async fn the_chosen_model_goes_with_the_work_and_is_never_swapped() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    server.choose("review", "check", LUNA).await;
+    let usual = LUNA.replace("Coast 3", "平时用的").replace("coast-3", "coast-2");
+    let usual: Value = serde_json::from_str(&usual).unwrap();
+    server.tune("mac-7", json!({ "enabled": true, "slots": 3, "model": usual })).await;
+    let gone = Arc::new(AtomicU64::new(1));
+    let counting = gone.clone();
+    let machine = server.acting(move |work| {
+        let used = work.pointer("/model/name").and_then(Value::as_str).unwrap_or_default();
+        if used == "Coast 3" && counting.load(Ordering::Relaxed) > 0 {
+            return vec![json!({ "kind": "unfit", "reason": "看不到「Coast · 小林分享」" })];
+        }
+        let mut body = delivered(work, "passed", "做好了");
+        body.as_object_mut().unwrap().insert("used".to_owned(), used.into());
+        vec![body]
+    });
+    let number = server.place("review").await;
+    let reason = server.stopped(number).await;
+    for part in ["没有机器能用「Coast 3」", "mac-7 上看不到「Coast · 小林分享」"] {
+        assert!(reason.contains(part), "{reason}");
+    }
+    assert_eq!(github.comments(number).len(), 1, "没做成的那次什么都没做，不记进 GitHub");
+    gone.store(0, Ordering::Relaxed);
+    server.command(number, Command::Retry { note: "再看一次".to_owned() }).await;
+    let done = server.ready(number).await;
+    let used: Vec<_> = done.attempts.iter().map(|attempt| attempt.used.clone().unwrap()).collect();
+    assert_eq!(used, ["平时用的", "Coast 3"]);
+    assert!(github.comments(number)[1].contains("模型 Coast 3"));
+    let seen = machine.seen();
+    assert_eq!(seen.len(), 3);
+    let task = text(&seen[2], "text");
+    for part in [
+        "- agent：codex",
+        "- provider_id：coast",
+        "- model：coast-3",
+        "- agent_device_id：share:1",
+        "- effort：low",
+        "- fast：false",
+        "下单人补充：再看一次",
+    ] {
+        assert!(task.contains(part), "{part} 不在 {task}");
+    }
+    assert!(!text(&seen[0], "text").contains("provider_id"));
+    drop((server, machine));
+    for database in [Some(&database), None] {
+        let server = Opening { database, ..Opening::new(&github) }.open().await;
+        assert_eq!(server.ready(number).await.attempts, done.attempts);
+    }
+}
+
+#[tokio::test]
+async fn work_moves_to_another_machine_when_the_first_one_lacks_the_model() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    server.choose("one", "do", LUNA).await;
+    let code = server.join("win-1").await;
+    let poor = server.acting(|_| vec![json!({ "kind": "unfit", "reason": "没有这个来源" })]);
+    server.online("mac-7", true).await;
+    let number = server.place("one").await;
+    server.waiting(number, "away").await;
+    let rich = Machine::diligent(&server.url, &code);
+    server.ready(number).await;
+    assert_eq!((poor.seen().len(), rich.seen().len()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_pipeline_drawn_on_the_page_runs_after_one_press_and_can_be_deleted_while_running() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    github.merge_only_by("rebase");
+    let commit = text(&server.bench().await, "commit");
+    let save =
+        |pipeline: Value, skills: Value| json!({ "commit": commit, "pipeline": pipeline, "skills": skills });
+    let pipelines = "/v1/workshop/pipelines";
+    let skills = json!([{ "name": "write", "text": "写三句，短一点" }]);
+
+    let mut unnamed = two_steps("words", "写文案");
+    unnamed["steps"][1]["name"] = json!("");
+    let mut lost = two_steps("words", "写文案");
+    lost["steps"][1]["back"] = json!("nowhere");
+    let cases = [
+        (save(unnamed, skills.clone()), "第 2 个节点：name 要写成一段不空的文字"),
+        (save(lost, skills.clone()), "第 2 个节点：back 写的是 nowhere，前面没有这个节点"),
+        (save(two_steps("words", "写文案"), json!([])), "找不到 Skill write"),
+        (save(two_steps("words", "写文案"), json!([{ "name": "write", "text": " " }])), "Skill write 是空的"),
+        (
+            save(two_steps("words", "写文案"), json!([{ "name": "../x", "text": "x" }])),
+            "Skill 的名字 ../x 不对",
+        ),
+        (save(two_steps("words", "写文案"), json!([{ "name": "write", "text": "放到 mac-7" }])), "机器名"),
+    ];
+    for (body, problem) in cases {
+        let (_, message) = server.refused(Method::POST, pipelines, body).await;
+        assert!(message.contains(problem), "{problem} → {message}");
+    }
+    assert!(github.pulls().is_empty() && github.branches().len() == 1);
+
+    let made = server.done(Method::POST, pipelines, save(two_steps("words", "写文案"), skills.clone())).await;
+    let number = made.get("number").and_then(Value::as_u64).unwrap();
+    assert!(text(&made, "url").ends_with(&format!("/pull/{number}")));
+    assert_eq!(server.proposal().await, Some(number));
+    assert_eq!(server.drawn("words").await, Value::Null, "没生效之前不能用");
+    let again = server.refused(Method::DELETE, &format!("{pipelines}/one"), Value::Null).await;
+    assert_eq!(again.0, "proposal_waiting");
+    server.done(Method::POST, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
+    assert_eq!(server.drawn("words").await["steps"][1]["back"], "write");
+    assert_eq!((server.proposal().await, github.branches()), (None, vec!["main".to_owned()]));
+    let written = github.file("main", ".agents/skills/write/SKILL.md").unwrap();
+    assert!(
+        written.starts_with("---\nname: write\ndescription: ") && written.ends_with("\n\n写三句，短一点\n")
+    );
+
+    let machine = server.acting(hold());
+    let order = server.place("words").await;
+    server.until(order, "开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+    assert_eq!(server.bench().await.pointer("/running/0/orders"), Some(&json!(1)));
+    let made = server.done(Method::DELETE, &format!("{pipelines}/words"), Value::Null).await;
+    assert_eq!(text(&made, "title"), "删掉流水线：写文案");
+    let number = made.get("number").and_then(Value::as_u64).unwrap();
+    server.done(Method::POST, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
+    assert!(server.client().place(&lamp(&key(), "words")).await.is_err());
+    drop((machine, server));
+    let server = Server::with(&github, &database).await;
+    let machine = server.machine();
+    let done = server.ready(order).await;
+    assert_eq!((done.pipeline.name.as_str(), done.attempts.len()), ("写文案", 2));
+    assert!(text(&machine.seen()[0], "text").contains("写三句，短一点"));
+}
+
+#[tokio::test]
+async fn an_edit_keeps_what_it_did_not_touch_and_gives_way_to_others() {
+    let github = workshop().await;
+    let server = Server::start(&github).await;
+    let commit = text(&server.bench().await, "commit");
+    let mut review = server.drawn("review").await;
+    let save =
+        |pipeline: &Value, skills: Value| json!({ "commit": commit, "pipeline": pipeline, "skills": skills });
+    let pipelines = "/v1/workshop/pipelines";
+    review["name"] = json!("查两遍");
+    let skills = json!([{ "name": "review", "text": "看两遍" }, { "name": "do", "text": "照 do 做" }]);
+    let made = server.done(Method::POST, pipelines, save(&review, skills)).await;
+    let number = made.get("number").and_then(Value::as_u64).unwrap();
+    let body = text(&only(github.pulls()), "body");
+    assert!(body.contains("步骤：做 → 检查") && body.contains("改了 Skill：review\n"), "{body}");
+    let branch = "a3-118-config";
+    let skill = github.file(branch, ".agents/skills/review/SKILL.md").unwrap();
+    assert_eq!(skill, "---\nname: review\n---\n\n看两遍\n");
+    let config = github.file(branch, ".a3-118/config.json").unwrap();
+    assert!(config.contains("查两遍") && config.contains("你挑一张"), "{config}");
+
+    server.done(Method::DELETE, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
+    assert_eq!((server.proposal().await, github.branches().len()), (None, 1));
+    let gone = server.refused(Method::POST, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
+    assert_eq!(gone.0, "stale");
+    assert_eq!(text(&server.drawn("review").await, "name"), "做完有人查");
+
+    github.put_file("README.md", "和流水线没关系");
+    server.done(Method::POST, pipelines, save(&review, json!([]))).await;
+    let number = server.proposal().await.unwrap();
+    server.done(Method::DELETE, &format!("/v1/workshop/proposals/{number}"), Value::Null).await;
+    github.put_pipelines(&PIPELINES.replace("你挑一张", "你挑两张"), &[]);
+    let stale = server.refused(Method::POST, pipelines, save(&review, json!([]))).await;
+    assert_eq!((stale.0.as_str(), stale.1.contains("别人改过流水线")), ("stale", true));
+
+    let names = server.done(Method::GET, "/v1/workshop/skills", Value::Null).await;
+    assert_eq!(names, json!(["do", "review"]));
+    let skill = server.done(Method::GET, "/v1/workshop/skills/review", Value::Null).await;
+    assert_eq!(text(&skill, "text"), "照 review 做");
+    assert_eq!(
+        server.call(Method::GET, "/v1/workshop/skills/nothing", Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn whoever_looks_at_the_page_hears_that_the_factory_changed() {
+    let github = workshop().await;
+    let server = Server::start(&github).await;
+    let bearer = format!("Bearer {}", admin_token());
+    let request = browser().get(format!("{}/v1/events", server.url)).header("authorization", bearer);
+    let mut parts = request.send().await.unwrap().bytes_stream();
+    let mut hears = async |what: &str| {
+        let heard = async {
+            let mut heard = String::new();
+            while !heard.contains("event: reset") {
+                heard.push_str(str::from_utf8(&parts.next().await.unwrap().unwrap()).unwrap());
+            }
+        };
+        timeout(SOON, heard).await.unwrap_or_else(|_| panic!("没有告诉界面：{what}"));
+    };
+    let machine = server.machine();
+    hears("机器上线").await;
+    server.tune("mac-7", json!({ "enabled": false, "slots": 1 })).await;
+    hears("改了设置").await;
+    server.choose("one", "do", LUNA).await;
+    hears("换了模型").await;
+    github.put_pipelines(&PIPELINES.replace("你挑一张", "你挑两张"), &[]);
+    hears("流水线变了").await;
+    drop(machine);
+    hears("机器下线").await;
+}

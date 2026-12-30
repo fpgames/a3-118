@@ -1,11 +1,12 @@
 use a3_core::{
-    Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Entry, File, FileKind,
-    FileName, MachineId, Md5, NameError, NewsKind, Offer, Order, OrderId, Outcome, Pipeline, Receipt, Run,
-    RunId, RunState, SessionId, Stage, StepId, StepKind, Verdict, Work,
+    Ask, Attempt, Check, Checked, Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast, File,
+    FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
+    PipelineId, Proposal, Receipt, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId, StepKind,
+    Tuning, Verdict, Wait, Work,
 };
 use a3_protocol as wire;
 
-use crate::{HandedIn, InputLink, Link, Shopfront, Ticket};
+use crate::{Bench, HandedIn, InputLink, Link, Shopfront, Shown, Station, Ticket};
 
 pub(crate) fn work(work: Work) -> wire::Work {
     wire::Work {
@@ -15,6 +16,103 @@ pub(crate) fn work(work: Work) -> wire::Work {
         expects: work.expects.into_iter().map(kind).collect(),
         delivers: work.delivers,
         team: work.team,
+        model: work.model.map(model),
+    }
+}
+
+pub(crate) fn model(model: Model) -> wire::Model {
+    let Model { engine, provider, model, effort, fast, device, group, name, source } = model;
+    let engine = match engine {
+        Engine::ClaudeCode => wire::Engine::ClaudeCode,
+        Engine::Codex => wire::Engine::Codex,
+        Engine::Pi => wire::Engine::Pi,
+        Engine::Acp => wire::Engine::Acp,
+    };
+    let fast = match fast {
+        Fast::Off => wire::Fast::Off,
+        Fast::On => wire::Fast::On,
+        Fast::Ultra => wire::Fast::Ultra,
+    };
+    wire::Model { engine, provider, model, effort, fast, device, group, name, source }
+}
+
+pub(crate) fn picked(model: wire::Model) -> Model {
+    let wire::Model { engine, provider, model, effort, fast, device, group, name, source } = model;
+    let engine = match engine {
+        wire::Engine::ClaudeCode => Engine::ClaudeCode,
+        wire::Engine::Codex => Engine::Codex,
+        wire::Engine::Pi => Engine::Pi,
+        wire::Engine::Acp => Engine::Acp,
+    };
+    let fast = match fast {
+        wire::Fast::Off => Fast::Off,
+        wire::Fast::On => Fast::On,
+        wire::Fast::Ultra => Fast::Ultra,
+    };
+    Model { engine, provider, model, effort, fast, device, group, name, source }
+}
+
+pub(crate) fn tuning(tuning: wire::Tuning) -> Result<Tuning, NameError> {
+    let wire::Tuning { enabled, slots, pipelines, model } = tuning;
+    let only = pipelines.map(|only| only.iter().map(|id| PipelineId::parse(id)).collect::<Result<_, _>>());
+    Ok(Tuning { enabled, slots, pipelines: only.transpose()?, model: model.map(picked) })
+}
+
+pub(crate) fn drawn(view: wire::PipelineView) -> Result<Pipeline, NameError> {
+    let wire::PipelineView { id, name, when, max_back, steps } = view;
+    let steps = steps.into_iter().map(|step| {
+        let wire::StepView { id, name, human, team, skill, output, back } = step;
+        let kind = if human {
+            StepKind::Human
+        } else {
+            let skill = skill.map(|name| Skill { name, text: String::new() });
+            StepKind::Session { skill, team, output: output.into_iter().map(wanted).collect() }
+        };
+        let back = back.as_deref().map(StepId::parse).transpose()?;
+        Ok(Step { id: StepId::parse(&id)?, name, back, kind })
+    });
+    let steps = steps.collect::<Result<_, NameError>>()?;
+    Ok(Pipeline { id: PipelineId::parse(&id)?, name, when, max_back, steps })
+}
+
+pub(crate) fn skill(skill: wire::SkillText) -> Skill {
+    Skill { name: skill.name, text: skill.text }
+}
+
+pub(crate) fn proposal(proposal: Proposal) -> wire::Proposal {
+    let Proposal { number, url, title, at_ms } = proposal;
+    wire::Proposal { number, url, title, at_ms }
+}
+
+pub(crate) fn bench(bench: Bench) -> wire::Workshop {
+    let Bench { commit, config, chosen, running, proposal: waiting } = bench;
+    let mut skills: Vec<wire::SkillText> = Vec::new();
+    for pipeline in config.iter().flatten().flat_map(|config| &config.pipelines) {
+        for step in &pipeline.steps {
+            if let StepKind::Session { skill: Some(Skill { name, text }), .. } = &step.kind
+                && skills.iter().all(|known| known.name != *name)
+            {
+                skills.push(wire::SkillText { name: name.clone(), text: text.clone() });
+            }
+        }
+    }
+    let wire::Shop { pipelines, problem, .. } = shop(Shopfront { repo_url: String::new(), config });
+    let chosen = chosen.into_iter().map(|((pipeline, step), chosen)| wire::Chosen {
+        pipeline: pipeline.to_string(),
+        step: step.to_string(),
+        model: Some(model(chosen)),
+    });
+    let running = running
+        .into_iter()
+        .map(|(pipeline, orders)| wire::Running { pipeline: pipeline.to_string(), orders });
+    wire::Workshop {
+        commit,
+        problem,
+        pipelines,
+        skills,
+        chosen: chosen.collect(),
+        running: running.collect(),
+        proposal: waiting.map(proposal),
     }
 }
 
@@ -78,7 +176,7 @@ fn pipeline(Pipeline { id, name, when, max_back, steps }: Pipeline) -> wire::Pip
     wire::PipelineView { id: id.to_string(), name, when, max_back, steps: steps.collect() }
 }
 
-pub(crate) fn order(order: Order) -> wire::OrderView {
+pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
     wire::OrderView {
@@ -92,7 +190,7 @@ pub(crate) fn order(order: Order) -> wire::OrderView {
         pipeline: pipeline(order.pipeline),
         pull: order.pull,
         step,
-        state: state(order.stage),
+        state: state(order.stage, wait, machine.as_ref()),
         paused: order.paused,
         can: can.into_iter().map(command_kind).collect(),
         attempts: order.attempts.into_iter().map(attempt).collect(),
@@ -100,11 +198,24 @@ pub(crate) fn order(order: Order) -> wire::OrderView {
     }
 }
 
-fn state(stage: Stage) -> wire::OrderState {
+fn waiting(wait: Wait) -> wire::Wait {
+    match wait {
+        Wait::NoMachine => wire::Wait::NoMachine,
+        Wait::NotTaken => wire::Wait::NotTaken,
+        Wait::Paused => wire::Wait::Paused,
+        Wait::Away => wire::Wait::Away,
+        Wait::Busy => wire::Wait::Busy,
+    }
+}
+
+fn state(stage: Stage, wait: Option<Wait>, machine: Option<&MachineId>) -> wire::OrderState {
     match stage {
         Stage::Opening => wire::OrderState::Opening,
-        Stage::Queued { .. } => wire::OrderState::Queued,
-        Stage::Working { run, since_ms, .. } => wire::OrderState::Working { run: run.to_string(), since_ms },
+        Stage::Queued { .. } => wire::OrderState::Queued { wait: wait.map(waiting) },
+        Stage::Working { run, since_ms, .. } => {
+            let machine = machine.map(ToString::to_string).unwrap_or_default();
+            wire::OrderState::Working { run: run.to_string(), machine, since_ms }
+        }
         Stage::Asking { .. } => wire::OrderState::Asking,
         Stage::Recording => wire::OrderState::Recording,
         Stage::Finishing => wire::OrderState::Finishing,
@@ -137,6 +248,7 @@ fn attempt(attempt: Attempt) -> wire::AttemptView {
         checks: checks.collect(),
         files: attempt.files.iter().map(file).collect(),
         at_ms: attempt.at_ms,
+        used: attempt.used,
     }
 }
 
@@ -250,7 +362,8 @@ pub(crate) fn outcome(result: wire::RunResult) -> Result<Outcome, NameError> {
         wire::RunResult::Answered { session, answer } => {
             Outcome::Answered { session: SessionId::parse(&session)?, answer }
         }
-        wire::RunResult::Delivered { session, verdict, note, checks, pull } => {
+        wire::RunResult::Unfit { reason } => Outcome::Unfit { reason },
+        wire::RunResult::Delivered { session, verdict, note, checks, pull, used } => {
             let verdict = match verdict {
                 wire::Verdict::Passed => Verdict::Passed,
                 wire::Verdict::Rejected => Verdict::Rejected,
@@ -266,7 +379,7 @@ pub(crate) fn outcome(result: wire::RunResult) -> Result<Outcome, NameError> {
                 note,
             });
             let (session, checks) = (SessionId::parse(&session)?, checks.collect());
-            Outcome::Delivered(Delivery { session, verdict, note, checks, description: pull })
+            Outcome::Delivered(Delivery { session, verdict, note, checks, description: pull, used })
         }
         wire::RunResult::Failed { session, reason } => {
             Outcome::Failed { session: session.as_deref().map(SessionId::parse).transpose()?, reason }
@@ -307,6 +420,19 @@ pub(crate) fn run(run: Run) -> wire::RunView {
     }
 }
 
-pub(crate) fn machine((machine, online): (MachineId, bool)) -> wire::MachineView {
-    wire::MachineView { machine: machine.to_string(), online }
+pub(crate) fn machine(Station { machine, online, doing }: Station) -> wire::MachineView {
+    let Tuning { enabled, slots, pipelines, model: usual } = machine.tuning;
+    let pipelines = pipelines.map(|only| only.iter().map(ToString::to_string).collect());
+    let doing = doing.into_iter().map(|doing| {
+        let (OrderId(order), title, step) = (doing.order, doing.title, doing.step);
+        wire::Doing { order, title, step, since_ms: doing.since_ms }
+    });
+    wire::MachineView {
+        machine: machine.id.to_string(),
+        online,
+        version: machine.version,
+        seen_at_ms: machine.seen_at_ms,
+        tuning: wire::Tuning { enabled, slots, pipelines, model: usual.map(model) },
+        doing: doing.collect(),
+    }
 }

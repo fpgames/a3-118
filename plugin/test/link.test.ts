@@ -4,7 +4,7 @@ import { createLink, type Link, type LinkState } from "../src/link/link.ts";
 
 const SERVER = "a3-118.example.com";
 const GIVEN = { run: "r1", text: "你好", delivers: true, team: false };
-const HELLO = 'event: hello\ndata: {"protocol":2,"machine":"mac","answer_limit_bytes":500,"open":["r1"]}\n\n';
+const HELLO = 'event: hello\ndata: {"protocol":3,"machine":"mac","answer_limit_bytes":500,"open":["r1"]}\n\n';
 const WORK = `event: work\nid: r1\ndata: ${JSON.stringify(GIVEN)}\n\n`;
 
 let now: number;
@@ -26,6 +26,7 @@ beforeEach(() => {
   states = [];
   let cursor = 0;
   link = createLink({
+    version: "0.5.0",
     nowMs: () => now,
     sleep: (ms) => {
       now += ms;
@@ -67,7 +68,7 @@ test("连上，报到，收活；一条消息分几次到也不会丢", async ()
   expect(last()).toEqual({ kind: "online", server: SERVER, machine: "mac" });
   expect(link.answerLimitBytes()).toBe(500);
   expect((await link.next(0)).works).toEqual([GIVEN]);
-  expect(calls).toEqual([`打开 https://${SERVER}/v1/work`]);
+  expect(calls).toEqual([`打开 https://${SERVER}/v1/work?version=0.5.0`]);
 });
 
 test("没填地址就不连，填了马上连，删了马上断", async () => {
@@ -92,7 +93,7 @@ test("口令不对会说清楚，隔一会儿再试，越隔越久", async () =>
     await link.next(0);
     if (calls.length > before) triedAt.push(now);
   }
-  expect(last()).toEqual({ kind: "offline", server: SERVER, reason: "口令不对" });
+  expect(last()).toEqual({ kind: "offline", server: SERVER, reason: "接入码不对，或者这台机器已经被移除了" });
   const gaps = triedAt.slice(1).map((at, index) => at - (triedAt[index] ?? 0));
   expect(gaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
 });
@@ -104,7 +105,11 @@ test("太久没有心跳就当断了，重新连", async () => {
   expect(last()).toMatchObject({ kind: "offline", reason: "太久没有收到 Server 的消息" });
   coming.push(HELLO);
   while (last()?.kind !== "online") await link.next(0);
-  expect(calls).toEqual([`打开 https://${SERVER}/v1/work`, "关掉 c1", `打开 https://${SERVER}/v1/work`]);
+  expect(calls).toEqual([
+    `打开 https://${SERVER}/v1/work?version=0.5.0`,
+    "关掉 c1",
+    `打开 https://${SERVER}/v1/work?version=0.5.0`,
+  ]);
 });
 
 test("有心跳就一直连着", async () => {
@@ -125,7 +130,7 @@ test("断开时带来的最后一件活不会丢", async () => {
 });
 
 test("版本对不上或内容读不懂，说明要更新", async () => {
-  coming.push(HELLO.replace('"protocol":2', '"protocol":3'));
+  coming.push(HELLO.replace('"protocol":3', '"protocol":4'));
   await link.next(0);
   expect(last()).toMatchObject({ kind: "offline", reason: "和 Server 的版本对不上，需要更新插件" });
   now += 60_000;
@@ -187,9 +192,9 @@ test("报文件和核对：说得清为什么不行", async () => {
 
 test("报到时知道哪些还没做完，之后听得到哪些不用做了", async () => {
   coming.push(HELLO + 'event: dropped\ndata: {"run":"r9"}\n\n');
-  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], open: ["r1"] });
+  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], looks: [], open: ["r1"] });
   coming.push(WORK);
-  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [] });
+  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [] });
 });
 
 test("说清是哪个会话在做，没说成就返回 false", async () => {
@@ -199,4 +204,13 @@ test("说清是哪个会话在做，没说成就返回 false", async () => {
   reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
   expect(await link.attach("r1", "s-1")).toBe(true);
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/session {"session":"s-1"}`);
+});
+
+test("工厂要看模型时，用它给的编号交回去", async () => {
+  coming.push(HELLO + 'event: look\ndata: {"look":"l1"}\n\n');
+  expect(await link.next(0)).toMatchObject({ looks: ["l1"] });
+  expect(await link.show("l1", { places: [] })).toBe(true);
+  expect(calls.at(-1)).toContain(`https://${SERVER}/v1/looks/l1`);
+  reply = { kind: "replied", status: 401, body: "{}" };
+  expect(await link.show("l1", { places: [] })).toBe(false);
 });

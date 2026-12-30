@@ -1,4 +1,52 @@
-import { CindyError, type Cindy, type HostRun } from "../src/cindy/cindy.ts";
+import {
+  CindyError,
+  type Cindy,
+  type Entry,
+  type HostRun,
+  type Listing,
+  type Preferences,
+  type Runtime,
+  type Worker,
+} from "../src/cindy/cindy.ts";
+import type { Model } from "../src/generated/protocol.ts";
+
+export const entry = (more: Partial<Entry> = {}): Entry => ({
+  id: "coast-3",
+  name: "Coast 3",
+  engine: "codex",
+  engineName: undefined,
+  provider: "coast",
+  providerName: "Coast",
+  about: "",
+  efforts: ["low", "high"],
+  effortNames: {},
+  usualEffort: "low",
+  speeds: [],
+  shown: true,
+  ...more,
+});
+
+export const model = (more: Partial<Model> = {}): Model => ({
+  engine: "codex",
+  provider: "coast",
+  model: "coast-3",
+  effort: "low",
+  fast: "off",
+  name: "Coast 3",
+  source: "Coast",
+  ...more,
+});
+
+export const open = (
+  entries: readonly Entry[],
+  more: Partial<Extract<Listing, { kind: "open" }>> = {},
+): Listing => ({
+  kind: "open",
+  entries,
+  locations: [],
+  groups: [],
+  ...more,
+});
 
 interface Sent {
   readonly session: string;
@@ -9,7 +57,19 @@ interface Sent {
 
 type Sessions = Pick<
   Cindy,
-  "createSession" | "getSession" | "send" | "getRun" | "cancel" | "readMessage" | "load" | "save"
+  | "models"
+  | "preferences"
+  | "createSession"
+  | "getSession"
+  | "setModel"
+  | "runtimeOf"
+  | "workers"
+  | "send"
+  | "getRun"
+  | "cancel"
+  | "readMessage"
+  | "load"
+  | "save"
 >;
 
 export class FakeCindy implements Sessions {
@@ -21,10 +81,38 @@ export class FakeCindy implements Sessions {
   dieAfterSend = false;
   private readonly created = new Map<string, string>();
 
-  readonly createSession = (requestKey: string): Promise<{ id: string; revision: number }> =>
+  readonly shelves = new Map<string | undefined, Listing>([[undefined, open([])]]);
+  readonly runtimes = new Map<string, Runtime>();
+  team: Worker[] = [];
+  liked: Preferences = { favorites: [], recents: [] };
+
+  readonly models = (device?: string): Promise<Listing> =>
+    Promise.resolve(this.shelves.get(device) ?? { kind: "closed", reason: "不在线" });
+
+  readonly preferences = (): Promise<Preferences> => Promise.resolve(this.liked);
+
+  readonly runtimeOf = (session: string): Promise<Runtime> =>
+    this.answer(() => this.runtimes.get(session) ?? { engine: "pi", provider: "team", model: "usual" });
+
+  readonly workers = (): Promise<readonly Worker[]> => this.answer(() => this.team);
+
+  readonly setModel = (session: { id: string }, chosen: Model): Promise<{ id: string; revision: number }> =>
+    this.answer(() => {
+      const known = this.find(session.id);
+      known.revision += 1;
+      this.use(known.id, chosen);
+      return { ...known };
+    });
+
+  readonly createSession = (
+    requestKey: string,
+    _title?: string,
+    chosen?: Model,
+  ): Promise<{ id: string; revision: number }> =>
     this.answer(() => {
       const id = this.created.get(requestKey) ?? `s-${this.sessions.size + 1}`;
       this.created.set(requestKey, id);
+      if (chosen) this.use(id, chosen);
       const session = this.sessions.get(id) ?? { id, revision: 1 };
       this.sessions.set(id, session);
       return { ...session };
@@ -100,6 +188,11 @@ export class FakeCindy implements Sessions {
     } else {
       sent.state = state;
     }
+  }
+
+  private use(session: string, { engine, provider, model, device }: Model): void {
+    const place = typeof device === "string" ? { device } : {};
+    this.runtimes.set(session, { engine, provider, model, ...place });
   }
 
   private find(id: string): { id: string; revision: number } {

@@ -11,7 +11,7 @@ const Outcome = z.object({ ok: z.boolean(), error: z.string().optional() });
 
 const REASONS: Readonly<Record<string, string>> = {
   INVALID_HOST: "地址只填域名，不带 https:// 和斜杠",
-  INVALID_TOKEN: "口令不能为空",
+  INVALID_TOKEN: "接入码不能为空",
   CONFIRM_DENIED: "刚才没有允许连接这个地址",
 };
 
@@ -40,7 +40,7 @@ async function refresh(): Promise<void> {
   form.hidden = current !== undefined;
   connected.hidden = current === undefined;
   server.textContent = current?.host ?? "";
-  if (!current) status.textContent = "填上管理员给的地址和口令";
+  if (!current) status.textContent = "在工厂的「机器」页加一台机器，把地址和接入码填到这里";
   channel.postMessage({ type: "ask" } satisfies Message);
 }
 

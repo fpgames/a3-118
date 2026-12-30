@@ -46,6 +46,10 @@ pub fn new_command_key() -> CommandKey {
     CommandKey::parse(&random_after("cmd-")).expect("只用了合规的字符")
 }
 
+pub(crate) fn new_code() -> String {
+    format!("a3m_{}", new_state())
+}
+
 pub fn new_state() -> String {
     [(); 4].map(|()| random_after("")).concat()
 }

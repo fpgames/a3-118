@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { CindyError, type Cindy, type HostRun } from "./cindy.ts";
+import type { Engine, Fast, Favorite, Model } from "../generated/protocol.ts";
+import {
+  CindyError,
+  type Cindy,
+  type Entry,
+  type HostRun,
+  type Listing,
+  type Preferences,
+  type Runtime,
+} from "./cindy.ts";
 
 type Request = Readonly<Record<string, unknown>>;
 type Call = (request: Request) => Promise<unknown>;
@@ -14,6 +23,8 @@ export interface RawCindy {
     readonly getRun: Call;
     readonly cancel: Call;
     readonly readMessages: Call;
+    readonly setModel: Call;
+    readonly getTeam: Call;
   };
 }
 
@@ -30,6 +41,7 @@ export type SameOrigin = (
 const CONNECTION = "server";
 const REQUEST_TIMEOUT_MS = 30_000;
 const PAGE_SIZE = 100;
+const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const PAGE_LIMIT = 100;
 
 const Trouble = z.object({ ok: z.literal(false), message: z.string(), errorCode: z.string().optional() });
@@ -49,7 +61,60 @@ const Part = z.object({
 const Text = z.object({ ok: z.literal(true), status: z.number(), body: z.string() });
 const Task = z.object({ taskId: z.string(), revision: z.number() });
 const Sent = z.object({ runId: z.string() });
+const Route = z.object({
+  agentKind: z.string(),
+  providerId: z.string(),
+  model: z.string(),
+  agentDeviceId: z.string().nullish(),
+});
+const Configured = z.object({ resolvedConfig: Route });
+const Changed = z.object({ task: Task });
+const Team = z.object({
+  workers: z.array(
+    z.object({
+      session_id: z.string(),
+      agent_kind: z.string(),
+      model: z.string(),
+      providerId: z.string().nullish(),
+      status: z.string(),
+    }),
+  ),
+});
+const Optional = z.string().nullish().catch(undefined);
+const Listed = z.object({
+  id: z.string(),
+  name: z.string(),
+  agent: z.string(),
+  providerId: z.string(),
+  providerName: z.string(),
+  description: Optional,
+  efforts: z.array(z.string()).catch([]),
+  effortDisplayNames: z.record(z.string(), z.string()).catch({}),
+  defaultEffort: Optional,
+  supportsFastMode: z.boolean().catch(false),
+  supportsUltrafastMode: z.boolean().catch(false),
+  harnessName: Optional,
+  visible: z.boolean().catch(true),
+});
+const Models = z.object({
+  ok: z.literal(true),
+  models: z.array(z.unknown()),
+  locations: z.array(z.object({ agentDeviceId: z.string(), name: z.string() })).catch([]),
+  modelGroups: z.array(z.object({ id: z.string(), name: z.string() })).catch([]),
+});
+const Liked = z.object({
+  providerId: z.string(),
+  modelId: z.string(),
+  agent: z.string(),
+  effort: Optional,
+  fast: z.union([z.boolean(), z.literal("ultrafast")]).catch(false),
+});
+const Likes = z.object({
+  favorites: z.array(z.unknown()).catch([]),
+  recents: z.array(z.unknown()).catch([]),
+});
 const Run = z.object({
+  taskId: z.string().optional(),
   status: z.enum([
     "queued",
     "running",
@@ -64,13 +129,23 @@ const Run = z.object({
   error: z.string().optional(),
 });
 const Page = z.object({
-  items: z.array(z.object({ id: z.string(), content: z.unknown() })),
+  items: z.array(z.object({ id: z.string(), role: z.string().optional(), content: z.unknown() })),
   nextCursor: z.string().nullable(),
 });
 const Thrown = z.object({ code: z.string(), message: z.string(), retryable: z.boolean().optional() });
 const Block = z.object({ type: z.literal("text"), text: z.string() });
 
 const WORTH_ANOTHER_TRY = new Set(["TASK_BUSY", "HOST_NOT_READY"]);
+const LOOK_LIMIT_MS = 10_000;
+const REASON_LIMIT = 600;
+const ENGINES: Readonly<Record<string, Engine>> = {
+  "claude-code": "claude_code",
+  cc: "claude_code",
+  codex: "codex",
+  pi: "pi",
+  acp: "acp",
+};
+const KINDS: Readonly<Record<Engine, string>> = { claude_code: "cc", codex: "codex", pi: "pi", acp: "acp" };
 
 export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
   return {
@@ -110,14 +185,35 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       const reply = understand(Text, answer, "发送");
       return { kind: "replied", status: reply.status, body: reply.body };
     },
-    createSession: async (requestKey, title) => {
-      const task = await ask(
-        raw.tasks.create,
-        { requestKey, title, isolatedWorkspace: true, permissionMode: "auto" },
-        Task,
-        "开会话",
-      );
+    models: async (device) => {
+      const query = device === undefined ? "" : `?agent_device_id=${encodeURIComponent(device)}`;
+      return listing(await inTime(look(sameOrigin, `/agent-models${query}`)));
+    },
+    preferences: async () => preferences(await inTime(look(sameOrigin, "/model-preferences"))),
+    createSession: async (requestKey, title, model) => {
+      const route = model === undefined ? {} : { route: routeOf(model) };
+      const request = { requestKey, title, isolatedWorkspace: true, permissionMode: "auto", ...route };
+      const task = await ask(raw.tasks.create, request, Task, "开会话");
       return { id: task.taskId, revision: task.revision };
+    },
+    setModel: async ({ id, revision }, model) => {
+      const request = { taskId: id, expectedRevision: revision, route: routeOf(model) };
+      const { task } = await ask(raw.tasks.setModel, request, Changed, "换模型");
+      return { id: task.taskId, revision: task.revision };
+    },
+    runtimeOf: async (session) => {
+      const { resolvedConfig } = await ask(raw.tasks.get, { taskId: session }, Configured, "找会话");
+      const { agentKind, providerId, model, agentDeviceId } = resolvedConfig;
+      return runtime(agentKind, providerId, model, agentDeviceId ?? undefined);
+    },
+    workers: async (session) => {
+      const request = { taskId: session, includeArchived: true };
+      const { workers } = await ask(raw.tasks.getTeam, request, Team, "看协同");
+      return workers.map((worker) => ({
+        session: worker.session_id,
+        runtime: runtime(worker.agent_kind, worker.providerId ?? "", worker.model),
+        broken: worker.status === "error",
+      }));
     },
     getSession: async (id) => {
       const task = await ask(raw.tasks.get, { taskId: id }, Task, "找会话");
@@ -127,7 +223,11 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       const request = { taskId: session.id, expectedRevision: session.revision, requestKey, text };
       return (await ask(raw.tasks.send, request, Sent, "对会话说话")).runId;
     },
-    getRun: async (hostRun) => settle(await ask(raw.tasks.getRun, { runId: hostRun }, Run, "看会话进度")),
+    getRun: async (hostRun) => {
+      const run = await ask(raw.tasks.getRun, { runId: hostRun }, Run, "看会话进度");
+      if (run.status !== "failed" || run.error !== undefined || run.taskId === undefined) return settle(run);
+      return settle({ ...run, error: await lastError(raw, run.taskId) });
+    },
     cancel: async (hostRun, requestKey) => {
       await ask(raw.tasks.cancel, { runId: hostRun, requestKey }, Run, "让会话停手");
     },
@@ -150,6 +250,133 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
   };
 }
 
+async function look(sameOrigin: SameOrigin, path: string): Promise<unknown> {
+  try {
+    return await (await sameOrigin(path)).json();
+  } catch {
+    return undefined;
+  }
+}
+
+function inTime(looking: Promise<unknown>): Promise<unknown> {
+  const late = new Promise<undefined>((done) => {
+    setTimeout(done, LOOK_LIMIT_MS, undefined);
+  });
+  return Promise.race([looking, late]);
+}
+
+function listing(answer: unknown): Listing {
+  const read = Models.safeParse(answer);
+  if (!read.success) {
+    const trouble = Trouble.safeParse(answer);
+    const away = trouble.success && trouble.data.errorCode === "NOT_AVAILABLE";
+    return { kind: "closed", reason: away ? "不在线，或者没开远程控制" : "Cindy 没有给出模型清单" };
+  }
+  const { models, locations, modelGroups } = read.data;
+  const entries = models.flatMap((model): Entry[] => {
+    const one = Listed.safeParse(model);
+    const engine = one.success ? ENGINES[one.data.agent] : undefined;
+    if (!one.success || engine === undefined) return [];
+    const { id, name, providerId, providerName, description, efforts, defaultEffort, visible } = one.data;
+    const { effortDisplayNames, harnessName, supportsFastMode, supportsUltrafastMode } = one.data;
+    const speeds: readonly Fast[] = [
+      ...(supportsFastMode ? (["on"] as const) : []),
+      ...(supportsUltrafastMode ? (["ultra"] as const) : []),
+    ];
+    return [
+      {
+        id,
+        name,
+        engine,
+        engineName: harnessName ?? undefined,
+        provider: providerId,
+        providerName,
+        about: description ?? "",
+        efforts,
+        effortNames: effortDisplayNames,
+        usualEffort: defaultEffort ?? undefined,
+        speeds,
+        shown: visible,
+      },
+    ];
+  });
+  return {
+    kind: "open",
+    entries,
+    locations: locations.map(({ agentDeviceId, name }) => ({ device: agentDeviceId, name })),
+    groups: modelGroups,
+  };
+}
+
+function preferences(answer: unknown): Preferences {
+  const read = Likes.safeParse(answer);
+  if (!read.success) return { favorites: [], recents: [] };
+  const all = (items: readonly unknown[]): readonly Favorite[] =>
+    items.flatMap((item): Favorite[] => {
+      const one = Liked.safeParse(item);
+      const engine = one.success ? ENGINES[one.data.agent] : undefined;
+      if (!one.success || engine === undefined) return [];
+      const { providerId, modelId, effort, fast } = one.data;
+      const speed: Fast = fast === "ultrafast" ? "ultra" : fast ? "on" : "off";
+      const chosen = typeof effort === "string" && effort !== "" ? { effort } : {};
+      return [{ provider: providerId, model: modelId, engine, fast: speed, ...chosen }];
+    });
+  return { favorites: all(read.data.favorites), recents: all(read.data.recents) };
+}
+
+function routeOf({ engine, provider, model, effort, fast, device, group }: Model): Request {
+  return {
+    agentKind: KINDS[engine],
+    providerId: provider,
+    model,
+    effort,
+    fastMode: fast === "ultra" ? "ultrafast" : fast === "on",
+    ...(typeof device === "string" ? { agentDeviceId: device } : {}),
+    ...(typeof group === "string" ? { modelGroup: group } : {}),
+  };
+}
+
+function runtime(kind: string, provider: string, model: string, device?: string): Runtime {
+  const engine = ENGINES[kind];
+  if (engine === undefined) throw new CindyError("UNREADABLE", `不认识 ${kind} 这种引擎`, false);
+  return { engine, provider, model, ...(device === undefined ? {} : { device }) };
+}
+
+async function lastError(raw: RawCindy, session: string): Promise<string | undefined> {
+  let [after, found]: [string | undefined, string | undefined] = [undefined, undefined];
+  for (let count = 0; count < PAGE_LIMIT; count += 1) {
+    const page = await readPage(raw, session, after);
+    for (const { role, content } of page.items) if (role === "error") found = explain(content);
+    if (page.nextCursor === null) break;
+    after = page.nextCursor;
+  }
+  return found;
+}
+
+export function explain(content: unknown): string | undefined {
+  const holder = z.object({ message: z.string() }).safeParse(content);
+  if (!holder.success) return undefined;
+  let text = holder.data.message;
+  for (let depth = 0; depth < 5; depth += 1) {
+    const inner = innerMessage(text);
+    if (inner === undefined) break;
+    text = inner;
+  }
+  return text.trim().slice(0, REASON_LIMIT);
+}
+
+function innerMessage(text: string): string | undefined {
+  const start = text.indexOf("{");
+  if (start < 0) return undefined;
+  const Holder = z.object({ error: z.object({ message: z.string() }) });
+  try {
+    const read = Holder.safeParse(JSON.parse(text.slice(start)));
+    return read.success ? read.data.error.message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readPage(raw: RawCindy, session: string, after: string | undefined): Promise<z.infer<typeof Page>> {
   const request = { taskId: session, limit: PAGE_SIZE, ...(after === undefined ? {} : { after }) };
   return ask(raw.tasks.readMessages, request, Page, "读会话");
@@ -166,6 +393,8 @@ async function ask<T extends z.ZodType>(
     answer = await call(request);
   } catch (error) {
     const known = Thrown.safeParse(error);
+    const gone = /^(.*?) not available for (?:codex|claude-code|cc|pi|acp)\b/su.exec(String(error))?.[0];
+    if (!known.success && gone !== undefined) throw new CindyError(NO_ROUTE, `${doing}失败：${gone}`, false);
     if (!known.success) throw new CindyError("UNKNOWN", `${doing}失败：${String(error)}`, true);
     const { code, message, retryable } = known.data;
     throw new CindyError(

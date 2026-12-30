@@ -21,6 +21,12 @@ pub(crate) fn sized(path: &str, text: String) -> Result<String, TemplateError> {
     }
 }
 
+pub(crate) fn front_matter(text: &str) -> Option<&str> {
+    let text = text.trim_start_matches('\u{feff}');
+    let (head, _) = text.strip_prefix("---")?.split_once("\n---")?;
+    text.get(..head.len() + "---\n---".len())
+}
+
 pub(crate) fn without_front_matter(text: &str) -> &str {
     let body = text.trim_start_matches('\u{feff}').strip_prefix("---");
     body.and_then(|rest| rest.split_once("\n---")).map_or(text, |(_, body)| body).trim()

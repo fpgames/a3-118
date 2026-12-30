@@ -1,9 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
-use a3_core::{Event, Write};
-use a3_github::{GitHubError, Screen, Workspace};
+use a3_core::{Edit, Event, Person, Proposal, StepId, Write};
+use a3_gateway::Trouble;
+use a3_github::{EditError, GitHubError, Screen, Workspace};
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     task::JoinSet,
     time::{MissedTickBehavior, interval, sleep},
 };
@@ -22,28 +23,47 @@ pub struct Pace {
     pub tick: Duration,
 }
 
+type Reply<T> = oneshot::Sender<Result<T, Trouble>>;
+
+#[derive(Debug)]
+pub(crate) enum Errand {
+    Write(Write),
+    Edit { edit: Edit, seen: Option<String>, by: Person, reply: Reply<Proposal> },
+    Accept { number: u64, reply: Reply<()> },
+    Withdraw { number: u64, reply: Reply<()> },
+    Skills { reply: Reply<Vec<String>> },
+    Skill { name: StepId, reply: Reply<Option<String>> },
+}
+
+pub(crate) enum Heard {
+    Event(Box<Event>),
+    Proposal(Option<Proposal>),
+    Settled(Box<dyn FnOnce() + Send>),
+}
+
 pub(crate) struct Desk {
-    writes: mpsc::UnboundedSender<Write>,
-    news: mpsc::Receiver<Event>,
+    errands: mpsc::UnboundedSender<Errand>,
+    news: mpsc::Receiver<Heard>,
     pub screen: Screen,
     _clerk: JoinSet<()>,
 }
 
 impl Desk {
     pub fn open(workspace: Workspace, pace: Pace, now_ms: Clock) -> Self {
-        let (writes, waiting) = mpsc::unbounded_channel();
+        let (errands, waiting) = mpsc::unbounded_channel();
         let (telling, news) = mpsc::channel(WAITING_NEWS);
         let screen = workspace.screen();
         let mut clerk = JoinSet::new();
-        clerk.spawn(Clerk { workspace, pace, now_ms, telling, has_read: false }.work(waiting));
-        Self { writes, news, screen, _clerk: clerk }
+        let known = None;
+        clerk.spawn(Clerk { workspace, pace, now_ms, telling, has_read: false, known }.work(waiting));
+        Self { errands, news, screen, _clerk: clerk }
     }
 
-    pub fn write(&self, write: Write) {
-        self.writes.send(write).expect("写 GitHub 的任务和主循环一起停");
+    pub fn send(&self, errand: Errand) {
+        self.errands.send(errand).expect("写 GitHub 的任务和主循环一起停");
     }
 
-    pub async fn news(&mut self) -> Event {
+    pub async fn news(&mut self) -> Heard {
         self.news.recv().await.expect("写 GitHub 的任务和主循环一起停")
     }
 }
@@ -52,12 +72,13 @@ struct Clerk {
     workspace: Workspace,
     pace: Pace,
     now_ms: Clock,
-    telling: mpsc::Sender<Event>,
+    telling: mpsc::Sender<Heard>,
     has_read: bool,
+    known: Option<Proposal>,
 }
 
 impl Clerk {
-    async fn work(mut self, mut waiting: mpsc::UnboundedReceiver<Write>) {
+    async fn work(mut self, mut waiting: mpsc::UnboundedReceiver<Errand>) {
         self.configure().await;
         let mut timer = interval(self.pace.refresh);
         timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -66,21 +87,85 @@ impl Clerk {
                 biased;
                 _ = timer.tick() => {
                     self.configure().await;
+                    self.look_at_proposal().await;
                     self.read().await.unwrap_or_else(|problem| {
                         error!("读不了工作仓库。{problem}");
                         None
                     })
                 }
-                write = waiting.recv() => match write {
-                    Some(write) => Some(self.write(write).await),
+                errand = waiting.recv() => match errand {
+                    Some(errand) => self.run(errand).await,
                     None => return,
                 },
             };
             if let Some(news) = news
-                && self.telling.send(news).await.is_err()
+                && self.telling.send(Heard::Event(Box::new(news))).await.is_err()
             {
                 return;
             }
+        }
+    }
+
+    async fn run(&mut self, errand: Errand) -> Option<Event> {
+        match errand {
+            Errand::Write(write) => return Some(self.write(write).await),
+            Errand::Edit { edit, seen, by, reply } => {
+                let made = self.workspace.propose(&edit, seen.as_deref(), &by).await;
+                if let Ok(proposal) = &made {
+                    info!(number = proposal.number, %by, "开了一份流水线的改动");
+                }
+                self.look_at_proposal().await;
+                self.settle(reply, made).await;
+            }
+            Errand::Accept { number, reply } => {
+                let accepted = self.workspace.accept(number).await;
+                info!(number, accepted = accepted.is_ok(), "让流水线的改动生效");
+                self.look_at_proposal().await;
+                let accepted = match accepted {
+                    Ok(event) => {
+                        if let Some(event) = event {
+                            drop(self.telling.send(Heard::Event(Box::new(event))).await);
+                        }
+                        Ok(())
+                    }
+                    Err(problem) => Err(problem),
+                };
+                self.settle(reply, accepted).await;
+            }
+            Errand::Withdraw { number, reply } => {
+                let withdrawn = self.workspace.withdraw(number).await;
+                self.look_at_proposal().await;
+                self.settle(reply, withdrawn).await;
+            }
+            Errand::Skills { reply } => {
+                let skills = self.workspace.skills().await.map_err(EditError::from);
+                self.settle(reply, skills).await;
+            }
+            Errand::Skill { name, reply } => {
+                let skill = self.workspace.skill(&name).await.map_err(EditError::from);
+                self.settle(reply, skill).await;
+            }
+        }
+        None
+    }
+
+    async fn settle<T: Send + 'static>(&self, reply: Reply<T>, result: Result<T, EditError>) {
+        let result = result.map_err(|problem| {
+            warn!("改流水线没成功。{problem}");
+            trouble(&problem)
+        });
+        let answer = Box::new(move || drop(reply.send(result)));
+        drop(self.telling.send(Heard::Settled(answer)).await);
+    }
+
+    async fn look_at_proposal(&mut self) {
+        match self.workspace.proposal().await {
+            Ok(proposal) if proposal != self.known => {
+                self.known.clone_from(&proposal);
+                drop(self.telling.send(Heard::Proposal(proposal)).await);
+            }
+            Ok(_) => {}
+            Err(problem) => warn!("看不了流水线的改动。{problem}"),
         }
     }
 
@@ -104,7 +189,7 @@ impl Clerk {
                 Err(problem) => warn!("流水线配置写错了，先不收新订单。{problem}"),
             }
         }
-        drop(self.telling.send(event).await);
+        drop(self.telling.send(Heard::Event(Box::new(event))).await);
     }
 
     async fn read(&mut self) -> Result<Option<Event>, GitHubError> {
@@ -125,7 +210,7 @@ impl Clerk {
     async fn write(&mut self, write: Write) -> Event {
         if !self.has_read {
             match self.read().await {
-                Ok(Some(found)) => drop(self.telling.send(found).await),
+                Ok(Some(found)) => drop(self.telling.send(Heard::Event(Box::new(found))).await),
                 Ok(None) => {}
                 Err(problem) => return failed(write, &problem),
             }
@@ -154,6 +239,19 @@ impl Clerk {
         warn!(tries, wait_ms = wait.as_millis(), "等一会儿再试。{problem}");
         sleep(wait).await;
         Ok(())
+    }
+}
+
+fn trouble(problem: &EditError) -> Trouble {
+    let text = problem.to_string();
+    match problem {
+        EditError::GitHub(GitHubError::Leaked(_)) => Trouble::NotPublic(text),
+        EditError::GitHub(_) => Trouble::GitHub(text),
+        EditError::Waiting => Trouble::ProposalWaiting(text),
+        EditError::Stale | EditError::Gone => Trouble::Stale(text),
+        EditError::Config(_) | EditError::Same | EditError::SkillName(_) | EditError::EmptySkill(_) => {
+            Trouble::BadPipeline(text)
+        }
     }
 }
 
