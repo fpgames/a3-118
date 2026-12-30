@@ -38,6 +38,16 @@ test("找回答时会往后翻页，只认最后那条的编号", async () => {
   await expect(cindy.readMessage("s1", "m3")).rejects.toThrow("找不到");
 });
 
+test("让会话停手时带着操作编号", async () => {
+  const asked: unknown[] = [];
+  const cancel = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve({ status: "stopping" });
+  };
+  await realCindy(raw({ cancel }), unused).cancel("h1", "r1-cancel");
+  expect(asked).toEqual([{ runId: "h1", requestKey: "r1-cancel" }]);
+});
+
 test("还没有定论的状态不当成做完", async () => {
   const state = (run: unknown) => realCindy(raw({ getRun: () => Promise.resolve(run) }), unused).getRun("h1");
   for (const status of ["queued", "running", "stopping", "reconciling"]) {

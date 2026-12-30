@@ -78,16 +78,20 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   const abandon = async (runs: readonly string[]): Promise<void> => {
     const known = await recall();
-    for (const run of runs) {
-      const note = known.get(run);
-      if (note?.kind !== "asked" || settled.has(run)) continue;
-      try {
-        await cindy.cancel(note.hostRun);
-      } catch (error) {
-        if (!(error instanceof CindyError)) throw error;
-      }
-    }
+    const busy = runs.flatMap((run) => {
+      const note = settled.has(run) ? undefined : known.get(run);
+      return note?.kind === "asked" ? [{ run, hostRun: note.hostRun }] : [];
+    });
     await forget(runs);
+    for (const { run, hostRun } of busy) await letGo(run, hostRun);
+  };
+
+  const letGo = async (run: string, hostRun: string): Promise<void> => {
+    try {
+      await cindy.cancel(hostRun, `${run}-cancel`);
+    } catch (error) {
+      if (!(error instanceof CindyError) || error.code !== "TASK_NOT_FOUND") throw error;
+    }
   };
 
   const deliver = async (run: string, result: RunResult): Promise<string | undefined> => {
@@ -218,10 +222,10 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const { works, dropped, open } = await link.next(busy ? BUSY_WAIT_MS : IDLE_WAIT_MS);
       const known = [...waiting.keys(), ...(await recall()).keys()];
       const gone = open === undefined ? [] : known.filter((run) => !open.includes(run));
-      await abandon([...dropped, ...gone]);
       for (const work of works) {
         waiting.set(work.run, { work, sinceMs: waiting.get(work.run)?.sinceMs ?? nowMs() });
       }
+      await abandon([...dropped, ...gone]);
       if (link.state().kind !== "online") return;
       for (const one of [...waiting.values()]) await ask(one);
       await catchUp();

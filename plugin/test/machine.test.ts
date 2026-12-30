@@ -330,6 +330,18 @@ test("让会话停手时它已经不在了，也照样放下", async () => {
   expect(cindy.saved).toEqual({ runs: {} });
 });
 
+test("没能让会话停手就说出来，同时来的新活不会丢", async () => {
+  link.coming.push({ run: "r1", text: "一", delivers: true });
+  await steps(1);
+  link.dropped.push("r1");
+  link.coming.push({ run: "r2", text: "二", delivers: true });
+  cindy.troubles.push(new CindyError("PERMISSION_DENIED", "不允许", false));
+  await expect(machine.step()).rejects.toThrow("不允许");
+  await steps(1);
+  expect(JSON.stringify(cindy.saved)).toContain("r2");
+  expect(JSON.stringify(cindy.saved)).not.toContain("r1");
+});
+
 test("没告诉工厂是哪个会话之前，不开始说话", async () => {
   link.canAttach = false;
   link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
