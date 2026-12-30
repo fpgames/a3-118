@@ -223,6 +223,8 @@ fn an_order_walks_every_step_and_one_main_session_does_it_all() {
             && second.text.contains("「do」第 1 次，通过：好了")
     );
     assert!(!second.text.contains("## PR 说明"));
+    let arranged = second.text.split("# 任务单").next().unwrap();
+    assert!(!arranged.contains('你'), "两个会话都会看到这段话，说「你」分不清是谁：{arranged}");
     shop.passes("worker");
     assert_eq!(shop.writes.last(), Some(&Write::Ready { order: OrderId(12), pull: 13 }));
     shop.does(Event::Readied { order: OrderId(12) });
