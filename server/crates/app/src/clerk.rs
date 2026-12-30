@@ -19,6 +19,7 @@ pub struct Pace {
     pub refresh: Duration,
     pub first_wait: Duration,
     pub longest_wait: Duration,
+    pub tick: Duration,
 }
 
 pub(crate) struct Desk {
@@ -62,10 +63,13 @@ impl Clerk {
         loop {
             let news = tokio::select! {
                 biased;
-                _ = timer.tick() => self.read().await.unwrap_or_else(|problem| {
-                    error!("读不了工作仓库。{problem}");
-                    None
-                }),
+                _ = timer.tick() => {
+                    self.configure().await;
+                    self.read().await.unwrap_or_else(|problem| {
+                        error!("读不了工作仓库。{problem}");
+                        None
+                    })
+                }
                 write = waiting.recv() => match write {
                     Some(write) => Some(self.write(write).await),
                     None => return,
@@ -77,6 +81,29 @@ impl Clerk {
                 return;
             }
         }
+    }
+
+    async fn configure(&mut self) {
+        let mut tries = 0;
+        let configured = loop {
+            match self.workspace.configure().await {
+                Ok(configured) => break configured,
+                Err(problem) => {
+                    if let Err(problem) = self.wait(problem, &mut tries).await {
+                        error!("读不了流水线配置。{problem}");
+                        return;
+                    }
+                }
+            }
+        };
+        let Some(event) = configured else { return };
+        if let Event::Configured { config, .. } = &event {
+            match config {
+                Ok(config) => info!(pipelines = config.pipelines.len(), "读到了流水线配置"),
+                Err(problem) => warn!("流水线配置写错了，先不收新订单。{problem}"),
+            }
+        }
+        drop(self.telling.send(event).await);
     }
 
     async fn read(&mut self) -> Result<Option<Event>, GitHubError> {
@@ -131,10 +158,11 @@ impl Clerk {
 
 fn failed(write: Write, problem: &GitHubError) -> Event {
     let what = match &write {
-        Write::Issue { .. } => "建 Issue",
+        Write::Issue(_) => "建 Issue",
         Write::Pull { .. } => "开 PR",
-        Write::Step { .. } => "记结果",
+        Write::Attempt { .. } => "记结果",
         Write::Ready { .. } => "PR 转正",
+        Write::Cancel { .. } => "撤销",
     };
     error!(what, "没有写进 GitHub");
     Event::WriteFailed { write, reason: format!("{what}没成功。{problem}") }

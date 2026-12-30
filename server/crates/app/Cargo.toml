@@ -15,6 +15,7 @@ a3-files.workspace = true
 a3-gateway.workspace = true
 a3-github.workspace = true
 a3-protocol.workspace = true
+a3-store.workspace = true
 axum.workspace = true
 clap.workspace = true
 getrandom.workspace = true

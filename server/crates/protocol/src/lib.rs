@@ -1,11 +1,13 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 pub mod event {
     pub const HELLO: &str = "hello";
     pub const WORK: &str = "work";
+    pub const NEWS: &str = "news";
+    pub const RESET: &str = "reset";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -23,6 +25,26 @@ pub struct Work {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expects: Vec<FileKind>,
+    pub delivers: bool,
+    pub team: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Attach {
+    pub session: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Input {
+    pub name: String,
+    pub bytes: u64,
+    pub md5: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Inputs {
+    pub files: Vec<Input>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -101,11 +123,44 @@ pub enum RunResult {
         session: String,
         answer: String,
     },
+    Delivered {
+        session: String,
+        verdict: Verdict,
+        note: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<Check>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<String>,
+    },
     Failed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
         reason: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Passed,
+    Rejected,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Checked {
+    Passed,
+    Failed,
+    Untested,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Check {
+    pub what: String,
+    pub verdict: Checked,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -140,7 +195,15 @@ pub struct SayReply {
 pub enum RunState {
     Waiting,
     Sent,
-    Finished { at_ms: u64, result: RunResult },
+    Finished { at_ms: u64, result: RunEnd },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunEnd {
+    Answered { answer: String },
+    Delivered,
+    Failed { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -161,12 +224,39 @@ pub struct RunView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceOrder {
     pub key: String,
+    pub pipeline: String,
     pub title: String,
     pub want: String,
     pub skip: String,
     pub done: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expects: Vec<FileKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Command {
+    Approve { note: String },
+    Back { to: String, note: String },
+    Retry { note: String },
+    Pause,
+    Resume,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandKind {
+    Approve,
+    Back,
+    Retry,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CommandOrder {
+    pub key: String,
+    pub command: Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -174,30 +264,64 @@ pub struct PlaceOrder {
 pub enum OrderState {
     Opening,
     Queued,
-    Working { run: String },
-    Recording { run: String },
+    Working { run: String, since_ms: u64 },
+    Asking,
+    Recording,
     Finishing,
     Ready,
+    Cancelling,
     Merged,
     Cancelled,
     Stopped { reason: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Passed,
-    Failed,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StepView {
+    pub id: String,
+    pub name: String,
+    pub human: bool,
+    pub team: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output: Vec<FileKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct StepView {
+pub struct PipelineView {
+    pub id: String,
+    pub name: String,
+    pub when: String,
+    pub max_back: u32,
+    pub steps: Vec<StepView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Shop {
+    pub repo_url: String,
+    pub pipelines: Vec<PipelineView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AttemptView {
     pub step: String,
+    pub number: u32,
     pub run: String,
     pub verdict: Verdict,
-    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileView>,
+    pub at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -208,13 +332,76 @@ pub struct OrderView {
     pub want: String,
     pub skip: String,
     pub done: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expects: Vec<FileKind>,
+    pub by: String,
+    pub pipeline: PipelineView,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<StepView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     pub state: OrderState,
+    pub paused: bool,
+    pub can: Vec<CommandKind>,
+    pub attempts: Vec<AttemptView>,
+    pub placed_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EventView {
+    pub seq: u64,
+    pub order: u64,
+    pub at_ms: u64,
+    pub news: NewsView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewsView {
+    Placed {
+        by: String,
+    },
+    PullOpened {
+        pull: u64,
+    },
+    Queued {
+        step: String,
+    },
+    Started {
+        step: String,
+        number: u32,
+    },
+    Delivered {
+        step: String,
+        number: u32,
+        verdict: Verdict,
+        note: String,
+        files: usize,
+    },
+    Returned {
+        from: String,
+        to: String,
+    },
+    Asking {
+        step: String,
+    },
+    Stopped {
+        reason: String,
+    },
+    Commanded {
+        by: String,
+        command: CommandKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
+        note: String,
+    },
+    Finished,
+    Merged,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Me {
+    pub login: String,
+    pub admin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -243,12 +430,16 @@ pub enum ErrorCode {
     MissingFiles,
     NoStorage,
     StorageFailed,
-    MissingDescription,
+    NotReady,
     NotPublic,
     UnknownOrder,
     RepeatedOrder,
     NoWorkspace,
     GithubFailed,
+    BadConfig,
+    NotNow,
+    NoLogin,
+    NotAllowed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -272,6 +463,12 @@ pub struct Protocol {
     pub tickets: Tickets,
     pub handed_in: HandedIn,
     pub file_link: FileLink,
+    pub attach: Attach,
+    pub inputs: Inputs,
     pub place_order: PlaceOrder,
+    pub command_order: CommandOrder,
     pub order_view: OrderView,
+    pub shop: Shop,
+    pub event_view: EventView,
+    pub me: Me,
 }

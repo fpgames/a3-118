@@ -1,17 +1,20 @@
 use std::{
     io::{Write, stdout},
     net::SocketAddr,
+    path::PathBuf,
     process::ExitCode,
     time::Duration,
 };
 
-use a3_app::{Client, World, new_order_key, serve};
+use a3_app::{Client, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::Workspace;
+use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Workspace};
 use a3_protocol::{
-    FileKind, FileView, OrderState, OrderView, PlaceOrder, RunResult, RunState, RunView, Say, Verdict,
+    AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
+    PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
 };
+use a3_store::Store;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::{net::TcpListener, signal};
 use tracing::{error, info};
@@ -28,18 +31,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     #[command(about = "启动 Server")]
-    Serve {
-        #[arg(long, env = "A3_LISTEN", default_value = "127.0.0.1:8118")]
-        listen: SocketAddr,
-        #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
-        admin_token: String,
-        #[arg(long, env = "A3_MACHINES", hide_env_values = true, help = "名字=口令，多台用逗号隔开")]
-        machines: String,
-        #[command(flatten)]
-        files: Files,
-        #[command(flatten)]
-        github: GitHub,
-    },
+    Serve(Box<Serve>),
     #[command(about = "下一张订单，建好 Issue 就返回")]
     Order {
         #[command(flatten)]
@@ -52,10 +44,22 @@ enum Command {
         skip: String,
         #[arg(long, value_name = "怎么算做好")]
         done: String,
-        #[arg(long, value_delimiter = ',', value_name = "种类", help = "必须交什么，多样用逗号隔开")]
-        expect: Vec<Expect>,
+        #[arg(long, value_name = "编号", help = "走哪条流水线，不写就用第一条")]
+        pipeline: Option<String>,
         #[arg(long, value_name = "下单编号", help = "没等到回复时，带上它再下一次，不会重复")]
         key: Option<String>,
+    },
+    #[command(about = "操作一张订单")]
+    Do {
+        #[command(flatten)]
+        server: Server,
+        number: u64,
+        #[arg(value_enum)]
+        what: What,
+        #[arg(long, default_value = "", value_name = "一句话")]
+        note: String,
+        #[arg(long, value_name = "节点", help = "退回到哪个节点")]
+        to: Option<String>,
     },
     #[command(about = "看所有订单，或者看一张")]
     Orders {
@@ -94,6 +98,49 @@ enum Command {
         #[command(flatten)]
         server: Server,
     },
+}
+
+#[derive(Args)]
+struct Serve {
+    #[arg(long, env = "A3_LISTEN", default_value = "127.0.0.1:8118")]
+    listen: SocketAddr,
+    #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
+    admin_token: String,
+    #[arg(long, env = "A3_MACHINES", hide_env_values = true, help = "名字=口令，多台用逗号隔开")]
+    machines: String,
+    #[command(flatten)]
+    files: Files,
+    #[command(flatten)]
+    github: GitHub,
+    #[command(flatten)]
+    login: Login,
+    #[arg(long, env = "A3_DATABASE_URL", default_value = "", hide_env_values = true)]
+    database_url: String,
+    #[arg(long, env = "A3_WEB", help = "界面的文件在哪个目录")]
+    web: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum What {
+    Approve,
+    Back,
+    Retry,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl What {
+    fn command(self, note: String, to: Option<String>) -> Result<OrderCommand, Failure> {
+        Ok(match self {
+            Self::Approve => OrderCommand::Approve { note },
+            Self::Back => OrderCommand::Back { to: to.ok_or("退回要写 --to 节点")?, note },
+            Self::Retry => OrderCommand::Retry { note },
+            Self::Pause => OrderCommand::Pause,
+            Self::Resume => OrderCommand::Resume,
+            Self::Cancel => OrderCommand::Cancel,
+        })
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -170,18 +217,37 @@ struct GitHub {
     sign_key: String,
     #[arg(long = "github-api", env = "A3_GITHUB_API", default_value = "https://api.github.com")]
     api: String,
+    #[arg(long = "github-web", env = "A3_GITHUB_WEB", default_value = "https://github.com")]
+    web: String,
 }
 
 impl GitHub {
-    fn workspace(self, access: &Access, files_secret: String) -> Result<Option<Workspace>, Failure> {
-        let Self { repo, token, sign_key, api } = self;
+    fn config(self, access: &Access, secrets: [String; 2]) -> Result<Option<GitHubConfig>, Failure> {
+        let Self { repo, token, sign_key, api, web } = self;
         if [&repo, &token, &sign_key].iter().all(|setting| setting.is_empty()) {
             return Ok(None);
         }
         let machines = access.machines().map(ToString::to_string).collect();
-        let secrets = access.secrets().map(ToOwned::to_owned).chain([files_secret]).collect();
-        let settings = a3_github::Settings { repo, token, sign_key, api, machines, secrets };
-        Ok(Some(Workspace::new(a3_github::Config::parse(settings)?)?))
+        let secrets = access.secrets().map(ToOwned::to_owned).chain(secrets).collect();
+        Ok(Some(GitHubConfig::parse(GitHubSettings { repo, token, sign_key, api, web, machines, secrets })?))
+    }
+}
+
+#[derive(Args)]
+struct Login {
+    #[arg(long = "address", env = "A3_ADDRESS", default_value = "")]
+    address: String,
+    #[arg(long = "login-id", env = "A3_LOGIN_ID", default_value = "")]
+    id: String,
+    #[arg(long = "login-secret", env = "A3_LOGIN_SECRET", default_value = "", hide_env_values = true)]
+    secret: String,
+}
+
+impl Login {
+    fn door(self, github: Option<&GitHubConfig>) -> Result<Option<Door>, Failure> {
+        let Self { address, id, secret } = self;
+        let Some(github) = github.filter(|_| !(id.is_empty() && secret.is_empty())) else { return Ok(None) };
+        Ok(Some(Door::new(github, LoginSettings { address, id, secret })?))
     }
 }
 
@@ -213,14 +279,26 @@ async fn main() -> ExitCode {
 
 async fn start(command: Command) -> Result<(), Failure> {
     match command {
-        Command::Serve { listen, admin_token, machines, files, github } => {
+        Command::Serve(settings) => {
+            let Serve { listen, admin_token, machines, files, github, login, database_url, web } = *settings;
             let access = Access::parse(&admin_token, &machines)?;
-            let workspace = github.workspace(&access, files.key_secret.clone())?;
+            let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
+            let door = login.door(github.as_ref())?;
+            let workspace = github.map(Workspace::new).transpose()?;
             let storage = files.storage()?;
+            let store = if database_url.is_empty() { None } else { Some(Store::open(&database_url).await?) };
             let listener = TcpListener::bind(listen).await?;
-            let (files, github) = (storage.is_some(), workspace.is_some());
-            info!(%listen, version = env!("CARGO_PKG_VERSION"), files, github, "Server 启动了");
-            serve(listener, access, World::real(), storage, workspace, asked_to_stop()).await?;
+            info!(
+                %listen,
+                version = env!("CARGO_PKG_VERSION"),
+                files = storage.is_some(),
+                github = workspace.is_some(),
+                login = door.is_some(),
+                database = store.is_some(),
+                "Server 启动了"
+            );
+            let tools = Tools { storage, workspace, door, store };
+            serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
             info!("Server 停下了");
             Ok(())
         }
@@ -231,19 +309,26 @@ async fn start(command: Command) -> Result<(), Failure> {
             info!(run, "已经派出，等回答");
             print(&client.wait(&run, Duration::from_secs(wait_s)).await?)
         }
-        Command::Order { server, title, want, skip, done, expect, key } => {
+        Command::Order { server, title, want, skip, done, pipeline, key } => {
             let client = server.connect()?;
             let key = key.unwrap_or_else(|| new_order_key().to_string());
-            info!(key, "正在下单");
-            let expects = expect.into_iter().map(FileKind::from).collect();
-            print_order(&client.place(&PlaceOrder { key, title, want, skip, done, expects }).await?)
+            let pipeline = match pipeline {
+                Some(pipeline) => pipeline,
+                None => client.shop().await?.pipelines.into_iter().next().ok_or("没有流水线")?.id,
+            };
+            info!(key, pipeline, "正在下单");
+            print_order(&client.place(&PlaceOrder { key, pipeline, title, want, skip, done }).await?)
+        }
+        Command::Do { server, number, what, note, to } => {
+            let order = CommandOrder { key: new_command_key().to_string(), command: what.command(note, to)? };
+            print_order(&server.connect()?.command(number, &order).await?)
         }
         Command::Orders { server, number: Some(number) } => {
             print_order(&server.connect()?.order(number).await?)
         }
         Command::Orders { server, number: None } => {
             for order in server.connect()?.orders().await? {
-                writeln!(stdout(), "#{}\t{}\t{}", order.number, state(&order.state), order.title)?;
+                writeln!(stdout(), "#{}\t{}\t{}", order.number, state(&order), order.title)?;
             }
             Ok(())
         }
@@ -266,41 +351,48 @@ async fn start(command: Command) -> Result<(), Failure> {
 }
 
 async fn handed_in(client: &Client, run: &str) -> Result<Vec<FileView>, Failure> {
-    let recorded = client.orders().await?.into_iter().flat_map(|order| order.steps);
-    if let Some(step) = recorded.into_iter().find(|step| step.run == run) {
-        return Ok(step.files);
+    let recorded = client.orders().await?.into_iter().flat_map(|order| order.attempts);
+    if let Some(attempt) = recorded.into_iter().find(|attempt| attempt.run == run) {
+        return Ok(attempt.files);
     }
     Ok(client.show(run).await?.files)
 }
 
-fn state(state: &OrderState) -> String {
-    match state {
+fn state(order: &OrderView) -> String {
+    let named = order.pipeline.steps.iter().find(|step| Some(&step.id) == order.step.as_ref());
+    let step = named.map_or("", |step| step.name.as_str());
+    let text = match &order.state {
         OrderState::Opening => "正在开 PR".to_owned(),
-        OrderState::Queued => "等机器".to_owned(),
-        OrderState::Working { run } => format!("在做 {run}"),
-        OrderState::Recording { .. } => "正在记结果".to_owned(),
+        OrderState::Queued => format!("「{step}」等机器"),
+        OrderState::Working { run, .. } => format!("「{step}」在做 {run}"),
+        OrderState::Asking => format!("「{step}」等人看"),
+        OrderState::Recording => format!("「{step}」正在记结果"),
         OrderState::Finishing => "PR 正在转正".to_owned(),
         OrderState::Ready => "做完了，等合并".to_owned(),
+        OrderState::Cancelling => "正在撤销".to_owned(),
         OrderState::Merged => "已合并".to_owned(),
         OrderState::Cancelled => "已撤销".to_owned(),
         OrderState::Stopped { reason } => format!("停下来了：{reason}"),
-    }
+    };
+    if order.paused { format!("{text}（已暂停）") } else { text }
 }
 
 fn print_order(order: &OrderView) -> Result<(), Failure> {
     let mut out = stdout().lock();
-    writeln!(out, "订单      #{} {}", order.number, order.title)?;
+    writeln!(out, "订单      #{} {}\n流水线    {}", order.number, order.title, order.pipeline.name)?;
     if let Some(pull) = order.pull {
         writeln!(out, "PR        #{pull}")?;
     }
-    writeln!(out, "状态      {}", state(&order.state))?;
-    for step in &order.steps {
-        let verdict = match step.verdict {
-            Verdict::Passed => "做完了",
-            Verdict::Failed => "没做成",
+    writeln!(out, "状态      {}", state(order))?;
+    for AttemptView { step, number, run, verdict, by, note, files, .. } in &order.attempts {
+        let verdict = match verdict {
+            Verdict::Passed => "通过",
+            Verdict::Rejected => "没通过",
+            Verdict::Blocked => "做不了",
         };
-        writeln!(out, "{verdict}    {}", step.run)?;
-        for file in &step.files {
+        let who = by.as_deref().unwrap_or(run);
+        writeln!(out, "{step} 第 {number} 次  {verdict}  {who}  {note}")?;
+        for file in files {
             writeln!(out, "文件      {}", describe(file))?;
         }
     }
@@ -324,14 +416,11 @@ fn print(view: &RunView) -> Result<(), Failure> {
         RunState::Finished { at_ms, result } => {
             let spent_ms = at_ms.saturating_sub(view.asked_at_ms);
             writeln!(out, "用时      {}.{} 秒", spent_ms / 1000, spent_ms % 1000 / 100)?;
+            let session = view.session.as_deref().unwrap_or("没开成");
             match result {
-                RunResult::Answered { session, answer } => {
-                    writeln!(out, "会话      {session}\n回答      {answer}")?;
-                }
-                RunResult::Failed { session, reason } => {
-                    let session = session.as_deref().unwrap_or("没开成");
-                    writeln!(out, "会话      {session}\n没做成    {reason}")?;
-                }
+                RunEnd::Answered { answer } => writeln!(out, "会话      {session}\n回答      {answer}")?,
+                RunEnd::Delivered => writeln!(out, "会话      {session}\n已经交付")?,
+                RunEnd::Failed { reason } => writeln!(out, "会话      {session}\n没做成    {reason}")?,
             }
         }
     }

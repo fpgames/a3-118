@@ -77,6 +77,14 @@ impl Access {
         self.machines.iter().map(|(_, secret)| secret).chain([&self.admin]).map(Secret::reveal)
     }
 
+    pub(crate) fn admin(&self) -> &Secret {
+        &self.admin
+    }
+
+    pub(crate) fn has_bearer(headers: &HeaderMap) -> bool {
+        bearer(headers).is_some()
+    }
+
     pub(crate) fn is_admin(&self, headers: &HeaderMap) -> bool {
         bearer(headers).is_some_and(|given| self.admin.matches(given))
     }

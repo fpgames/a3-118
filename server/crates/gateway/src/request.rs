@@ -1,8 +1,8 @@
 use a3_core::{
-    Ask, FileKind, FileName, MachineId, Offer, Order, OrderId, OrderKey, Outcome, Receipt, Refusal, Run,
-    RunId, Spec, Work,
+    Ask, Command, CommandKey, Config, Entry, FileKind, FileName, MachineId, Offer, Order, OrderId, OrderKey,
+    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, SessionId, Spec, Work,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[derive(Debug)]
 pub struct Listening {
@@ -24,6 +24,10 @@ pub enum Trouble {
     GitHub(String),
     #[error("{0}")]
     NotPublic(String),
+    #[error("Server 没有配登录")]
+    NoLogin,
+    #[error("数据库出错了，稍后再试")]
+    Store,
 }
 
 #[derive(Debug)]
@@ -51,8 +55,75 @@ pub struct Link {
     pub expires_at_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Outsider,
+    Writer,
+    Admin,
+}
+
+#[derive(Debug)]
+pub struct InputLink {
+    pub run: RunId,
+    pub file: a3_core::File,
+    pub url: String,
+}
+
+#[derive(Debug)]
+pub struct Shopfront {
+    pub repo_url: String,
+    pub config: Option<Result<Config, String>>,
+}
+
+#[derive(Debug)]
+pub struct Following {
+    pub backlog: Option<Vec<Entry>>,
+    pub coming: broadcast::Receiver<Entry>,
+}
+
 #[derive(Debug)]
 pub enum Request {
+    Attach {
+        run: RunId,
+        machine: MachineId,
+        session: SessionId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Inputs {
+        run: RunId,
+        machine: MachineId,
+        reply: oneshot::Sender<Result<Vec<InputLink>, Trouble>>,
+    },
+    Command {
+        order: OrderId,
+        key: CommandKey,
+        by: Person,
+        command: Command,
+        reply: oneshot::Sender<Result<Order, Trouble>>,
+    },
+    Shop {
+        reply: oneshot::Sender<Shopfront>,
+    },
+    Follow {
+        after: Option<u64>,
+        reply: oneshot::Sender<Following>,
+    },
+    Entries {
+        order: OrderId,
+        reply: oneshot::Sender<Result<Vec<Entry>, Trouble>>,
+    },
+    WayIn {
+        state: String,
+        reply: oneshot::Sender<Result<String, Trouble>>,
+    },
+    Who {
+        code: String,
+        reply: oneshot::Sender<Result<Person, Trouble>>,
+    },
+    Standing {
+        person: Person,
+        reply: oneshot::Sender<Result<Standing, Trouble>>,
+    },
     Ask {
         ask: Ask,
         reply: oneshot::Sender<Result<RunId, Trouble>>,
@@ -90,6 +161,8 @@ pub enum Request {
     Place {
         key: OrderKey,
         spec: Spec,
+        by: Person,
+        pipeline: PipelineId,
         reply: oneshot::Sender<Result<Order, Trouble>>,
     },
     Orders {

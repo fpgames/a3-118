@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use a3_app::{Client, World, serve};
+use a3_app::{Client, Setup, Tools, World, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_protocol::{ErrorCode, Failure, FileKind, HandedIn, Say, Ticket, Tickets, Upload};
@@ -73,7 +73,9 @@ impl Factory {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
-        tokio::spawn(serve(listener, access, World::real(), storage, None, std::future::pending()));
+        let tools = Tools { storage, workspace: None, door: None, store: None };
+        let setup = Setup { access, world: World::real(), tools, web: None };
+        tokio::spawn(serve(listener, setup, std::future::pending()));
         Self { url, shelf }
     }
 

@@ -17,7 +17,9 @@
     "check": "npm run check:text && npm run check:server && npm run check:web",
     "check:text": "node tools/docs/run.ts && node tools/public/run.ts && node tools/comments/run.ts",
     "check:web": "prettier --check . && eslint . --max-warnings 0 && tsc --noEmit && vitest run",
-    "check:server": "node tools/types/run.ts && cargo fmt --all --manifest-path server/Cargo.toml --check && cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings && cargo test --manifest-path server/Cargo.toml --workspace --locked"
+    "check:server": "node tools/types/run.ts && cargo fmt --all --manifest-path server/Cargo.toml --check && node tools/db/run.ts cargo clippy --manifest-path server/Cargo.toml --workspace --all-targets --locked -- -D warnings && npm run test:server",
+    "test:server": "node tools/db/run.ts cargo test --manifest-path server/Cargo.toml --workspace --locked",
+    "db": "node tools/db/run.ts --prepare"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

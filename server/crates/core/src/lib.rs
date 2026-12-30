@@ -1,22 +1,32 @@
 mod factory;
 mod file;
 mod name;
+mod news;
 mod order;
 mod orders;
+mod pipeline;
 
-pub use factory::{Action, Ask, Event, Factory, Outcome, Receipt, Refusal, Run, RunState, Work};
+pub use factory::{Action, Ask, Changes, Event, Factory, Outcome, Receipt, Refusal, Run, RunState, Work};
 pub use file::{File, FileKind, FileName, Md5, Offer};
-pub use name::{MachineId, NameError, OrderKey, RunId, SessionId, StepId};
+pub use name::{CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RunId, SessionId, StepId};
+pub use news::{Entry, News, NewsKind};
 pub use order::{
-    Draft, Found, Order, OrderId, Pull, PullState, Spec, SpecError, Stage, Step, Verdict, Write, description,
+    Attempt, Check, Checked, Command, CommandKind, Delivery, Draft, Found, MainSession, Order, OrderId,
+    Placing, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
 };
+pub use pipeline::{Config, ConfigError, Pipeline, Skill, Step, StepKind};
 
 pub const TEXT_LIMIT: usize = 30_000;
 pub const ANSWER_LIMIT: usize = 100_000;
 pub const RUN_LIMIT: usize = 10_000;
 pub const ORDER_LIMIT: usize = 10_000;
-pub const SPEC_LIMIT: usize = 12_000;
-pub const TEMPLATE_LIMIT: usize = 12_000;
+pub const SPEC_LIMIT: usize = 8_000;
+pub const SKILL_LIMIT: usize = 10_000;
+pub const TEMPLATE_LIMIT: usize = 6_000;
+pub const NOTE_LIMIT: usize = 3_000;
+pub const CHECKS_LIMIT: usize = 50;
+pub const CHECK_LIMIT: usize = 600;
 pub const DESCRIPTION_LIMIT: usize = 50_000;
 pub const FILE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub const FILES_PER_RUN: usize = 200;
+pub const SLOTS: usize = 3;

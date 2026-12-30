@@ -21,6 +21,11 @@ pub(crate) fn sized(path: &str, text: String) -> Result<String, TemplateError> {
     }
 }
 
+pub(crate) fn without_front_matter(text: &str) -> &str {
+    let body = text.trim_start_matches('\u{feff}').strip_prefix("---");
+    body.and_then(|rest| rest.split_once("\n---")).map_or(text, |(_, body)| body).trim()
+}
+
 pub(crate) fn fill(path: &str, template: &str, spec: &Spec) -> Result<String, TemplateError> {
     let mark = |part: &str| format!("{{{{{part}}}}}");
     let missing: Vec<_> =
@@ -53,7 +58,7 @@ pub(crate) fn fill(path: &str, template: &str, spec: &Spec) -> Result<String, Te
 mod tests {
     use a3_core::{Draft, Spec, TEMPLATE_LIMIT};
 
-    use super::{ISSUE, TemplateError, fill, sized};
+    use super::{ISSUE, TemplateError, fill, sized, without_front_matter};
 
     fn spec() -> Spec {
         let text = |text: &str| text.to_owned();
@@ -62,7 +67,6 @@ mod tests {
             want: text("一盏灯，写上 {{不做什么}}"),
             skip: text("开关"),
             done: text("会亮"),
-            ..Draft::default()
         })
         .unwrap()
     }
@@ -73,6 +77,12 @@ mod tests {
         let filled = "# {{ 编号 }}\n会亮\n开关 {{没关上\n一盏灯，写上 {{不做什么}}！";
         assert_eq!(fill("a.md", template, &spec()).unwrap(), filled);
         assert!(fill("自带的", ISSUE, &spec()).unwrap().contains("## 怎么算做好\n\n会亮"));
+    }
+
+    #[test]
+    fn the_front_matter_of_a_skill_is_left_out() {
+        assert_eq!(without_front_matter("---\r\nname: do\r\n---\r\n\r\n照着做\n"), "照着做");
+        assert_eq!(without_front_matter("照着做\n---\n再看"), "照着做\n---\n再看");
     }
 
     #[test]

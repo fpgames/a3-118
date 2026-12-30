@@ -22,18 +22,28 @@ impl Drop for Machine {
     }
 }
 
+pub type Script = Arc<dyn Fn(&Value) -> Vec<Value> + Send + Sync>;
+
+pub fn delivered(work: &Value, verdict: &str, note: &str) -> Value {
+    let team = work.get("team").and_then(Value::as_bool).unwrap_or_default();
+    let session = if team { "s-worker" } else { "s-main" };
+    let mut body = json!({ "kind": "delivered", "session": session, "verdict": verdict, "note": note });
+    if !team && verdict == "passed" {
+        body.as_object_mut().unwrap().insert("pull".to_owned(), "## 做了什么\n\n一盏灯".into());
+    }
+    body
+}
+
 impl Machine {
-    pub fn start(server: &str, token: &str, answers: &[&str]) -> Self {
+    pub fn start(server: &str, token: &str, script: Script) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
-        let answers: Vec<_> = answers.iter().map(|answer| (*answer).to_owned()).collect();
-        let hands = Hands {
-            server: server.to_owned(),
-            token: token.to_owned(),
-            answers,
-            seen: seen.clone(),
-            replies: replies.clone(),
-        };
+        let (server, token) = (server.to_owned(), token.to_owned());
+        let hands = Hands { server, token, script, seen: seen.clone(), replies: replies.clone() };
         Self { seen, replies, task: tokio::spawn(hands.work()) }
+    }
+
+    pub fn diligent(server: &str, token: &str) -> Self {
+        Self::start(server, token, Arc::new(|work| vec![delivered(work, "passed", "做好了")]))
     }
 
     pub fn seen(&self) -> Vec<Value> {
@@ -48,7 +58,7 @@ impl Machine {
 struct Hands {
     server: String,
     token: String,
-    answers: Vec<String>,
+    script: Script,
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
 }
@@ -78,11 +88,18 @@ impl Hands {
 
     async fn answer(&self, http: &reqwest::Client, work: Value) {
         let run = work.get("run").and_then(Value::as_str).unwrap().to_owned();
-        self.seen.lock().unwrap().push(work);
-        for answer in &self.answers {
-            let body = json!({ "kind": "answered", "session": "s-1", "answer": answer });
-            let url = format!("{}/v1/runs/{run}/result", self.server);
-            let Ok(reply) = http.post(url).bearer_auth(&self.token).json(&body).send().await else { return };
+        let main = work.get("session").and_then(Value::as_str).unwrap_or("s-main").to_owned();
+        self.seen.lock().unwrap().push(work.clone());
+        let post = |path: &str, body: &Value| {
+            let url = format!("{}/v1/runs/{run}/{path}", self.server);
+            http.post(url).bearer_auth(&self.token).json(body).send()
+        };
+        if post("session", &json!({ "session": main })).await.is_err() {
+            return;
+        }
+        let bodies = (self.script)(&work);
+        for body in bodies {
+            let Ok(reply) = post("result", &body).await else { return };
             let accepted = reply.status().is_success();
             let reply = reply.json().await.unwrap_or_default();
             self.replies.lock().unwrap().push(reply);

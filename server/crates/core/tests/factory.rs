@@ -18,6 +18,10 @@ fn session(name: &str) -> SessionId {
     SessionId::parse(name).expect("测试里的会话编号都合规")
 }
 
+fn apply(factory: &mut Factory, event: Event) -> Result<(Receipt, Vec<Action>), Refusal> {
+    factory.apply(event, 1)
+}
+
 fn factory() -> Factory {
     Factory::new([machine("mac"), machine("win")])
 }
@@ -33,7 +37,7 @@ fn expecting(number: usize, on: &str, continues: Option<usize>, expects: &[FileK
         continues: continues.map(run),
         expects: expects.iter().copied().collect(),
     };
-    Event::Asked { run: run(number), ask, at_ms: 1 }
+    Event::Asked { run: run(number), ask }
 }
 
 fn file(name: &str, version: u8) -> Offer {
@@ -54,7 +58,6 @@ fn answered(number: usize, on: &str, in_session: &str) -> Event {
         run: run(number),
         machine: machine(on),
         outcome: Outcome::Answered { session: session(in_session), answer: "好".to_owned() },
-        at_ms: 2,
     }
 }
 
@@ -72,18 +75,18 @@ fn sent(actions: &[Action]) -> Vec<(String, String, Option<String>)> {
 #[test]
 fn an_online_machine_gets_work_at_once() {
     let mut factory = factory();
-    factory.apply(Event::Connected { machine: machine("mac") }).unwrap();
-    let (_, actions) = factory.apply(asked(1, "mac", None)).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    let (_, actions) = apply(&mut factory, asked(1, "mac", None)).unwrap();
     assert_eq!(sent(&actions), [("mac".to_owned(), run(1).to_string(), None)]);
 }
 
 #[test]
 fn an_offline_machine_gets_everything_when_it_connects() {
     let mut factory = factory();
-    assert!(factory.apply(asked(1, "mac", None)).unwrap().1.is_empty());
-    assert!(factory.apply(asked(2, "win", None)).unwrap().1.is_empty());
-    assert!(factory.apply(asked(3, "mac", None)).unwrap().1.is_empty());
-    let (_, actions) = factory.apply(Event::Connected { machine: machine("mac") }).unwrap();
+    assert!(apply(&mut factory, asked(1, "mac", None)).unwrap().1.is_empty());
+    assert!(apply(&mut factory, asked(2, "win", None)).unwrap().1.is_empty());
+    assert!(apply(&mut factory, asked(3, "mac", None)).unwrap().1.is_empty());
+    let (_, actions) = apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
     let runs: Vec<_> = sent(&actions).into_iter().map(|(_, run, _)| run).collect();
     assert_eq!(runs, [run(1).to_string(), run(3).to_string()]);
 }
@@ -91,42 +94,37 @@ fn an_offline_machine_gets_everything_when_it_connects() {
 #[test]
 fn reconnecting_sends_only_unfinished_work_again() {
     let mut factory = factory();
-    factory.apply(Event::Connected { machine: machine("mac") }).unwrap();
-    factory.apply(asked(1, "mac", None)).unwrap();
-    factory.apply(asked(2, "mac", None)).unwrap();
-    factory.apply(answered(1, "mac", "s1")).unwrap();
-    factory.apply(Event::Disconnected { machine: machine("mac") }).unwrap();
-    let (_, actions) = factory.apply(Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, asked(1, "mac", None)).unwrap();
+    apply(&mut factory, asked(2, "mac", None)).unwrap();
+    apply(&mut factory, answered(1, "mac", "s1")).unwrap();
+    apply(&mut factory, Event::Disconnected { machine: machine("mac") }).unwrap();
+    let (_, actions) = apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
     assert_eq!(sent(&actions), [("mac".to_owned(), run(2).to_string(), None)]);
 }
 
 #[test]
 fn continuing_uses_the_earlier_session() {
     let mut factory = factory();
-    factory.apply(Event::Connected { machine: machine("mac") }).unwrap();
-    factory.apply(asked(1, "mac", None)).unwrap();
-    assert_eq!(factory.apply(asked(2, "mac", Some(1))), Err(Refusal::NothingToContinue(run(1))));
-    factory.apply(answered(1, "mac", "s1")).unwrap();
-    let (_, actions) = factory.apply(asked(2, "mac", Some(1))).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, asked(1, "mac", None)).unwrap();
+    assert_eq!(apply(&mut factory, asked(2, "mac", Some(1))), Err(Refusal::NothingToContinue(run(1))));
+    apply(&mut factory, answered(1, "mac", "s1")).unwrap();
+    let (_, actions) = apply(&mut factory, asked(2, "mac", Some(1))).unwrap();
     assert_eq!(sent(&actions), [("mac".to_owned(), run(2).to_string(), Some("s1".to_owned()))]);
-    assert_eq!(factory.apply(asked(3, "win", Some(1))), Err(Refusal::SessionElsewhere(run(1))));
-    assert_eq!(factory.apply(asked(3, "mac", Some(9))), Err(Refusal::UnknownRun(run(9))));
+    assert_eq!(apply(&mut factory, asked(3, "win", Some(1))), Err(Refusal::SessionElsewhere(run(1))));
+    assert_eq!(apply(&mut factory, asked(3, "mac", Some(9))), Err(Refusal::UnknownRun(run(9))));
 }
 
 #[test]
 fn a_result_counts_once_and_only_from_its_own_machine() {
     let mut factory = factory();
-    factory.apply(asked(1, "mac", None)).unwrap();
-    assert_eq!(factory.apply(answered(1, "win", "s1")), Err(Refusal::NotYours(run(1))));
-    assert_eq!(factory.apply(answered(2, "mac", "s1")), Err(Refusal::UnknownRun(run(2))));
-    assert_eq!(factory.apply(answered(1, "mac", "s1")).unwrap().0, Receipt::Applied);
-    assert_eq!(factory.apply(answered(1, "mac", "s2")).unwrap().0, Receipt::AlreadyDone);
-    let RunState::Finished { outcome: Outcome::Answered { session: kept, .. }, .. } =
-        &factory.run(&run(1)).unwrap().state
-    else {
-        panic!("应该已经有回答");
-    };
-    assert_eq!(kept.as_str(), "s1");
+    apply(&mut factory, asked(1, "mac", None)).unwrap();
+    assert_eq!(apply(&mut factory, answered(1, "win", "s1")), Err(Refusal::NotYours(run(1))));
+    assert_eq!(apply(&mut factory, answered(2, "mac", "s1")), Err(Refusal::UnknownRun(run(2))));
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")).unwrap().0, Receipt::Applied);
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s2")).unwrap().0, Receipt::AlreadyDone);
+    assert_eq!(factory.run(&run(1)).unwrap().session, Some(session("s1")));
 }
 
 #[test]
@@ -135,21 +133,23 @@ fn bad_requests_change_nothing() {
     let ask = |text: String, on: &str| Event::Asked {
         run: run(1),
         ask: Ask { machine: machine(on), text, continues: None, expects: BTreeSet::new() },
-        at_ms: 1,
     };
-    assert_eq!(factory.apply(ask("  ".to_owned(), "mac")), Err(Refusal::BadText));
-    assert_eq!(factory.apply(ask("x".repeat(TEXT_LIMIT + 1), "mac")), Err(Refusal::BadText));
-    assert_eq!(factory.apply(ask("好".to_owned(), "nas")), Err(Refusal::UnknownMachine(machine("nas"))));
+    assert_eq!(apply(&mut factory, ask("  ".to_owned(), "mac")), Err(Refusal::BadText));
+    assert_eq!(apply(&mut factory, ask("x".repeat(TEXT_LIMIT + 1), "mac")), Err(Refusal::BadText));
     assert_eq!(
-        factory.apply(Event::Connected { machine: machine("nas") }),
+        apply(&mut factory, ask("好".to_owned(), "nas")),
+        Err(Refusal::UnknownMachine(machine("nas")))
+    );
+    assert_eq!(
+        apply(&mut factory, Event::Connected { machine: machine("nas") }),
         Err(Refusal::UnknownMachine(machine("nas")))
     );
     assert_eq!(factory.runs().count(), 0);
-    factory.apply(ask("好".to_owned(), "mac")).unwrap();
-    assert_eq!(factory.apply(ask("好".to_owned(), "mac")), Err(Refusal::RepeatedRun(run(1))));
+    apply(&mut factory, ask("好".to_owned(), "mac")).unwrap();
+    assert_eq!(apply(&mut factory, ask("好".to_owned(), "mac")), Err(Refusal::RepeatedRun(run(1))));
     let long = Outcome::Failed { session: None, reason: "x".repeat(ANSWER_LIMIT + 1) };
-    let finished = Event::Finished { run: run(1), machine: machine("mac"), outcome: long, at_ms: 2 };
-    assert_eq!(factory.apply(finished), Err(Refusal::AnswerTooLong));
+    let finished = Event::Finished { run: run(1), machine: machine("mac"), outcome: long };
+    assert_eq!(apply(&mut factory, finished), Err(Refusal::AnswerTooLong));
     assert_eq!(factory.run(&run(1)).unwrap().state, RunState::Waiting);
 }
 
@@ -157,35 +157,35 @@ fn bad_requests_change_nothing() {
 fn work_is_done_only_when_everything_is_handed_in() {
     let mut factory = factory();
     let wanted = [FileKind::Image, FileKind::Model];
-    factory.apply(expecting(1, "mac", None, &wanted)).unwrap();
+    apply(&mut factory, expecting(1, "mac", None, &wanted)).unwrap();
     let missing = |kinds: &[FileKind]| Err(Refusal::MissingFiles(kinds.to_vec()));
-    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&wanted));
-    factory.apply(offered(1, "mac", vec![file("a.png", 1), file("b.glb", 1)])).unwrap();
-    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&wanted));
-    factory.apply(stored(1, "mac", &[1])).unwrap();
-    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing(&[FileKind::Model]));
-    factory.apply(stored(1, "mac", &[2])).unwrap();
-    assert_eq!(factory.apply(answered(1, "mac", "s1")).unwrap().0, Receipt::Applied);
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")), missing(&wanted));
+    apply(&mut factory, offered(1, "mac", vec![file("a.png", 1), file("b.glb", 1)])).unwrap();
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")), missing(&wanted));
+    apply(&mut factory, stored(1, "mac", &[1])).unwrap();
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")), missing(&[FileKind::Model]));
+    apply(&mut factory, stored(1, "mac", &[2])).unwrap();
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")).unwrap().0, Receipt::Applied);
 }
 
 #[test]
 fn giving_up_is_allowed_without_files() {
     let mut factory = factory();
-    factory.apply(expecting(1, "mac", None, &[FileKind::Image])).unwrap();
+    apply(&mut factory, expecting(1, "mac", None, &[FileKind::Image])).unwrap();
     let outcome = Outcome::Failed { session: None, reason: "做不了".to_owned() };
-    let failed = Event::Finished { run: run(1), machine: machine("mac"), outcome, at_ms: 2 };
-    assert_eq!(factory.apply(failed).unwrap().0, Receipt::Applied);
+    let failed = Event::Finished { run: run(1), machine: machine("mac"), outcome };
+    assert_eq!(apply(&mut factory, failed).unwrap().0, Receipt::Applied);
 }
 
 #[test]
 fn the_same_file_is_kept_once_and_a_changed_one_is_a_new_version() {
     let mut factory = factory();
-    factory.apply(expecting(1, "mac", None, &[FileKind::Image])).unwrap();
+    apply(&mut factory, expecting(1, "mac", None, &[FileKind::Image])).unwrap();
     for _ in 0..3 {
-        factory.apply(offered(1, "mac", vec![file("a.png", 1)])).unwrap();
+        apply(&mut factory, offered(1, "mac", vec![file("a.png", 1)])).unwrap();
     }
-    factory.apply(stored(1, "mac", &[1])).unwrap();
-    factory.apply(offered(1, "mac", vec![file("a.png", 2)])).unwrap();
+    apply(&mut factory, stored(1, "mac", &[1])).unwrap();
+    apply(&mut factory, offered(1, "mac", vec![file("a.png", 2)])).unwrap();
     let numbers = |factory: &Factory| -> Vec<(u32, bool)> {
         factory.run(&run(1)).unwrap().files.iter().map(|file| (file.number, file.stored)).collect()
     };
@@ -193,13 +193,13 @@ fn the_same_file_is_kept_once_and_a_changed_one_is_a_new_version() {
     let latest: Vec<_> = factory.run(&run(1)).unwrap().latest().map(|file| file.number).collect();
     assert_eq!(latest, [2]);
     let missing = Err(Refusal::MissingFiles(vec![FileKind::Image]));
-    assert_eq!(factory.apply(answered(1, "mac", "s1")), missing);
+    assert_eq!(apply(&mut factory, answered(1, "mac", "s1")), missing);
 }
 
 #[test]
 fn files_are_refused_with_a_reason_and_change_nothing() {
     let mut factory = factory();
-    factory.apply(asked(1, "mac", None)).unwrap();
+    apply(&mut factory, asked(1, "mac", None)).unwrap();
     let sized = |bytes| Offer { bytes, ..file("a.png", 1) };
     let name = file("a.png", 1).name;
     let many = (0..=FILES_PER_RUN).map(|number| file(&format!("{number}.png"), 1)).collect();
@@ -213,11 +213,11 @@ fn files_are_refused_with_a_reason_and_change_nothing() {
         (stored(1, "mac", &[1]), Refusal::UnknownFile(1)),
     ];
     for (event, refusal) in cases {
-        assert_eq!(factory.apply(event), Err(refusal));
+        assert_eq!(apply(&mut factory, event), Err(refusal));
     }
     assert_eq!(factory.run(&run(1)).unwrap().files, []);
-    factory.apply(answered(1, "mac", "s1")).unwrap();
-    let late = factory.apply(offered(1, "mac", vec![file("a.png", 1)]));
+    apply(&mut factory, answered(1, "mac", "s1")).unwrap();
+    let late = apply(&mut factory, offered(1, "mac", vec![file("a.png", 1)]));
     assert_eq!(late, Err(Refusal::AlreadyFinished(run(1))));
 }
 
@@ -255,12 +255,11 @@ proptest! {
             let online: Vec<_> = factory.machines().filter(|(_, on)| *on).map(|(name, _)| name.clone()).collect();
             let connecting =
                 if let Event::Connected { machine } = &event { Some(machine.clone()) } else { None };
-            let result = factory.apply(event);
+            let result = apply(&mut factory, event);
             for old in &before {
                 let new = factory.run(&old.id).unwrap();
                 prop_assert_eq!(&new.machine, &old.machine);
-                prop_assert_eq!(&new.session, &old.session);
-                if matches!(old.state, RunState::Finished { .. }) {
+                if !old.state.is_open() {
                     prop_assert_eq!(new, old);
                 }
                 for (kept, file) in new.files.iter().zip(&old.files) {
@@ -268,7 +267,7 @@ proptest! {
                     prop_assert!(kept.stored || !file.stored);
                 }
                 prop_assert!(new.files.len() >= old.files.len());
-                if matches!(new.state, RunState::Finished { outcome: Outcome::Answered { .. }, .. }) {
+                if matches!(new.state, RunState::Answered { .. }) {
                     prop_assert_eq!(new.missing(), []);
                 }
             }
@@ -280,14 +279,13 @@ proptest! {
                 let Action::Send { machine, work } = action else { panic!("只该派活，却要 {action:?}") };
                 let owner = factory.run(&work.run).unwrap();
                 prop_assert_eq!(&owner.machine, machine);
-                let finished = matches!(owner.state, RunState::Finished { .. });
-                prop_assert!(!finished);
+                prop_assert!(owner.state.is_open());
                 prop_assert!(online.contains(machine) || connecting.as_ref() == Some(machine));
             }
             if let Some(machine) = connecting {
                 let unfinished = factory
                     .runs()
-                    .filter(|run| run.machine == machine && !matches!(run.state, RunState::Finished { .. }))
+                    .filter(|run| run.machine == machine && run.state.is_open())
                     .count();
                 prop_assert_eq!(actions.len(), unfinished);
             }

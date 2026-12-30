@@ -1,33 +1,40 @@
-use std::io;
+use std::{io, path::PathBuf, sync::Arc};
 
 use a3_core::Factory;
 use a3_files::Storage;
-use a3_gateway::{Access, router};
-use a3_github::Workspace;
+use a3_gateway::{Access, Surroundings, router};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
 };
-
 use tracing::{error, info};
 
-use crate::{Engine, World};
+use crate::{
+    World,
+    engine::{Engine, Tools},
+    world::new_state,
+};
 
 const WAITING_REQUESTS: usize = 256;
 
-pub async fn serve(
-    listener: TcpListener,
-    access: Access,
-    world: World,
-    storage: Option<Storage>,
-    workspace: Option<Workspace>,
-    stop: impl Future<Output = ()>,
-) -> io::Result<()> {
+pub struct Setup {
+    pub access: Access,
+    pub world: World,
+    pub tools: Tools,
+    pub web: Option<PathBuf>,
+}
+
+pub async fn serve(listener: TcpListener, setup: Setup, stop: impl Future<Output = ()>) -> io::Result<()> {
+    let Setup { access, world, tools, web } = setup;
     let (requests, incoming) = mpsc::channel(WAITING_REQUESTS);
-    let probed = probe(storage.clone(), (world.now_ms)());
-    let engine = Engine::new(Factory::new(access.machines().cloned()), world, storage, workspace);
+    let now_ms = world.now_ms.clone();
+    let probed = probe(tools.storage.clone(), now_ms());
+    let factory = Factory::new(access.machines().cloned());
+    let engine = Engine::open(factory, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
-    let http = axum::serve(listener, router(access, requests)).with_graceful_shutdown(until(stopped.clone()));
+    let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web };
+    let routes = router(access, requests, surroundings);
+    let http = axum::serve(listener, routes).with_graceful_shutdown(until(stopped.clone()));
     let signal = async {
         stop.await;
         stopping.send_replace(true);

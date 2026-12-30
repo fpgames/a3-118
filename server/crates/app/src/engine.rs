@@ -1,21 +1,29 @@
-use std::{collections::BTreeMap, future::pending};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    future::pending,
+};
 
 use a3_core::{
-    Action, Ask, Event, Factory, File, MachineId, Offer, Order, OrderKey, Outcome, Receipt, Refusal, Run,
-    RunId, Spec, Work, Write, description,
+    Action, Ask, Command, CommandKey, Event, Factory, File, MachineId, Offer, Order, OrderId, OrderKey,
+    Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId, Spec, Work, Write,
 };
 use a3_files::{Storage, StorageError};
-use a3_gateway::{HandedIn, Link, Listening, Request, Ticket, Trouble, Upload};
-use a3_github::Workspace;
+use a3_gateway::{
+    Following, HandedIn, InputLink, Link, Listening, Request, Shopfront, Standing, Ticket, Trouble, Upload,
+};
+use a3_github::{Door, GitHubError, Role, Workspace};
+use a3_store::{Batch, Saved, Store, StoreError};
 use tokio::{
     sync::{mpsc, oneshot},
     task::{AbortHandle, JoinSet},
+    time::{MissedTickBehavior, interval},
 };
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
-use crate::{World, clerk::Desk};
+use crate::{World, clerk::Desk, feed::Feed};
 
 const LINE_DEPTH: usize = 64;
+const HIDDEN: &str = "原因里有不能公开的内容，到那台电脑的会话里看";
 
 struct Line {
     number: u64,
@@ -32,68 +40,149 @@ struct Checked {
 
 type Placing = oneshot::Sender<Result<Order, Trouble>>;
 
+pub struct Tools {
+    pub storage: Option<Storage>,
+    pub workspace: Option<Workspace>,
+    pub door: Option<Door>,
+    pub store: Option<Store>,
+}
+
 pub struct Engine {
     factory: Factory,
     world: World,
     storage: Option<Storage>,
     desk: Option<Desk>,
+    door: Option<Door>,
+    store: Option<Store>,
+    repo_url: String,
+    feed: Feed,
     placing: BTreeMap<OrderKey, Vec<Placing>>,
     checks: JoinSet<Checked>,
+    visits: JoinSet<()>,
     lines: BTreeMap<MachineId, Line>,
     gone: JoinSet<(MachineId, u64)>,
     opened: u64,
 }
 
 impl Engine {
-    pub fn new(
-        factory: Factory,
-        world: World,
-        storage: Option<Storage>,
-        workspace: Option<Workspace>,
-    ) -> Self {
+    pub async fn open(mut factory: Factory, world: World, tools: Tools) -> Result<Self, StoreError> {
+        let Tools { storage, workspace, door, mut store } = tools;
+        let (mut saved, mut recent) = (Saved::default(), Vec::new());
+        if let Some(store) = &mut store {
+            saved = store.load().await?;
+            recent = store.recent(Feed::LOADED).await?;
+            info!(orders = saved.orders.len(), runs = saved.runs.len(), "从数据库读回来了");
+        }
+        let actions = factory.restore(saved.orders, saved.placing, saved.runs, (world.now_ms)());
+        let repo_url = workspace.as_ref().map(Workspace::url).unwrap_or_default();
         let desk = workspace.map(|workspace| Desk::open(workspace, world.pace, world.now_ms.clone()));
-        let (lines, gone, checks) = (BTreeMap::new(), JoinSet::new(), JoinSet::new());
-        Self { factory, world, storage, desk, placing: BTreeMap::new(), checks, lines, gone, opened: 0 }
+        let mut engine = Self {
+            factory,
+            world,
+            storage,
+            desk,
+            door,
+            store,
+            repo_url,
+            feed: Feed::new(recent, saved.last_seq),
+            placing: BTreeMap::new(),
+            checks: JoinSet::new(),
+            visits: JoinSet::new(),
+            lines: BTreeMap::new(),
+            gone: JoinSet::new(),
+            opened: 0,
+        };
+        engine.act(actions).await;
+        Ok(engine)
     }
 
     pub async fn run(mut self, mut requests: mpsc::Receiver<Request>, stop: impl Future<Output = ()>) {
         tokio::pin!(stop);
+        let mut timer = interval(self.world.pace.tick);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 () = &mut stop => break,
                 Some(Ok((machine, number))) = self.gone.join_next(), if !self.gone.is_empty() => {
                     if self.lines.get(&machine).is_some_and(|line| line.number == number) {
-                        self.close(&machine);
+                        self.close(&machine).await;
                     }
                 }
-                event = news(&mut self.desk) => self.hear(event),
-                Some(Ok(checked)) = self.checks.join_next(), if !self.checks.is_empty() => self.record(checked),
+                event = news(&mut self.desk) => self.hear(event).await,
+                Some(Ok(checked)) = self.checks.join_next(), if !self.checks.is_empty() => {
+                    self.record(checked).await;
+                }
+                Some(_) = self.visits.join_next(), if !self.visits.is_empty() => {}
+                _ = timer.tick() => drop(self.apply(Event::Ticked).await),
                 request = requests.recv() => match request {
-                    Some(request) => self.handle(request),
+                    Some(request) => self.handle(request).await,
                     None => break,
                 },
             }
         }
     }
 
-    fn handle(&mut self, request: Request) {
+    async fn handle(&mut self, request: Request) {
         match request {
-            Request::Ask { ask, reply } => answer(reply, self.ask(ask)),
+            Request::Ask { ask, reply } => answer(reply, self.ask(ask).await),
+            Request::Attach { run, machine, session, reply } => {
+                answer(reply, self.apply(Event::Attached { run, machine, session }).await);
+            }
+            Request::Inputs { run, machine, reply } => answer(reply, self.inputs(&run, &machine)),
             Request::Offer { run, machine, offers, reply } => {
-                answer(reply, self.offer(&run, machine, offers));
+                answer(reply, self.offer(&run, machine, offers).await);
             }
             Request::Check { run, machine, reply } => self.check(run, machine, reply),
             Request::Link { run, number, reply } => answer(reply, self.link(&run, number)),
             Request::Finish { run, machine, outcome, reply } => {
-                let result = self.finish(run.clone(), machine, outcome);
+                let result = self.finish(run.clone(), machine, outcome).await;
                 info!(%run, accepted = result.is_ok(), "收到结果");
                 answer(reply, result);
             }
-            Request::Listen { machine, reply } => answer(reply, self.listen(machine)),
+            Request::Listen { machine, reply } => answer(reply, self.listen(machine).await),
             Request::Show { run, reply } => answer(reply, self.factory.run(&run).cloned()),
-            Request::Place { key, spec, reply } => self.place(key, spec, reply),
+            Request::Place { key, spec, by, pipeline, reply } => {
+                self.place(key, spec, by, pipeline, reply).await;
+            }
+            Request::Command { order, key, by, command, reply } => {
+                answer(reply, self.command(order, key, by, command).await);
+            }
             Request::Orders { reply } => answer(reply, self.factory.orders().cloned().collect()),
             Request::Order { order, reply } => answer(reply, self.factory.order(order).cloned()),
+            Request::Shop { reply } => {
+                let config = self.factory.config().cloned();
+                answer(reply, Shopfront { repo_url: self.repo_url.clone(), config });
+            }
+            Request::Follow { after, reply } => {
+                let (backlog, coming) = self.feed.follow(after);
+                answer(reply, Following { backlog, coming });
+            }
+            Request::Entries { order, reply } => {
+                let entries = match &mut self.store {
+                    None => Ok(self.feed.about(order)),
+                    Some(store) => store.entries(order).await.map_err(|problem| {
+                        error!("读不了事件。{problem}");
+                        Trouble::Store
+                    }),
+                };
+                answer(reply, entries);
+            }
+            Request::WayIn { state, reply } => {
+                let way = self.door.as_ref().map(|door| door.way_in(&state));
+                answer(reply, way.ok_or(Trouble::NoLogin));
+            }
+            Request::Who { code, reply } => {
+                self.visit(reply, async move |door| door.who(&code).await);
+            }
+            Request::Standing { person, reply } => {
+                self.visit(reply, async move |door| {
+                    Ok(match door.role(&person).await? {
+                        None => Standing::Outsider,
+                        Some(Role::Writer) => Standing::Writer,
+                        Some(Role::Admin) => Standing::Admin,
+                    })
+                });
+            }
             Request::Machines { reply } => {
                 let machines = self.factory.machines().map(|(name, online)| (name.clone(), online));
                 answer(reply, machines.collect());
@@ -101,23 +190,42 @@ impl Engine {
         }
     }
 
-    fn ask(&mut self, ask: Ask) -> Result<RunId, Trouble> {
+    fn visit<T, V>(
+        &mut self,
+        reply: oneshot::Sender<Result<T, Trouble>>,
+        asking: impl FnOnce(Door) -> V + Send + 'static,
+    ) where
+        T: Send + 'static,
+        V: Future<Output = Result<T, GitHubError>> + Send + 'static,
+    {
+        let Some(door) = self.door.clone() else { return answer(reply, Err(Trouble::NoLogin)) };
+        self.visits.spawn(async move {
+            let found = asking(door).await.map_err(|problem| {
+                warn!("登录没成功。{problem}");
+                Trouble::GitHub(problem.to_string())
+            });
+            answer(reply, found);
+        });
+    }
+
+    async fn ask(&mut self, ask: Ask) -> Result<RunId, Trouble> {
         if !ask.expects.is_empty() && self.storage.is_none() {
             return Err(Trouble::NoStorage);
         }
-        let (run, at_ms) = ((self.world.new_run)(), (self.world.now_ms)());
-        self.apply(Event::Asked { run: run.clone(), ask, at_ms })?;
+        let run = (self.world.new_run)();
+        self.apply(Event::Asked { run: run.clone(), ask }).await?;
         info!(%run, "派出一句话");
         Ok(run)
     }
 
-    fn place(&mut self, key: OrderKey, spec: Spec, reply: Placing) {
-        let allowed = match &self.desk {
-            None => Err(Trouble::NoWorkspace),
-            Some(_) if !spec.expects().is_empty() && self.storage.is_none() => Err(Trouble::NoStorage),
-            Some(_) => Ok(()),
+    async fn place(&mut self, key: OrderKey, spec: Spec, by: Person, pipeline: PipelineId, reply: Placing) {
+        let placed = if self.desk.is_none() {
+            Err(Trouble::NoWorkspace)
+        } else if self.storage.is_none() && self.needs_storage(&pipeline) {
+            Err(Trouble::NoStorage)
+        } else {
+            self.apply(Event::Placed { key: key.clone(), spec, by, pipeline }).await.map_err(Trouble::from)
         };
-        let placed = allowed.and_then(|()| Ok(self.apply(Event::Placed { key: key.clone(), spec })?));
         if let Err(trouble) = placed {
             return answer(reply, Err(trouble));
         }
@@ -127,19 +235,45 @@ impl Engine {
         self.settle();
     }
 
-    fn hear(&mut self, event: Event) {
-        if let Event::WriteFailed { write: Write::Issue { key, .. }, reason } = &event {
-            for reply in self.placing.remove(key).unwrap_or_default() {
+    fn needs_storage(&self, pipeline: &PipelineId) -> bool {
+        let config = self.factory.config().and_then(|config| config.as_ref().ok());
+        let steps = config.and_then(|config| config.find(pipeline)).map(|pipeline| pipeline.steps.as_slice());
+        steps.unwrap_or_default().iter().any(|step| match &step.kind {
+            a3_core::StepKind::Session { output, .. } => !output.is_empty(),
+            a3_core::StepKind::Human => false,
+        })
+    }
+
+    async fn command(
+        &mut self,
+        order: OrderId,
+        key: CommandKey,
+        by: Person,
+        command: Command,
+    ) -> Result<Order, Trouble> {
+        self.screen([command.note()])?;
+        let run = (self.world.new_run)();
+        info!(%order, %by, command = ?command.kind(), "收到操作");
+        self.apply(Event::Commanded { order, key, by, command, run }).await?;
+        Ok(self.factory.order(order).cloned().ok_or(Refusal::UnknownOrder(order))?)
+    }
+
+    async fn hear(&mut self, event: Event) {
+        if let Event::WriteFailed { write: Write::Issue(placing), reason } = &event {
+            for reply in self.placing.remove(&placing.key).unwrap_or_default() {
                 answer(reply, Err(Trouble::GitHub(reason.clone())));
             }
         }
-        if let Err(refusal) = self.apply(event) {
+        if let Err(refusal) = self.apply(event).await {
             warn!("GitHub 上的变化对不上。{refusal}");
         }
         self.settle();
     }
 
     fn settle(&mut self) {
+        if self.placing.is_empty() {
+            return;
+        }
         for order in self.factory.orders() {
             for reply in self.placing.remove(&order.key).unwrap_or_default() {
                 answer(reply, Ok(order.clone()));
@@ -147,29 +281,48 @@ impl Engine {
         }
     }
 
-    fn finish(&mut self, run: RunId, machine: MachineId, outcome: Outcome) -> Result<Receipt, Trouble> {
-        if let Outcome::Answered { answer, .. } = &outcome {
-            self.screen(&run, description(answer))?;
-        }
-        let at_ms = (self.world.now_ms)();
-        Ok(self.apply(Event::Finished { run, machine, outcome, at_ms })?)
+    async fn finish(&mut self, run: RunId, machine: MachineId, outcome: Outcome) -> Result<Receipt, Trouble> {
+        let ordered = self.is_ordered(&run);
+        let outcome = match outcome {
+            Outcome::Delivered(delivery) => {
+                let checks = delivery.checks.iter().flat_map(|check| [&check.what, &check.note]);
+                let texts = [&delivery.note].into_iter().chain(&delivery.description).chain(checks);
+                self.screen(texts.map(String::as_str))?;
+                Outcome::Delivered(delivery)
+            }
+            Outcome::Failed { session, reason } if ordered && self.screen([reason.as_str()]).is_err() => {
+                Outcome::Failed { session, reason: HIDDEN.to_owned() }
+            }
+            other @ (Outcome::Failed { .. } | Outcome::Answered { .. }) => other,
+        };
+        Ok(self.apply(Event::Finished { run, machine, outcome }).await?)
     }
 
-    fn screen<'a>(&self, run: &RunId, texts: impl IntoIterator<Item = &'a str>) -> Result<(), Trouble> {
-        let ordered = self.factory.run(run).is_some_and(|run| run.order.is_some());
-        let Some(desk) = self.desk.as_ref().filter(|_| ordered) else { return Ok(()) };
+    fn is_ordered(&self, run: &RunId) -> bool {
+        self.factory.run(run).is_some_and(|run| run.order.is_some())
+    }
+
+    fn screen<'a>(&self, texts: impl IntoIterator<Item = &'a str>) -> Result<(), Trouble> {
+        let Some(desk) = &self.desk else { return Ok(()) };
         let mut texts = texts.into_iter();
         texts.try_for_each(|text| desk.screen.check(text)).map_err(|leak| {
-            info!(%run, what = leak.what(), "有不能公开的内容，退回去改");
+            info!(what = leak.what(), "有不能公开的内容，退回去改");
             Trouble::NotPublic(leak.to_string())
         })
     }
 
-    fn offer(&mut self, run: &RunId, machine: MachineId, offers: Vec<Offer>) -> Result<Vec<Ticket>, Trouble> {
+    async fn offer(
+        &mut self,
+        run: &RunId,
+        machine: MachineId,
+        offers: Vec<Offer>,
+    ) -> Result<Vec<Ticket>, Trouble> {
         let storage = self.storage.clone().ok_or(Trouble::NoStorage)?;
-        self.screen(run, offers.iter().map(|offer| offer.name.as_str()))?;
+        if self.is_ordered(run) {
+            self.screen(offers.iter().map(|offer| offer.name.as_str()))?;
+        }
         let names: Vec<_> = offers.iter().map(|offer| offer.name.clone()).collect();
-        self.apply(Event::Offered { run: run.clone(), machine, offers })?;
+        self.apply(Event::Offered { run: run.clone(), machine, offers }).await?;
         let now_ms = (self.world.now_ms)();
         let found = self.factory.run(run).into_iter().flat_map(Run::latest);
         let tickets = found.filter(|file| names.contains(&file.offer.name)).map(|file| Ticket {
@@ -181,6 +334,20 @@ impl Engine {
             }),
         });
         Ok(tickets.collect())
+    }
+
+    fn inputs(&self, run: &RunId, machine: &MachineId) -> Result<Vec<InputLink>, Trouble> {
+        let files = self.factory.inputs(run, machine)?;
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let storage = self.storage.as_ref().ok_or(Trouble::NoStorage)?;
+        let now_ms = (self.world.now_ms)();
+        let links = files.into_iter().map(|(run, file)| {
+            let url = storage.link(&run, &file, now_ms).url;
+            InputLink { run, file, url }
+        });
+        Ok(links.collect())
     }
 
     fn check(&mut self, run: RunId, machine: MachineId, reply: oneshot::Sender<Result<HandedIn, Trouble>>) {
@@ -210,12 +377,12 @@ impl Engine {
         });
     }
 
-    fn record(&mut self, Checked { run, machine, found, reply }: Checked) {
+    async fn record(&mut self, Checked { run, machine, found, reply }: Checked) {
         let result = match found {
             Err(problem) => Err(Trouble::Storage(problem.to_string())),
             Ok(numbers) => {
                 info!(%run, arrived = numbers.len(), "核对了交来的文件");
-                self.apply(Event::Stored { run: run.clone(), machine, numbers }).map_err(Trouble::from)
+                self.apply(Event::Stored { run: run.clone(), machine, numbers }).await.map_err(Trouble::from)
             }
         };
         answer(reply, result.and_then(|_| self.handed_in(run)));
@@ -234,8 +401,10 @@ impl Engine {
         Ok(Link { url: link.url, expires_at_ms: link.expires_at_ms })
     }
 
-    fn listen(&mut self, machine: MachineId) -> Result<Listening, Refusal> {
-        let (_, actions) = self.factory.apply(Event::Connected { machine: machine.clone() })?;
+    async fn listen(&mut self, machine: MachineId) -> Result<Listening, Refusal> {
+        let event = Event::Connected { machine: machine.clone() };
+        let (_, actions) = self.factory.apply(event, (self.world.now_ms)())?;
+        self.keep().await;
         let (mut backlog, mut others) = (Vec::new(), Vec::new());
         for action in actions {
             match action {
@@ -256,46 +425,81 @@ impl Engine {
         if let Some(old) = self.lines.insert(machine, Line { number, work, watcher }) {
             old.watcher.abort();
         }
-        self.act(others);
+        self.act(others).await;
         Ok(Listening { backlog, coming })
     }
 
-    fn apply(&mut self, event: Event) -> Result<Receipt, Refusal> {
-        let (receipt, actions) = self.factory.apply(event)?;
-        self.act(actions);
+    async fn apply(&mut self, event: Event) -> Result<Receipt, Refusal> {
+        let (receipt, actions) = self.factory.apply(event, (self.world.now_ms)())?;
+        self.keep().await;
+        self.act(actions).await;
         Ok(receipt)
     }
 
-    fn act(&mut self, actions: Vec<Action>) {
-        for action in actions {
+    async fn keep(&mut self) {
+        let changes = self.factory.take_changes();
+        let entries = self.feed.number(changes.news);
+        if let Some(store) = &mut self.store {
+            let batch = Batch {
+                orders: changes.orders.iter().filter_map(|id| self.factory.order(*id)).collect(),
+                placing: changes.placing.iter().map(|key| (key, self.factory.placing(key))).collect(),
+                runs: changes.runs.iter().filter_map(|id| self.factory.run(id)).collect(),
+                entries: &entries,
+            };
+            if !batch.is_empty() {
+                let kept = store.save(&batch).await;
+                assert!(kept.is_ok(), "没记下来就不能往下走，停下来等重新启动：{kept:?}");
+            }
+        }
+        self.feed.tell(entries);
+    }
+
+    async fn act(&mut self, actions: Vec<Action>) {
+        let mut waiting = VecDeque::from(actions);
+        while let Some(action) = waiting.pop_front() {
             match action {
                 Action::Send { machine, work } => {
                     let sent = self.lines.get(&machine).is_some_and(|line| line.work.try_send(work).is_ok());
                     if !sent {
                         warn!(%machine, "发不过去，等它重新连上再发");
-                        self.close(&machine);
+                        if let Some(line) = self.lines.remove(&machine) {
+                            line.watcher.abort();
+                        }
+                        let left = self.factory.apply(Event::Disconnected { machine }, (self.world.now_ms)());
+                        assert!(left.is_ok(), "断开总是会被接受");
+                        self.keep().await;
                     }
                 }
                 Action::Start { order } => {
-                    let (run, at_ms) = ((self.world.new_run)(), (self.world.now_ms)());
-                    match self.apply(Event::Started { order, run: run.clone(), at_ms }) {
-                        Ok(_) if self.factory.run(&run).is_some() => info!(%order, %run, "派出一张订单"),
-                        Ok(_) => info!(%order, "没有机器在线，先等着"),
+                    let run = (self.world.new_run)();
+                    let started = Event::Started { order, run: run.clone() };
+                    match self.factory.apply(started, (self.world.now_ms)()) {
+                        Ok((receipt, actions)) => {
+                            self.keep().await;
+                            if receipt == Receipt::Applied {
+                                info!(%order, %run, "派出一个节点");
+                            }
+                            waiting.extend(actions);
+                        }
                         Err(refusal) => warn!(%order, "派不出去。{refusal}"),
                     }
                 }
                 Action::Write(write) => {
-                    self.desk.as_ref().expect("没有工作仓库就不会有订单").write(write);
+                    if let Some(desk) = &self.desk {
+                        desk.write(write);
+                    } else {
+                        warn!("没有配工作仓库，这件事先放着");
+                    }
                 }
             }
         }
     }
 
-    fn close(&mut self, machine: &MachineId) {
+    async fn close(&mut self, machine: &MachineId) {
         if let Some(line) = self.lines.remove(machine) {
             line.watcher.abort();
         }
-        let closed = self.factory.apply(Event::Disconnected { machine: machine.clone() });
+        let closed = self.apply(Event::Disconnected { machine: machine.clone() }).await;
         assert!(closed.is_ok(), "断开总是会被接受");
         info!(%machine, "机器断开了");
     }
@@ -308,7 +512,7 @@ async fn news(desk: &mut Option<Desk>) -> Event {
     }
 }
 
-fn answer<T>(reply: tokio::sync::oneshot::Sender<T>, value: T) {
+fn answer<T>(reply: oneshot::Sender<T>, value: T) {
     if reply.send(value).is_err() {
         warn!("问的人已经走了");
     }

@@ -70,6 +70,8 @@ struct Repo {
     entries: Vec<Entry>,
     comments: Vec<Comment>,
     branches: BTreeMap<String, Files>,
+    snapshots: BTreeMap<String, Files>,
+    people: BTreeMap<String, String>,
     trees: Vec<Files>,
     commits: Vec<(usize, usize)>,
     faults: BTreeMap<usize, Fault>,
@@ -106,15 +108,17 @@ impl GitHub {
         let repo = Repo { branches: main, page: 100, ..Repo::default() };
         let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
         let routes = Router::new()
-            .route("/user", get(async || Json(json!({ "login": LOGIN }))))
+            .route("/user", get(user))
+            .route("/login/oauth/access_token", post(pass))
+            .route("/repos/someone/game/collaborators/{person}/permission", get(permission))
             .route("/graphql", post(ready))
             .route("/repos/someone/game", get(about))
             .route("/repos/someone/game/issues", get(issues).post(open_issue))
             .route("/repos/someone/game/issues/comments", get(all_comments))
-            .route("/repos/someone/game/issues/{number}", get(pull))
+            .route("/repos/someone/game/issues/{number}", get(pull).patch(edit))
             .route("/repos/someone/game/issues/{number}/comments", get(comments).post(comment))
             .route("/repos/someone/game/pulls", get(pulls).post(open_pull))
-            .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit_pull))
+            .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit))
             .route("/repos/someone/game/git/ref/heads/{*branch}", get(branch))
             .route("/repos/someone/game/git/refs", post(open_branch))
             .route("/repos/someone/game/git/commits/{sha}", get(commit))
@@ -148,9 +152,21 @@ impl GitHub {
         self.shared.repo().writes.clone()
     }
 
+    pub fn allow(&self, person: &str, permission: &str) {
+        self.shared.repo().people.insert(person.to_owned(), permission.to_owned());
+    }
+
     pub fn put_file(&self, path: &str, text: &str) {
         let mut repo = self.shared.repo();
         repo.branches.get_mut(MAIN).unwrap().insert(path.to_owned(), text.to_owned());
+    }
+
+    pub fn put_pipelines(&self, config: &str, skills: &[&str]) {
+        for skill in skills {
+            let text = format!("---\nname: {skill}\n---\n\n照 {skill} 做");
+            self.put_file(&format!(".agents/skills/{skill}/SKILL.md"), &text);
+        }
+        self.put_file(".a3-118/config.json", config);
     }
 
     pub fn file(&self, branch: &str, path: &str) -> Option<String> {
@@ -282,8 +298,12 @@ impl Repo {
         })
     }
 
-    fn sha(&self, branch: &str) -> Option<String> {
-        self.branches.contains_key(branch).then(|| format!("tip-{branch}"))
+    fn sha(&mut self, branch: &str) -> Option<String> {
+        let files = self.branches.get(branch)?;
+        let same = self.snapshots.iter().find(|(_, known)| *known == files);
+        let sha = same.map_or_else(|| format!("tip-{}", self.snapshots.len()), |(sha, _)| sha.clone());
+        self.snapshots.insert(sha.clone(), files.clone());
+        Some(sha)
     }
 }
 
@@ -308,9 +328,13 @@ fn missing() -> Response {
 }
 
 async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next) -> Response {
-    let allowed =
-        request.headers().get(AUTHORIZATION).is_some_and(|value| value == &format!("Bearer {TOKEN}"));
-    if !allowed {
+    let bearer =
+        request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let visiting = request.uri().path() == "/user" && bearer.starts_with("Bearer pass-");
+    if visiting || request.uri().path().starts_with("/login/") {
+        return next.run(request).await;
+    }
+    if bearer != format!("Bearer {TOKEN}") {
         return refuse(StatusCode::UNAUTHORIZED, "Bad credentials");
     }
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
@@ -443,17 +467,43 @@ async fn pull(State(shared): State<Shared>, Path(number): Path<u64>) -> Reply {
     shared.repo().numbered().nth(index(number)).map(Json).ok_or_else(missing)
 }
 
-async fn edit_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
+async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
     let mut repo = shared.repo();
-    repo.change(number, |entry| text(&body, "body").clone_into(&mut entry.body));
+    repo.change(number, |entry| {
+        if body.get("body").is_some() {
+            text(&body, "body").clone_into(&mut entry.body);
+        }
+        if text(&body, "state") == "closed" {
+            entry.closed = true;
+        }
+    });
     repo.numbered().nth(index(number)).map(Json).ok_or_else(missing)
+}
+
+async fn user(headers: HeaderMap) -> Json<Value> {
+    let bearer = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    Json(json!({ "login": bearer.strip_prefix("Bearer pass-").unwrap_or(LOGIN) }))
+}
+
+async fn pass(Json(body): Json<Value>) -> Json<Value> {
+    let right = text(&body, "client_id") == "app-id" && text(&body, "client_secret") == "app-secret";
+    match text(&body, "code").strip_prefix("code-").filter(|_| right) {
+        Some(person) => Json(json!({ "access_token": format!("pass-{person}") })),
+        None => Json(json!({ "error": "bad_verification_code" })),
+    }
+}
+
+async fn permission(State(shared): State<Shared>, Path(person): Path<String>) -> Json<Value> {
+    let permission = shared.repo().people.get(&person).cloned().unwrap_or_else(|| "none".to_owned());
+    Json(json!({ "permission": permission }))
 }
 
 async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
     let id = body.pointer("/variables/id").and_then(Value::as_str).unwrap_or_default();
     let number = id.strip_prefix("node-").and_then(|number| number.parse().ok()).ok_or_else(missing)?;
-    shared.repo().change(number, |entry| entry.pull.as_mut().unwrap().draft = false);
-    Ok(Json(json!({ "data": { "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } } } })))
+    let draft = text(&body, "query").contains("convertPullRequestToDraft");
+    shared.repo().change(number, |entry| entry.pull.as_mut().unwrap().draft = draft);
+    Ok(Json(json!({ "data": { "changed": { "pullRequest": { "isDraft": draft } } } })))
 }
 
 async fn branch(State(shared): State<Shared>, Path(branch): Path<String>) -> Reply {
@@ -463,8 +513,7 @@ async fn branch(State(shared): State<Shared>, Path(branch): Path<String>) -> Rep
 
 async fn commit(State(shared): State<Shared>, Path(sha): Path<String>) -> Reply {
     let mut repo = shared.repo();
-    let branch = sha.strip_prefix("tip-").ok_or_else(missing)?;
-    let files = repo.branches.get(branch).cloned().ok_or_else(missing)?;
+    let files = repo.snapshots.get(&sha).cloned().ok_or_else(missing)?;
     repo.trees.push(files);
     Ok(Json(json!({ "tree": { "sha": format!("tree-{}", repo.trees.len() - 1) } })))
 }
@@ -509,9 +558,8 @@ async fn content(
     headers: HeaderMap,
 ) -> Response {
     let repo = shared.repo();
-    let Some(files) = repo.branches.get(asked.get("ref").map_or(MAIN, String::as_str)) else {
-        return missing();
-    };
+    let at = asked.get("ref").map_or(MAIN, String::as_str);
+    let Some(files) = repo.branches.get(at).or_else(|| repo.snapshots.get(at)) else { return missing() };
     if let Some(found) = files.get(&path) {
         let raw = headers.get("accept").is_some_and(|value| value.to_str().unwrap().contains("raw"));
         let packed = BASE64_STANDARD.encode(found);

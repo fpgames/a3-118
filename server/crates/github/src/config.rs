@@ -12,6 +12,8 @@ pub enum ConfigError {
     SignKey,
     #[error("A3_GITHUB_API 要写成 https:// 开头的地址")]
     Api,
+    #[error("A3_GITHUB_WEB 要写成 https:// 开头的地址")]
+    Web,
     #[error("机器名 {0} 太常见，正常的内容也会被拦下。改成带数字或连字符的，比如 {0}-7")]
     PlainMachine(String),
 }
@@ -22,6 +24,7 @@ pub struct Settings {
     pub token: String,
     pub sign_key: String,
     pub api: String,
+    pub web: String,
     pub machines: Vec<String>,
     pub secrets: Vec<String>,
 }
@@ -32,6 +35,7 @@ pub struct Config {
     pub(crate) token: String,
     pub(crate) sign_key: String,
     pub(crate) api: String,
+    pub(crate) web: String,
     pub(crate) machines: Vec<String>,
     pub(crate) secrets: Vec<String>,
 }
@@ -44,7 +48,7 @@ impl fmt::Debug for Config {
 
 impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
-        let Settings { repo, token, sign_key, api, machines, mut secrets } = settings;
+        let Settings { repo, token, sign_key, api, web, machines, mut secrets } = settings;
         let part = |text: &str| {
             !text.is_empty()
                 && !text.starts_with('.')
@@ -60,9 +64,15 @@ impl Config {
         if !visible(&sign_key) || sign_key.len() < SHORTEST_KEY {
             return Err(ConfigError::SignKey);
         }
-        let api = api.trim_end_matches('/').to_owned();
-        if !visible(&api) || !(api.starts_with("https://") || api.starts_with("http://127.0.0.1:")) {
+        let (api, web) = (api.trim_end_matches('/').to_owned(), web.trim_end_matches('/').to_owned());
+        let site = |text: &str| {
+            visible(text) && (text.starts_with("https://") || text.starts_with("http://127.0.0.1:"))
+        };
+        if !site(&api) {
             return Err(ConfigError::Api);
+        }
+        if !site(&web) {
+            return Err(ConfigError::Web);
         }
         let plain = |name: &&String| name.bytes().all(|byte| byte.is_ascii_alphabetic());
         if let Some(name) = machines.iter().find(plain) {
@@ -70,7 +80,7 @@ impl Config {
         }
         secrets.extend([token.clone(), sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
-        Ok(Self { repo, token, sign_key, api, machines, secrets })
+        Ok(Self { repo, token, sign_key, api, web, machines, secrets })
     }
 }
 
@@ -84,6 +94,7 @@ mod tests {
             token: "very-secret".to_owned(),
             sign_key: "k".repeat(32),
             api: "https://api.github.com/".to_owned(),
+            web: "https://github.com".to_owned(),
             machines: vec!["mac-7".to_owned()],
             secrets: vec![],
         }
@@ -106,6 +117,7 @@ mod tests {
         assert_eq!(bad(|it| it.token = String::new()), ConfigError::Token);
         assert_eq!(bad(|it| it.sign_key = "short".to_owned()), ConfigError::SignKey);
         assert_eq!(bad(|it| it.api = "http://api.example.com".to_owned()), ConfigError::Api);
+        assert_eq!(bad(|it| it.web = "github.com".to_owned()), ConfigError::Web);
         let plain = ConfigError::PlainMachine("mac".to_owned());
         assert_eq!(bad(|it| it.machines = vec!["mac".to_owned()]), plain);
     }
