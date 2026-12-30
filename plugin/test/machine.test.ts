@@ -76,8 +76,14 @@ let link: FakeLink;
 let machine: Machine;
 let now: number;
 
+let naps: (() => void)[] = [];
+const sleep = (ms: number): Promise<void> => {
+  now += ms;
+  naps.shift()?.();
+  return Promise.resolve();
+};
 const restart = (): void => {
-  machine = createMachine({ cindy, link, nowMs: () => now });
+  machine = createMachine({ cindy, link, nowMs: () => now, sleep });
 };
 const steps = async (count: number): Promise<void> => {
   for (let step = 0; step < count; step += 1) await machine.step();
@@ -625,4 +631,22 @@ test("会话或者协同弹出卡片，就告诉工厂在等人，一直等到�
   await later(1_000);
   await later(10 * 60_000);
   expect([...cindy.sent.keys()].some((key) => key.includes("remind"))).toBe(true);
+});
+
+test("会话想交做不了时，先替它等人点", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  expect(await machine.wait("r1")).toBe("nobody");
+  expect(await machine.wait("没有的")).toBe("nobody");
+  cindy.held = { what: "approval", session: "s-1", app: "cindy" };
+  const began = now;
+  expect(await machine.wait("r1")).toBe("still");
+  expect(now - began).toBe(270_000);
+  const answer = (): void => {
+    cindy.held = undefined;
+  };
+  naps = [() => undefined, answer];
+  const again = now;
+  expect(await machine.wait("r1")).toBe("answered");
+  expect(now - again).toBe(20_000);
 });

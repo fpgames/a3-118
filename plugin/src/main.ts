@@ -28,7 +28,7 @@ const nowMs = (): number => Date.now();
 
 const host = realCindy(cindy, (path, init) => fetch(path, init));
 const link = createLink({ version: VERSION, cindy: host, nowMs, sleep, report: tell });
-const machine = createMachine({ cindy: host, link, nowMs });
+const machine = createMachine({ cindy: host, link, nowMs, sleep });
 
 channel.onmessage = ({ data }: MessageEvent<unknown>) => {
   const message = Message.safeParse(data);
@@ -38,12 +38,12 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
 async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
   const context = Context.safeParse(args);
   const session = context.success ? context.data.session_context.session_id : undefined;
-  const { inspect, settled, alive } = machine;
+  const { inspect, wait, settled, alive } = machine;
   const save: Save = async (url, ticket, name) => {
     await cindy.send({ type: "tool-progress", callId });
     return host.saveFile(callId, url, ticket, name);
   };
-  const reply = await useTool({ link, session, save, inspect, settled, alive }, tool, args).catch(
+  const reply = await useTool({ link, session, save, inspect, wait, settled, alive }, tool, args).catch(
     (error: unknown) => {
       console.error(`${tool} 出错了`, error);
       return { ok: false, message: "插件出错了，再试一次" };

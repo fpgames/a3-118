@@ -52,13 +52,17 @@ export interface MachineNeeds {
   >;
   readonly link: Link;
   readonly nowMs: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
 }
+
+export type Waited = "nobody" | "still" | "answered";
 
 export type Inspected =
   { readonly ok: true; readonly used?: string } | { readonly ok: false; readonly reason: string };
 
 export interface Machine {
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
+  readonly wait: (run: string) => Promise<Waited>;
   readonly step: () => Promise<void>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -70,11 +74,12 @@ const GIVE_UP_MS = 10 * 60_000;
 const QUIET_MS = 10 * 60_000;
 const BROKEN_MS = 60_000;
 const LOOK_EVERY_MS = 10_000;
+const WAIT_MS = 270_000;
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const RUN_LIMIT = 200;
 const REMINDER_LIMIT = 2;
 
-export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
+export function createMachine({ cindy, link, nowMs, sleep }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
@@ -252,6 +257,21 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     return prompt !== undefined;
   };
 
+  const wait = async (run: string): Promise<Waited> => {
+    const untilMs = nowMs() + WAIT_MS;
+    for (let seen: Waited = "nobody"; ; seen = "still") {
+      const note = (await recall()).get(run);
+      if (note?.kind !== "asked") return "nobody";
+      const prompt = await cindy.prompt(note.session).catch((error: unknown) => {
+        if (!(error instanceof CindyError)) throw error;
+        return undefined;
+      });
+      if (!prompt) return seen === "still" ? "answered" : "nobody";
+      if (nowMs() >= untilMs) return "still";
+      await sleep(LOOK_EVERY_MS);
+    }
+  };
+
   const inspect = async (run: string, session: string): Promise<Inspected> => {
     const note = (await recall()).get(run);
     if (note?.kind !== "asked") return { ok: true };
@@ -326,6 +346,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   return {
     inspect,
+    wait,
     settled: (run) => {
       settled.add(run);
     },

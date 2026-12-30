@@ -11,7 +11,7 @@ import {
 } from "../generated/protocol.ts";
 import type { Saved } from "../cindy/cindy.ts";
 import type { Delivery, Link } from "../link/link.ts";
-import type { Inspected } from "./machine.ts";
+import type { Inspected, Waited } from "./machine.ts";
 
 const KIND_NAMES: Readonly<Record<FileKind, string>> = {
   image: "图片",
@@ -42,6 +42,7 @@ export interface ToolNeeds {
   readonly session: string | undefined;
   readonly save: Save;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
+  readonly wait: (run: string) => Promise<Waited>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
 }
@@ -50,6 +51,12 @@ const ONLINE =
   "这些命令要联网。报 Could not resolve host 或连不上，是你的运行环境默认不让联网，不是链接坏了：申请权限再跑同一条命令（Codex 是给命令加上 sandbox_permissions: require_escalated），不要因此说做不了";
 const WHERE =
   "先在工作目录里建一个 in 文件夹，再用 ghost_call 调一次 get_files，顶层的 save_dir 填这个文件夹的绝对路径。文件会直接存进去，不用自己下载";
+
+const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
+  still:
+    "你的命令没返回，是在等人点确认，工厂已经叫人了。这不算做不了，不要换做法，也不要结束。接着等那条命令，还没动静就原样再交一次，这里会替你等着",
+  answered: "刚才有人点过确认了，看那条命令的结果，接着做。点的是不允许，又没有别的办法，再交做不了",
+};
 
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");
 
@@ -70,7 +77,7 @@ const delivering = (run: string): string => `
 - checks：查过的每一项和结论，passed、failed 或 untested。没查的写 untested 和原因，不能当成通过。
 - pull：任务单里要 PR 说明时才写，写完整的。
 
-它不收就照原因改好再交。还没做完、在等协同时，不用交。
+它不收就照原因改好再交。还没做完、在等协同时，不用交。命令一直不返回，多半是在等人点确认，工厂会去叫人，接着等，不算做不了。
 
 前面的节点交过文件时，这样拿：${WHERE}。run 也填 ${run}。
 
@@ -135,7 +142,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, save, inspect, settled, alive } = needs;
+  const { link, session, save, inspect, wait, settled, alive } = needs;
   switch (tool) {
     case "hand_in": {
       const asked = HandIn.safeParse(args);
@@ -169,6 +176,8 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
       if (session === undefined) return { ok: false, message: "Cindy 没有说是哪个会话在交，需要更新 Cindy" };
       const { run, ...result } = asked.data;
+      const waited = result.verdict === "blocked" ? await wait(run) : "nobody";
+      if (waited !== "nobody") return { ok: false, message: HOLD_ON[waited] };
       const inspected = await inspect(run, session);
       if (!inspected.ok) return { ok: false, message: inspected.reason };
       const used = inspected.used === undefined ? {} : { used: inspected.used };
