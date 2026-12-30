@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { OrderView, PipelineView } from "../generated/protocol.ts";
 import { lanes, needsYou, type Lane } from "../model/order.ts";
 import { useNow, usePhone } from "../parts/hooks.ts";
-import { Plate, Slant } from "../parts/plate.tsx";
-import { segmentPlate } from "../parts/shape.ts";
 import { Card } from "./card.tsx";
 
 interface BoardProps {
@@ -44,17 +42,23 @@ export function Board({ pipeline, orders }: BoardProps) {
       )}
       <div class="board" ref={board} onScroll={look}>
         {all.map((lane) => (
-          <section key={lane.id} class={`lane ${lane.human ? "human" : ""}`} aria-label={lane.name}>
+          <section
+            key={lane.id}
+            class={`lane ${lane.orders.length === 0 ? "vacant" : ""}`}
+            aria-label={lane.name}
+          >
             <header>
               <h2>
-                <Slant>{lane.name}</Slant>
+                {lane.name}
+                {lane.orders.length > 0 && <i>{lane.orders.length}</i>}
               </h2>
-              <span class="count">{lane.orders.length}</span>
               <small>{lane.about}</small>
             </header>
-            {lane.orders.map((order) => (
-              <Card key={order.number} order={order} nowMs={nowMs} />
-            ))}
+            <div class="cards">
+              {lane.orders.map((order) => (
+                <Card key={order.number} order={order} nowMs={nowMs} />
+              ))}
+            </div>
           </section>
         ))}
       </div>
@@ -72,12 +76,6 @@ function Jump({ lanes: all, near, jump }: JumpProps) {
   return (
     <div class="jump">
       {all.map((lane, index) => {
-        const text = (
-          <>
-            {lane.name}
-            <i>{lane.orders.length}</i>
-          </>
-        );
         const alarm = index !== near && lane.orders.some(needsYou);
         return (
           <button
@@ -88,11 +86,8 @@ function Jump({ lanes: all, near, jump }: JumpProps) {
               jump(index);
             }}
           >
-            {index === near ? (
-              <Plate paints={[{ shape: segmentPlate, fill: "var(--white)" }]}>{text}</Plate>
-            ) : (
-              text
-            )}
+            {lane.name}
+            {lane.orders.length > 0 && <i>{lane.orders.length}</i>}
           </button>
         );
       })}

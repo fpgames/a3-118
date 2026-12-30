@@ -10,7 +10,7 @@
 |---|---|
 | `src/api` | `live.ts`，听事件、取订单、断线重连。`api.ts`，每个接口 |
 | `src/model` | `order.ts`，订单放哪条泳道、显示什么字 |
-| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景 |
+| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景。`picker.tsx`，选流水线的下拉，顶栏和下单共用 |
 | `src/pages` | `board.tsx`，看板。`detail.tsx`，订单详情。`place.tsx`，下单 |
 | `src/generated` | 从 Server 生成的类型，不手改 |
 | `style.css` | 颜色、字号和手机上的排法。颜色只在最上面定 |

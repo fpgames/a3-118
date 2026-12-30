@@ -377,9 +377,13 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>) -> String {
             order.template.trim()
         ));
     }
-    parts.push("说明、检查结果和 PR 说明都会放到 GitHub 上，不能写本机路径、机器名和密钥。".to_owned());
+    parts.push(NOTE.to_owned());
     parts.join("\n\n")
 }
+
+const NOTE: &str = "交结论时的说明会直接显示在看板的卡片上，给没看过过程的人看。第一句说结果，后面再说要他留意什么。\
+                    不提工具名、节点名、第几次和执行编号，也不复述任务单。\n\n\
+                    说明、检查结果和 PR 说明都会放到 GitHub 上，不能写本机路径、机器名和密钥。";
 
 const TEAM: &str = "这个节点要由协同会话来做，不是你做。用 cindy_orca 开一个协同会话，把下面「任务单」开始的全部内容\
                     原样交给它，包括最后怎么交。它会自己把结论交给工厂，你不要替它交，也不要替它改结论。\

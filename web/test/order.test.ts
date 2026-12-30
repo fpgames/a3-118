@@ -3,15 +3,18 @@ import type { EventView, OrderView } from "../src/generated/protocol.ts";
 import {
   DONE,
   QUEUE,
+  ago,
   cells,
+  choices,
   clock,
   cover,
   gist,
   lanes,
   pipelines,
+  progress,
+  repo,
   size,
   status,
-  tabs,
   tell,
   worthTelling,
 } from "../src/model/order.ts";
@@ -62,6 +65,16 @@ describe("卡片放在哪条泳道", () => {
   });
 });
 
+describe("工作仓库", () => {
+  test.each([
+    ["https://github.com/someone/game", { owner: "someone", name: "game" }],
+    ["https://git.example.com/team/web/", { owner: "team", name: "web" }],
+    ["", undefined],
+  ])("%s", (url, expected) => {
+    expect(repo(url)).toEqual(expected);
+  });
+});
+
 describe("流水线标签", () => {
   const old = { ...PIPELINE, id: "old", name: "旧的" };
   test("配置里删掉的流水线，还有没做完的订单就留着", () => {
@@ -70,11 +83,19 @@ describe("流水线标签", () => {
     expect(pipelines([PIPELINE], [{ ...open, state: { kind: "merged" } }])).toEqual([PIPELINE]);
   });
 
-  test("红点只数要人处理的", () => {
-    const all = [order(1, { state: stopped }), order(2, { state: { kind: "asking" } }), order(3)];
-    expect(tabs([PIPELINE, old], all)).toEqual([
-      { id: "poster", name: "出图", count: 2 },
-      { id: "old", name: "旧的", count: 0 },
+  test("要人处理的和正在做的分开数，写明每一步", () => {
+    const all = [
+      order(1, { state: stopped }),
+      order(2, { state: { kind: "asking" } }),
+      order(3),
+      order(4, { state: working }),
+      order(5, { state: { kind: "ready" } }),
+      order(6, { state: { kind: "merged" } }),
+    ];
+    const route = "草图 → 挑一张 → 检查";
+    expect(choices([PIPELINE, old], all)).toEqual([
+      { id: "poster", name: "出图", when: "", route, waiting: 2, busy: 2 },
+      { id: "old", name: "旧的", when: "", route, waiting: 0, busy: 0 },
     ]);
   });
 });
@@ -100,6 +121,28 @@ describe("卡片上的字", () => {
     expect(status(order(1, { paused: true }), 0)).toBe("暂停了");
     expect(clock(3_725_000)).toBe("1:02:05");
     expect(clock(-5)).toBe("0:00");
+  });
+
+  test.each<[string, Partial<OrderView>, string | undefined]>([
+    ["在等机器", {}, "第 1 步，共 3 步"],
+    ["停在第二步", { step: "pick", state: { kind: "asking" } }, "第 2 步，共 3 步"],
+    ["做完了", { state: { kind: "ready" } }, "3 步都做完了"],
+    ["那一步已经不在了", { step: "gone" }, "共 3 步"],
+    ["只有一步，不用说", { pipeline: { ...PIPELINE, steps: PIPELINE.steps.slice(0, 1) } }, undefined],
+  ])("%s，写明第几步", (_, more, expected) => {
+    expect(progress(order(1, more))).toBe(expected);
+  });
+
+  test.each([
+    [59_000, "刚刚"],
+    [60_000, "1 分钟前"],
+    [3_599_000, "59 分钟前"],
+    [3_600_000, "1 小时前"],
+    [86_399_000, "23 小时前"],
+    [259_200_000, "3 天前"],
+    [-5_000, "刚刚"],
+  ])("过了 %i 毫秒写成 %s", (passed, expected) => {
+    expect(ago(1_000_000_000, 1_000_000_000 + passed)).toBe(expected);
   });
 
   test("停下了就说原因，没停就说最近一次交了什么", () => {

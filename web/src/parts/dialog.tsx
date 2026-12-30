@@ -1,6 +1,5 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { Slant } from "./plate.tsx";
 
 interface DialogProps {
   readonly title: string;
@@ -28,9 +27,7 @@ export function Dialog({ title, danger = false, onClose, children }: DialogProps
         onClose();
       }}
     >
-      <h2>
-        <Slant>{title}</Slant>
-      </h2>
+      <h2>{title}</h2>
       {children}
     </dialog>
   );

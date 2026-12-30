@@ -177,11 +177,23 @@ export function eventSource(hearing: Hearing): Line {
       }, RETRY_MS);
     };
   };
+  const hush = (): void => {
+    clearTimeout(again);
+    source?.close();
+  };
+  const resume = ({ persisted }: PageTransitionEvent): void => {
+    if (!persisted) return;
+    open();
+    hearing.reset();
+  };
   open();
+  addEventListener("pagehide", hush);
+  addEventListener("pageshow", resume);
   return {
     close: () => {
-      clearTimeout(again);
-      source?.close();
+      hush();
+      removeEventListener("pagehide", hush);
+      removeEventListener("pageshow", resume);
     },
   };
 }

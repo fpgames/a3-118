@@ -19,10 +19,13 @@ export interface Lane {
   readonly orders: readonly OrderView[];
 }
 
-export interface Tab {
+export interface Choice {
   readonly id: string;
   readonly name: string;
-  readonly count: number;
+  readonly when: string;
+  readonly route: string;
+  readonly waiting: number;
+  readonly busy: number;
 }
 
 const KINDS: Readonly<Record<string, string>> = {
@@ -76,6 +79,22 @@ export function moment(atMs: number, nowMs: number): string {
   return yesterday ? `昨天 ${time}` : `${at.getMonth() + 1}月${at.getDate()}日`;
 }
 
+export function ago(atMs: number, nowMs: number): string {
+  const minutes = Math.floor(Math.max(0, nowMs - atMs) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} 小时前` : `${Math.floor(hours / 24)} 天前`;
+}
+
+export function progress(order: OrderView): string | undefined {
+  const { steps } = order.pipeline;
+  if (steps.length < 2) return undefined;
+  if (order.state.kind === "ready" || order.state.kind === "merged") return `${steps.length} 步都做完了`;
+  const at = steps.findIndex((step) => step.id === order.step);
+  return at < 0 ? `共 ${steps.length} 步` : `第 ${at + 1} 步，共 ${steps.length} 步`;
+}
+
 export function status(order: OrderView, nowMs: number): string {
   const { state, paused } = order;
   if (paused && state.kind === "queued") return "暂停了";
@@ -94,9 +113,9 @@ export function status(order: OrderView, nowMs: number): string {
     case "asking":
       return "等你看";
     case "stopped":
-      return "停下了";
+      return "停下了，等你处理";
     case "ready":
-      return "做完了";
+      return "做完了，等你合并";
     case "cancelling":
       return "正在撤销";
     case "merged":
@@ -169,12 +188,23 @@ export function pipelines(
   return [...all.values()];
 }
 
-export function tabs(all: readonly PipelineView[], orders: readonly OrderView[]): readonly Tab[] {
-  return all.map(({ id, name }) => ({
-    id,
-    name,
-    count: orders.filter((order) => order.pipeline.id === id && needsYou(order)).length,
-  }));
+export interface Repo {
+  readonly owner: string;
+  readonly name: string;
+}
+
+export function repo(url: string): Repo | undefined {
+  const [name, owner] = url.replace(/\/+$/u, "").split("/").toReversed();
+  return name && owner ? { owner, name } : undefined;
+}
+
+export function choices(all: readonly PipelineView[], orders: readonly OrderView[]): readonly Choice[] {
+  return all.map(({ id, name, when, steps }) => {
+    const ours = orders.filter((order) => order.pipeline.id === id);
+    const busy = ours.filter((order) => ["waiting", "working"].includes(mood(order)));
+    const route = steps.map((step) => step.name).join(" → ");
+    return { id, name, when, route, waiting: ours.filter(needsYou).length, busy: busy.length };
+  });
 }
 
 export const fileUrl = (run: string, file: FileView): string => `/v1/runs/${run}/files/${file.number}/open`;

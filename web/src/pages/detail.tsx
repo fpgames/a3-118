@@ -4,19 +4,11 @@ import type { AttemptView, EventView, FileView, OrderView } from "../generated/p
 import { fileUrl, moment, mood, returns, size, status, tell, verdict, worthTelling } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { go, useNow } from "../parts/hooks.ts";
-import { Plate, Slant } from "../parts/plate.tsx";
-import { segmentPlate } from "../parts/shape.ts";
+import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
 import { Flow } from "./flow.tsx";
 
-const LABELS = {
-  waiting: "var(--spark)",
-  working: "var(--primary)",
-  asking: "var(--primary)",
-  stopped: "var(--danger-edge)",
-  done: "var(--success)",
-  gone: "var(--white)",
-};
+const ROOMY = 1_000;
 const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
 
 interface DetailProps {
@@ -54,11 +46,9 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
         </button>
         <h1>
           <em>#{order.number}</em>
-          <Slant>{order.title}</Slant>
+          {order.title}
         </h1>
-        <Plate class="label" paints={[{ shape: segmentPlate, fill: LABELS[mood(order)] }]}>
-          {status(order, nowMs)}
-        </Plate>
+        <b class={`label ${mood(order)}`}>{status(order, nowMs)}</b>
         <div class="doings">
           <a class="small" href={`${repo}/issues/${order.number}`} target="_blank" rel="noreferrer">
             Issue
@@ -112,9 +102,7 @@ function Banner({ order, repo, ask }: BannerProps) {
       return (
         <section class="banner bad">
           <div>
-            <h2>
-              <Slant>停在「{name}」，等你处理</Slant>
-            </h2>
+            <h2>停在「{name}」，等你处理</h2>
             <p>{state.reason}</p>
           </div>
           <div class="doings">
@@ -127,9 +115,7 @@ function Banner({ order, repo, ask }: BannerProps) {
       return (
         <section class="banner">
           <div>
-            <h2>
-              <Slant>「{name}」，等你看</Slant>
-            </h2>
+            <h2>「{name}」，等你看</h2>
             <p>看过前面交的东西，满意就往下走，不满意就写意见退回去。</p>
           </div>
           <div class="doings">
@@ -142,9 +128,7 @@ function Banner({ order, repo, ask }: BannerProps) {
       return (
         <section class="banner good">
           <div>
-            <h2>
-              <Slant>全部做完了，等你合并</Slant>
-            </h2>
+            <h2>全部做完了，等你合并</h2>
             <p>{returns(order) > 0 ? `中间退回过 ${returns(order)} 次。` : ""}满意就去 GitHub 合并 PR。</p>
           </div>
           <div class="doings">
@@ -186,18 +170,10 @@ function Work({ order, step }: { readonly order: OrderView; readonly step: strin
     );
   return (
     <section class="panel">
-      <div class="tries">
-        {all.map((attempt) => {
-          const title =
-            attempt.step === step
-              ? `第 ${attempt.number} 次`
-              : `「${name(attempt.step)}」的意见 ${attempt.number}`;
-          const text = (
-            <>
-              {title} <em class={attempt.verdict}>{verdict(attempt)}</em>
-            </>
-          );
-          return (
+      <header class="panel-head">
+        <h2>{name(step)}</h2>
+        <div class="tries">
+          {all.map((attempt) => (
             <button
               key={attempt.run}
               type="button"
@@ -206,15 +182,14 @@ function Work({ order, step }: { readonly order: OrderView; readonly step: strin
                 setChosen(attempt.run);
               }}
             >
-              {attempt === shown ? (
-                <Plate paints={[{ shape: segmentPlate, fill: "var(--white)" }]}>{text}</Plate>
-              ) : (
-                text
-              )}
+              {attempt.step === step
+                ? `第 ${attempt.number} 次`
+                : `「${name(attempt.step)}」的意见 ${attempt.number}`}
+              <em class={attempt.verdict}>{verdict(attempt)}</em>
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      </header>
       <Handed key={shown.run} attempt={shown} />
     </section>
   );
@@ -226,33 +201,44 @@ function Handed({ attempt }: { readonly attempt: AttemptView }) {
   const rest = files.filter((file) => !seen.includes(file));
   const [chosen, setChosen] = useState(seen[0]?.number);
   const main = seen.find((file) => file.number === chosen);
+  const [ref, room] = useSize<HTMLDivElement>();
+  const roomy = (room?.width ?? 0) >= ROOMY;
+  const compared = roomy && seen.length > 1;
+  const split = roomy && seen.length === 1 && checks.length + rest.length > 0;
   return (
-    <div class="body">
+    <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
-      {main && <Look key={main.number} run={run} file={main} />}
-      {seen.length > 1 && (
-        <div class="slots">
-          {seen.map((file) => (
-            <button
-              key={file.number}
-              type="button"
-              class={file.number === chosen ? "on" : ""}
-              title={file.name}
-              onClick={() => {
-                setChosen(file.number);
-              }}
-            >
-              {file.kind === "image" ? <img src={fileUrl(run, file)} alt={file.name} /> : <span>视频</span>}
-            </button>
-          ))}
-        </div>
-      )}
+      <div>
+        {compared && (
+          <div class="gallery">
+            {seen.map((file) => (
+              <Look key={file.number} run={run} file={file} />
+            ))}
+          </div>
+        )}
+        {main && !compared && <Look key={main.number} run={run} file={main} />}
+        {seen.length > 1 && !compared && (
+          <div class="slots">
+            {seen.map((file) => (
+              <button
+                key={file.number}
+                type="button"
+                class={file.number === chosen ? "on" : ""}
+                title={file.name}
+                onClick={() => {
+                  setChosen(file.number);
+                }}
+              >
+                {file.kind === "image" ? <img src={fileUrl(run, file)} alt={file.name} /> : <span>视频</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <div class={checks.length > 0 && rest.length > 0 ? "two" : ""}>
         {checks.length > 0 && (
           <section>
-            <h2>
-              <Slant>查了什么</Slant>
-            </h2>
+            <h2>检查结果</h2>
             {checks.map(({ what, verdict: how, note: more }, index) => (
               <div class="line" key={index}>
                 <span>
@@ -266,9 +252,7 @@ function Handed({ attempt }: { readonly attempt: AttemptView }) {
         )}
         {rest.length > 0 && (
           <section>
-            <h2>
-              <Slant>交了什么</Slant>
-            </h2>
+            <h2>文件</h2>
             {rest.map((file) => (
               <a class="line" key={file.number} href={fileUrl(run, file)} target="_blank" rel="noreferrer">
                 <span>{file.name}</span>
@@ -309,11 +293,14 @@ interface SideProps {
 
 function Side({ api, order, heard, nowMs }: SideProps) {
   const [events, setEvents] = useState<readonly EventView[]>([]);
+  const [trouble, setTrouble] = useState("正在取…");
   const [tab, setTab] = useState<"news" | "words">("news");
   useEffect(() => {
     let current = true;
     void api.events(order.number).then((answer) => {
-      if (current && answer.kind === "ok") setEvents(answer.value);
+      if (!current) return;
+      if (answer.kind === "ok") setEvents(answer.value);
+      setTrouble(answer.kind === "failed" ? `没取到动态：${answer.reason}` : "");
     });
     return () => {
       current = false;
@@ -327,16 +314,19 @@ function Side({ api, order, heard, nowMs }: SideProps) {
         setTab(id);
       }}
     >
-      {tab === id ? <Plate paints={[{ shape: segmentPlate, fill: "var(--white)" }]}>{name}</Plate> : name}
+      {name}
     </button>
   );
   return (
     <section class="panel side">
-      <div class="tries">
-        {choice("news", "动态")}
-        {choice("words", "下单原话")}
-      </div>
+      <header class="panel-head">
+        <div class="tries">
+          {choice("news", "动态")}
+          {choice("words", "下单原话")}
+        </div>
+      </header>
       <div class="body">
+        {tab === "news" && trouble !== "" && <p class="hint">{trouble}</p>}
         {tab === "news"
           ? worthTelling(events).map((event, index) => (
               <div class={`event ${index === 0 && mood(order) !== "gone" ? "new" : ""}`} key={event.seq}>
