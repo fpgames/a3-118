@@ -19,6 +19,10 @@ pub(crate) enum Problem {
     AdminOnly,
     #[error("从工厂只能拉代码，不能推")]
     ReadOnly,
+    #[error("等着接入的电脑太多了，过一会儿再试")]
+    Crowded,
+    #[error("这台电脑没有在等了。看看它的设置页还显示不显示这个短号")]
+    Gone,
     #[error("没有这个 Skill")]
     NoSkill,
     #[error("Server 正在停下")]
@@ -43,6 +47,8 @@ impl Problem {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::NotAllowed | Self::ReadOnly => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
             Self::AdminOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
+            Self::Crowded => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Full),
+            Self::Gone => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
             Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
             Self::Stopping | Self::Trouble(Trouble::Store) => {
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Stopping)

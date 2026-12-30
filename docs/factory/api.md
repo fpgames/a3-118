@@ -19,7 +19,9 @@
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
-| 加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
+| 哪些新电脑在等着接入，各自的短号 | `GET /v1/knocks` |
+| 同意接入并起名字，或者不要 | `POST`、`DELETE /v1/knocks/{number}` |
+| 自己写程序接入：加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
 | 改机器的设置、移除 | `PUT`、`DELETE /v1/machines/{name}` |
 | 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
 | 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
@@ -36,6 +38,7 @@
 
 | 想做的事 | 接口 |
 |---|---|
+| 新电脑敲门，回一个短号。带的密钥是自己生成的，`a3k_` 加 64 位十六进制 | `POST /v1/knock` |
 | 等派给自己的活，报上插件的版本 | `GET /v1/work` |
 | 拉项目的代码，地址在报到时给，只能拉 | `/git/…` |
 | 说一声项目准备得怎样 | `POST /v1/project` |

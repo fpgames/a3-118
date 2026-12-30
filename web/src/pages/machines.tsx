@@ -1,6 +1,6 @@
-import { useState } from "preact/hooks";
-import { why, type Answer, type Api } from "../api/api.ts";
-import type { MachineView, PipelineView, Tuning } from "../generated/protocol.ts";
+import { useEffect, useState } from "preact/hooks";
+import { why, type Api } from "../api/api.ts";
+import type { KnockView, MachineView, PipelineView, Tuning } from "../generated/protocol.ts";
 import { MOST_SLOTS, crew, modelText, projectText, standing, takes } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
@@ -16,6 +16,8 @@ interface MachinesProps {
   readonly pipelines: readonly PipelineView[];
   readonly refresh: () => void;
 }
+
+const LOOK_AGAIN_MS = 3_000;
 
 function lamp({ online, tuning, project }: MachineView): string {
   if (!online) return "off";
@@ -57,6 +59,7 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
       </div>
       {!admin && <p class="hint">只有仓库的管理员能改，你可以看。</p>}
       {problem !== "" && <p class="problem">{problem}</p>}
+      {admin && <Knocks api={api} refresh={refresh} />}
       {machines.map((machine) => (
         <section key={machine.machine} class={`machine ${machine.online ? "" : "away"}`}>
           <header>
@@ -122,7 +125,7 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
         </section>
       ))}
       {machines.length === 0 && <p class="empty">还没有机器。加一台装了 Cindy 的电脑，订单才有人做。</p>}
-      {asked?.kind === "join" && <Join api={api} machines={machines} refresh={refresh} close={close} />}
+      {asked?.kind === "join" && <Guide close={close} />}
       {asked?.kind === "tune" && about && (
         <Tune
           api={api}
@@ -142,100 +145,166 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
   );
 }
 
-interface CodeProps {
-  readonly code: string;
-  readonly online: boolean;
-  readonly machine: string;
+interface GuideProps {
+  readonly close: () => void;
 }
 
-function Code({ code, online, machine }: CodeProps) {
-  const [copied, setCopied] = useState("");
-  const copy = (name: string, text: string) => (
-    <div class="copy">
-      <small>{name}</small>
-      <code>{text}</code>
-      <Small
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(name);
-          })
-        }
-      >
-        {copied === name ? "复制好了" : "复制"}
-      </Small>
-    </div>
+function Guide({ close }: GuideProps) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Dialog title="加一台机器" onClose={close}>
+      <ol class="guide">
+        <li>在那台电脑的 Cindy 里装上 A3-118 插件，打开它的设置。</li>
+        <li>填下面这个地址，点「连接」。它会显示一个短号。</li>
+        <li>回到这一页，核对短号一样，点「同意」。</li>
+      </ol>
+      <div class="copy">
+        <small>工厂的地址</small>
+        <code>{location.host}</code>
+        <Small
+          onClick={() =>
+            void navigator.clipboard.writeText(location.host).then(() => {
+              setCopied(true);
+            })
+          }
+        >
+          {copied ? "复制好了" : "复制"}
+        </Small>
+      </div>
+      <div class="dialog-foot">
+        <p />
+        <Big tone="secondary" onClick={close}>
+          好了
+        </Big>
+      </div>
+    </Dialog>
   );
+}
+
+interface KnocksProps {
+  readonly api: Api;
+  readonly refresh: () => void;
+}
+
+function Knocks({ api, refresh }: KnocksProps) {
+  const [waiting, setWaiting] = useState<readonly KnockView[]>([]);
+  const [chosen, setChosen] = useState<string>();
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let gone = false;
+    const look = async (): Promise<void> => {
+      const answer = await api.knocks();
+      if (!gone && answer.kind === "ok") setWaiting(answer.value);
+    };
+    void look();
+    const timer = setInterval(() => void look(), LOOK_AGAIN_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [api]);
+  const drop = (number: string): void => {
+    setWaiting((all) => all.filter((one) => one.number !== number));
+  };
   return (
     <>
-      <ol class="guide">
-        <li>在那台电脑的 Cindy 里装上 A3-118 插件。</li>
-        <li>打开插件的设置，把下面两样填进去，点「连接」。</li>
-        <li>剩下的它自己来：把项目拉下来，在 Cindy 里建好，然后开始接活。</li>
-      </ol>
-      {copy("Server 地址", location.host)}
-      {copy("接入码", code)}
-      <p class={online ? "good" : "hint"}>
-        {online ? `${machine} 连上了，可以接活了。` : "接入码只显示这一次。连上以后，这里会告诉你。"}
-      </p>
+      {problem !== "" && <p class="problem">{problem}</p>}
+      {waiting.map(({ number }) => (
+        <section key={number} class="machine knock">
+          <header>
+            <span class="lamp held" />
+            <h2>{number}</h2>
+            <span class="standing">有台新电脑想接进来，核对它显示的短号</span>
+            <div class="doings">
+              <Small
+                onClick={() =>
+                  void api.turnAway(number).then((answer) => {
+                    if (answer.kind === "ok") drop(number);
+                    else setProblem(why(answer));
+                  })
+                }
+              >
+                不要
+              </Small>
+              <Big
+                onClick={() => {
+                  setProblem("");
+                  setChosen(number);
+                }}
+              >
+                同意
+              </Big>
+            </div>
+          </header>
+        </section>
+      ))}
+      {chosen !== undefined && (
+        <Admit
+          api={api}
+          number={chosen}
+          done={() => {
+            drop(chosen);
+            refresh();
+          }}
+          close={() => {
+            setChosen(undefined);
+          }}
+        />
+      )}
     </>
   );
 }
 
-interface JoinProps {
+interface AdmitProps {
   readonly api: Api;
-  readonly machines: readonly MachineView[];
-  readonly refresh: () => void;
+  readonly number: string;
+  readonly done: () => void;
   readonly close: () => void;
 }
 
-function Join({ api, machines, refresh, close }: JoinProps) {
+function Admit({ api, number, done, close }: AdmitProps) {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const send = async (): Promise<void> => {
     setBusy(true);
-    const answer = await api.join(name.trim());
+    const answer = await api.admit(number, name.trim());
     setBusy(false);
-    refresh();
-    if (answer.kind === "ok") setCode(answer.value.code);
-    else setProblem(why(answer));
+    if (answer.kind !== "ok") {
+      setProblem(why(answer));
+      return;
+    }
+    done();
+    close();
   };
-  const online = machines.some((machine) => machine.machine === name.trim() && machine.online);
   return (
-    <Dialog title={code === "" ? "加一台机器" : `把 ${name.trim()} 接进来`} onClose={close}>
-      {code === "" ? (
-        <Field
-          name="给它起个名字"
-          flaw={problem === "" ? undefined : problem}
-          hint="小写字母、数字和连字符，要带数字或连字符，比如 studio-2"
-        >
-          <input
-            type="text"
-            autocomplete="off"
-            spellcheck={false}
-            maxLength={32}
-            aria-label="机器的名字"
-            value={name}
-            onInput={(event) => {
-              setProblem("");
-              setName(event.currentTarget.value.toLowerCase());
-            }}
-          />
-        </Field>
-      ) : (
-        <Code code={code} online={online} machine={name.trim()} />
-      )}
+    <Dialog title={`同意 ${number} 接进来`} onClose={close}>
+      <Field
+        name="给它起个名字"
+        flaw={problem === "" ? undefined : problem}
+        hint="小写字母、数字和连字符，要带数字或连字符，比如 studio-2。重装过的电脑填它原来的名字，设置都还在"
+      >
+        <input
+          type="text"
+          autocomplete="off"
+          spellcheck={false}
+          maxLength={32}
+          aria-label="机器的名字"
+          value={name}
+          onInput={(event) => {
+            setProblem("");
+            setName(event.currentTarget.value.toLowerCase());
+          }}
+        />
+      </Field>
       <div class="dialog-foot">
         <p />
         <Big tone="secondary" onClick={close}>
-          {code === "" ? "算了" : "好了"}
+          算了
         </Big>
-        {code === "" && (
-          <Big disabled={busy || name.trim() === ""} onClick={() => void send()}>
-            {busy ? "正在加" : "拿接入码"}
-          </Big>
-        )}
+        <Big disabled={busy || name.trim() === ""} onClick={() => void send()}>
+          {busy ? "正在接" : "同意接入"}
+        </Big>
       </div>
     </Dialog>
   );
@@ -254,7 +323,6 @@ function Tune({ api, machine, pipelines, tune, remove, close }: TuneProps) {
   const { tuning, machine: name } = machine;
   const [problem, setProblem] = useState("");
   const [choosing, setChoosing] = useState(false);
-  const [code, setCode] = useState("");
   const set = async (more: Partial<Tuning>): Promise<void> => {
     setProblem((await tune(more)) ?? "");
   };
@@ -330,21 +398,9 @@ function Tune({ api, machine, pipelines, tune, remove, close }: TuneProps) {
           <small>{machine.online ? "换一个" : "它离线了，看不到有哪些模型"}</small>
         </button>
       </Field>
-      {code !== "" && <Code code={code} online={machine.online} machine={name} />}
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p class="quiet">
-          <button
-            type="button"
-            onClick={() =>
-              void api.rekey(name).then((answer: Answer<{ readonly code: string }>) => {
-                if (answer.kind === "ok") setCode(answer.value.code);
-                else setProblem(why(answer));
-              })
-            }
-          >
-            换接入码
-          </button>
           <button type="button" class="risky" onClick={remove}>
             移除这台机器
           </button>
@@ -374,7 +430,7 @@ function Remove({ api, machine, refresh, close }: RemoveProps) {
   };
   return (
     <Dialog title={`移除 ${machine.machine}`} danger onClose={close}>
-      <p>接入码马上失效，它不会再接活。交到它手上还没做完的订单，会换一台机器、开新会话接着做。</p>
+      <p>它的密钥马上失效，它不会再接活。交到它手上还没做完的订单，会换一台机器、开新会话接着做。</p>
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p />

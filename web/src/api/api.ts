@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   Catalog,
   EventView,
-  Joined,
+  KnockView,
   MachineView,
   Me,
   OrderView,
@@ -34,8 +34,9 @@ export interface Api {
   readonly place: (order: PlaceOrder) => Promise<Answer<OrderView>>;
   readonly command: (number: number, key: string, command: Command) => Promise<Answer<OrderView>>;
   readonly machines: () => Promise<Answer<MachineView[]>>;
-  readonly join: (machine: string) => Promise<Answer<Joined>>;
-  readonly rekey: (machine: string) => Promise<Answer<Joined>>;
+  readonly knocks: () => Promise<Answer<KnockView[]>>;
+  readonly admit: (number: string, machine: string) => Promise<Answer<ResultReply>>;
+  readonly turnAway: (number: string) => Promise<Answer<ResultReply>>;
   readonly tune: (machine: string, tuning: Tuning) => Promise<Answer<ResultReply>>;
   readonly remove: (machine: string) => Promise<Answer<ResultReply>>;
   readonly models: (machine: string) => Promise<Answer<Catalog>>;
@@ -96,11 +97,13 @@ export function createApi(send: typeof fetch): Api {
       : { kind: "failed", reason: "工厂更新过了，刷新一下页面" };
   };
   const machine = (name: string): string => `/v1/machines/${encodeURIComponent(name)}`;
+  const knock = (number: string): string => `/v1/knocks/${encodeURIComponent(number)}`;
   const proposal = (number: number): string => `/v1/workshop/proposals/${number}`;
   return {
     machines: () => ask(z.array(MachineView), "/v1/machines"),
-    join: (name) => ask(Joined, "/v1/machines", { machine: name } satisfies JoinMachine),
-    rekey: (name) => ask(Joined, `${machine(name)}/code`, {}),
+    knocks: () => ask(z.array(KnockView), "/v1/knocks"),
+    admit: (number, name) => ask(ResultReply, knock(number), { machine: name } satisfies JoinMachine),
+    turnAway: (number) => ask(ResultReply, knock(number), {}, "DELETE"),
     tune: (name, tuning) => ask(ResultReply, machine(name), tuning, "PUT"),
     remove: (name) => ask(ResultReply, machine(name), {}, "DELETE"),
     models: (name) => ask(Catalog, `${machine(name)}/models`),

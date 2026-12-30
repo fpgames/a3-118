@@ -210,7 +210,7 @@ test.skipIf(NOT_BUILT)("口令不对，连不上也派不了活", { timeout: 30_
   await start();
   const { states, until } = plug(new FakeCindy(), "x".repeat(40));
   await until(() => states.at(-1)?.kind === "offline");
-  expect(states.at(-1)).toMatchObject({ reason: "接入码不对，或者这台机器已经被移除了" });
+  expect(states.at(-1)).toMatchObject({ reason: "工厂不认识这台电脑，可能被移除了。断开再连一次，重新接入" });
 });
 
 test.skipIf(NOT_BUILT)("会话做出文件，直接传到存储，少一样会催", { timeout: 30_000 }, async () => {

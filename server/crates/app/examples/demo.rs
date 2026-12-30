@@ -319,6 +319,14 @@ async fn play(client: Arc<Client>, github: GitHub) {
     pending::<()>().await;
 }
 
+async fn knock(http: reqwest::Client) {
+    loop {
+        let code = format!("a3k_{}", "7".repeat(64));
+        drop(http.post(format!("{URL}/v1/knock")).bearer_auth(code).send().await);
+        sleep(Duration::from_secs(3)).await;
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -358,6 +366,11 @@ async fn main() {
     let machine = Arc::new(Machine { http: reqwest::Client::new(), client: client.clone(), token, images });
     let listener = TcpListener::bind(ADDRESS).await.unwrap();
     println!("打开 {URL}");
-    let served = tokio::join!(serve(listener, setup, pending()), machine.work(), play(client, github));
+    let served = tokio::join!(
+        serve(listener, setup, pending()),
+        machine.work(),
+        play(client, github),
+        knock(reqwest::Client::new())
+    );
     drop(served);
 }

@@ -18,7 +18,7 @@ describe("和工厂说话", () => {
 
   test("只有管理员能改的，说清楚，不当成没登录", async () => {
     const writer = answering(403, { code: "admin_only", message: "只有仓库的管理员能改" });
-    const refused = await writer.join("win-1");
+    const refused = await writer.admit("K7QF-2M9D", "win-1");
     expect(refused).toEqual({ kind: "failed", reason: "只有仓库的管理员能改" });
     expect(refused.kind === "failed" && why(refused)).toBe("只有仓库的管理员能改");
     expect(why({ kind: "outside" })).toContain("重新登录");

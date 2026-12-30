@@ -1170,6 +1170,16 @@ nav.pages a[aria-current] {
 .machine h2 {
   font: 700 20px/28px var(--text);
 }
+.machine.knock {
+  border-color: var(--primary);
+}
+.machine.knock header {
+  border-bottom: 0;
+}
+.machine.knock h2 {
+  font: 800 26px/30px var(--digits);
+  letter-spacing: 0.06em;
+}
 .machine .standing {
   font-size: 15px;
   color: var(--soft);
