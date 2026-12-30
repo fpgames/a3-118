@@ -1,9 +1,13 @@
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { z } from "zod";
 
 const here = import.meta.dirname;
 const dist = join(here, "dist");
+const { version } = z
+  .object({ version: z.string() })
+  .parse(JSON.parse(await readFile(join(here, "ghost.json"), "utf8")));
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(join(dist, "assets"), { recursive: true });
@@ -15,6 +19,7 @@ await build({
   target: "chrome140",
   minify: true,
   legalComments: "none",
+  define: { VERSION: JSON.stringify(version) },
 });
 for (const file of ["ghost.json", "settings.html", "settings.css"])
   await cp(join(here, file), join(dist, file));

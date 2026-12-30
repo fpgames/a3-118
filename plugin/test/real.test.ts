@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
-import { plainText, realCindy, type RawCindy } from "../src/cindy/real.ts";
+import { explain, plainText, realCindy, type RawCindy, type SameOrigin } from "../src/cindy/real.ts";
+import { model } from "./fake-cindy.ts";
 
 const unused = () => Promise.reject(new Error("这条用例用不到"));
 
@@ -14,8 +15,12 @@ const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unuse
     getRun: unused,
     cancel: unused,
     readMessages: unused,
+    setModel: unused,
+    getTeam: unused,
     ...tasks,
   },
+  targets: { send: unused, resolve: unused },
+  host: { call: unused },
 });
 
 test("找回答时会往后翻页，只认最后那条的编号", async () => {
@@ -99,4 +104,209 @@ test("回答的几种存法都读得出来，读不懂就说", () => {
   expect(plainText({ role: "assistant", content: [{ type: "text", text: "在" }] })).toBe("在");
   expect(plainText({ text: "在" })).toBe("在");
   expect(() => plainText({ odd: 1 })).toThrow("读不懂");
+});
+
+const page = (answers: Readonly<Record<string, unknown>>): SameOrigin => {
+  return (path) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(answers[path]) });
+};
+
+test("读得懂 Cindy 的模型清单，别的电脑不在线时说清楚", async () => {
+  const known = {
+    id: "coast-3",
+    name: "Coast 3",
+    agent: "claude-code",
+    providerId: "coast",
+    providerName: "Coast",
+    efforts: ["low"],
+    defaultEffort: null,
+    visible: false,
+    supportsFastMode: true,
+    supportsUltrafastMode: true,
+  };
+  const models = [known, { ...known, agent: "以后的引擎" }, { id: "读不懂" }];
+  const cindy = realCindy(
+    raw({}),
+    page({
+      "/agent-models": { ok: true, models, locations: [{ agentDeviceId: "share:1", name: "分享" }] },
+      "/agent-models?agent_device_id=share%3A1": { ok: false, errorCode: "NOT_AVAILABLE", message: "x" },
+      "/model-preferences": {
+        ok: true,
+        favorites: [{ uid: "1", providerId: "coast", modelId: "coast-3", agent: "cc", fast: "ultrafast" }],
+        recents: [{ providerId: "coast", modelId: "coast-3", agent: "cc", effort: "low" }],
+      },
+    }),
+  );
+  const own = await cindy.models();
+  if (own.kind !== "open") throw new Error("应该读得到");
+  expect(own.entries).toHaveLength(1);
+  expect(own.entries[0]).toMatchObject({ engine: "claude_code", shown: false, speeds: ["on", "ultra"] });
+  expect(own.entries[0]?.usualEffort).toBeUndefined();
+  expect(own.locations).toEqual([{ device: "share:1", name: "分享" }]);
+  expect(await cindy.models("share:1")).toEqual({ kind: "closed", reason: "不在线，或者没开远程控制" });
+  const favorite = { provider: "coast", model: "coast-3", engine: "claude_code" };
+  expect(await cindy.preferences()).toEqual({
+    favorites: [{ ...favorite, fast: "ultra" }],
+    recents: [{ ...favorite, fast: "off", effort: "low" }],
+  });
+  const old = realCindy(raw({}), () => Promise.reject(new Error("404")));
+  expect(await old.models()).toMatchObject({ kind: "closed" });
+  expect(await old.preferences()).toEqual({ favorites: [], recents: [] });
+});
+
+test("选好的模型原样交给 Cindy，来源没了就说来源没了", async () => {
+  const asked: unknown[] = [];
+  const task = { taskId: "t1", revision: 2 };
+  const cindy = realCindy(
+    raw({
+      create: (request) => {
+        asked.push(request["route"]);
+        return Promise.resolve(task);
+      },
+      setModel: (request) => {
+        asked.push(request);
+        return Promise.resolve({ status: "deferred", task });
+      },
+    }),
+    unused,
+  );
+  await cindy.createSession("k", "标题");
+  await cindy.createSession("k", "标题", model({ engine: "claude_code", fast: "ultra", device: "share:1" }));
+  expect(await cindy.setModel({ id: "t1", revision: 1 }, model({ group: "g-1" }))).toEqual({
+    id: "t1",
+    revision: 2,
+  });
+  const route = { agentKind: "codex", providerId: "coast", model: "coast-3", effort: "low", fastMode: false };
+  expect(asked).toEqual([
+    undefined,
+    { ...route, agentKind: "cc", fastMode: "ultrafast", agentDeviceId: "share:1" },
+    { taskId: "t1", expectedRevision: 1, route: { ...route, modelGroup: "g-1" } },
+  ]);
+  const gone = () =>
+    Promise.reject(new Error('model "coast-3" not available for codex. valid: a, b, c 请重新选择'));
+  const refused = realCindy(raw({ create: gone }), unused).createSession("k", "标题", model());
+  await expect(refused).rejects.toMatchObject({
+    code: "ROUTE_UNAVAILABLE",
+    retryable: false,
+    message: '开会话失败：Error: model "coast-3" not available for codex',
+  });
+});
+
+test("会话出错时，把上游的原话找出来", async () => {
+  const inner = JSON.stringify({ type: "error", error: { type: "x", message: "这个账号不能用它" } });
+  const message = `400 ${JSON.stringify({ error: { message: inner, code: "400" } })}`;
+  const cindy = realCindy(
+    raw({
+      getRun: () => Promise.resolve({ taskId: "t1", status: "failed" }),
+      readMessages: () =>
+        Promise.resolve({ items: [{ id: "m1", role: "error", content: { message } }], nextCursor: null }),
+    }),
+    unused,
+  );
+  expect(await cindy.getRun("h1")).toEqual({ kind: "failed", reason: "这个账号不能用它" });
+  expect(explain({ message: "就一句话" })).toBe("就一句话");
+  expect(explain({ message: "坏的 {" })).toBe("坏的 {");
+  expect(explain("别的")).toBeUndefined();
+});
+
+test("查得到主会话和协同各用的什么模型", async () => {
+  const worker = {
+    session_id: "w1",
+    agent_kind: "claude-code",
+    model: "m",
+    providerId: "p",
+    status: "error",
+  };
+  const cindy = realCindy(
+    raw({
+      get: () =>
+        Promise.resolve({
+          resolvedConfig: { agentKind: "cc", providerId: "p", model: "m", agentDeviceId: "share:1" },
+        }),
+      getTeam: () => Promise.resolve({ ok: true, workers: [worker, { ...worker, status: "idle" }] }),
+    }),
+    unused,
+  );
+  const runtime = { engine: "claude_code", provider: "p", model: "m" };
+  expect(await cindy.runtimeOf("t1")).toEqual({ ...runtime, device: "share:1" });
+  expect(await cindy.needsSomeone("t1")).toBe(false);
+  const asking = { ok: true, workers: [{ ...worker, waitingForUser: true }] };
+  const held = realCindy(raw({ getTeam: () => Promise.resolve(asking) }), unused);
+  expect(await held.needsSomeone("t1")).toBe(true);
+  expect(await cindy.workers("t1")).toEqual([
+    { session: "w1", runtime, broken: true },
+    { session: "w1", runtime, broken: false },
+  ]);
+});
+
+const helper = (answers: Readonly<Record<string, unknown>>, asked: unknown[] = []): RawCindy["host"] => ({
+  call: (server, tool, args) => {
+    asked.push([server, tool, args]);
+    return Promise.resolve({ content: [{ type: "text", text: JSON.stringify(answers[tool]) }] });
+  },
+});
+
+test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {
+  const [asked, name, url]: [unknown[], string, string] = [[], "game-factory", "https://x/git/k/game.git"];
+  const made = { ok: true, project_path: "/projects/game-factory" };
+  const other = { working_dir: "/projects/game", alias: "game", hidden: false, exists: true };
+  const answers = { list_projects: { ok: true, projects: [other] }, create_project: made };
+  const cindy = realCindy({ ...raw({}), host: helper(answers, asked) }, unused);
+  expect(await cindy.cloneProject(url, name)).toBe("/projects/game-factory");
+  expect(asked.at(-1)).toEqual(["cindy_helper", "create_project", { repository_url: url, name }]);
+  const known = { ...other, working_dir: "/projects/mine", alias: name };
+  const again = realCindy({ ...raw({}), host: helper({ list_projects: { projects: [known] } }) }, unused);
+  expect(await again.cloneProject(url, name)).toBe("/projects/mine");
+  const hint = "Could not clone repository";
+  const refused = { list_projects: { projects: [] }, create_project: { ok: false, data: { hint } } };
+  const lost = realCindy({ ...raw({}), host: helper(refused) }, unused);
+  await expect(lost.cloneProject(url, name)).rejects.toMatchObject({
+    retryable: true,
+    message: `拉项目失败：${hint}`,
+  });
+});
+
+test("在项目里开会话：单独一份工作目录，从这张单的分支开始", async () => {
+  const asked: unknown[] = [];
+  const get = () => Promise.resolve({ taskId: "t1", revision: 7 });
+  const targets = {
+    send: (request: unknown) => {
+      asked.push(request);
+      return Promise.resolve({ taskId: "t1", accepted: true, delivery: "queue" });
+    },
+    resolve: () => Promise.reject(Object.assign(new Error("没了"), { code: "TARGET_UNAVAILABLE" })),
+  };
+  const cindy = realCindy({ ...raw({ get }), targets }, unused);
+  const place = { project: "/projects/game", branch: "a3-118/12" };
+  expect(await cindy.createSession("k", "工厂 #12", model(), place)).toEqual({ id: "t1", revision: 7 });
+  expect(asked).toMatchObject([
+    {
+      target: { kind: "project", id: "/projects/game" },
+      requestKey: "k",
+      permissionMode: "auto",
+      useWorktree: true,
+      baseRef: "origin/a3-118/12",
+      route: { model: "coast-3" },
+    },
+  ]);
+  expect(await cindy.hasProject("/projects/game")).toBe(false);
+});
+
+test("请 Cindy 把文件直接存进会话的文件夹", async () => {
+  const asked: unknown[] = [];
+  const answers: unknown[] = [
+    { ok: true, status: 200, file: { file_name: "灯-1.png", bytes: 3, mime_type: "image/png" } },
+    { ok: true, status: 403, body: "<Error/>" },
+    { ok: false, message: "票据无效" },
+  ];
+  const fetch = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve(answers.shift());
+  };
+  const cindy = realCindy(raw({}, fetch), unused);
+  const save = () => cindy.saveFile("c-1", "https://files.example.com/a", "t-1", "灯.png");
+  expect(await save()).toEqual({ kind: "saved", name: "灯-1.png", bytes: 3 });
+  expect(await save()).toEqual({ kind: "failed", reason: "存储回了 403" });
+  expect(await save()).toEqual({ kind: "failed", reason: "票据无效" });
+  const saveTo = { token: "t-1", filename: "灯.png" };
+  expect(asked[0]).toMatchObject({ callId: "c-1", as: "file", saveTo });
 });

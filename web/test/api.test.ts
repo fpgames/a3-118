@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createApi, freshKey } from "../src/api/api.ts";
+import { createApi, freshKey, why } from "../src/api/api.ts";
 import { order } from "./orders.ts";
 
 const answering = (status: number, body: unknown) =>
@@ -14,6 +14,34 @@ describe("和工厂说话", () => {
     expect(await answering(status, { code: "unauthorized", message: "先登录" }).me()).toEqual({
       kind: "outside",
     });
+  });
+
+  test("只有管理员能改的，说清楚，不当成没登录", async () => {
+    const writer = answering(403, { code: "admin_only", message: "只有仓库的管理员能改" });
+    const refused = await writer.join("win-1");
+    expect(refused).toEqual({ kind: "failed", reason: "只有仓库的管理员能改" });
+    expect(refused.kind === "failed" && why(refused)).toBe("只有仓库的管理员能改");
+    expect(why({ kind: "outside" })).toContain("重新登录");
+  });
+
+  test("改设置用 PUT，移除用 DELETE，名字里的怪字符转义过", async () => {
+    const asked: string[] = [];
+    const api = createApi(async (path, init) => {
+      asked.push(
+        `${init?.method ?? "GET"} ${new Request(new URL(typeof path === "string" ? path : "", "http://x")).url.slice(8)}`,
+      );
+      return Promise.resolve(new Response(JSON.stringify({ receipt: "applied" })));
+    });
+    await api.tune("mac-7", { enabled: true, slots: 1 });
+    await api.remove("a/b");
+    await api.accept(7);
+    await api.withdraw(7);
+    expect(asked).toEqual([
+      "PUT /v1/machines/mac-7",
+      "DELETE /v1/machines/a%2Fb",
+      "POST /v1/workshop/proposals/7",
+      "DELETE /v1/workshop/proposals/7",
+    ]);
   });
 
   test("不同意的时候，把工厂的原话拿出来", async () => {

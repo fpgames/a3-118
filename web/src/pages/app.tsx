@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
+import type { MachineView, Workshop } from "../generated/protocol.ts";
 import { choices, pipelines, repo } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
 import { GitHubMark } from "../parts/github.tsx";
@@ -10,6 +11,8 @@ import { Picker } from "../parts/picker.tsx";
 import { Stage } from "../parts/stage.tsx";
 import { Board } from "./board.tsx";
 import { Detail } from "./detail.tsx";
+import { Machines } from "./machines.tsx";
+import { Pipelines } from "./pipelines.tsx";
 import { Place } from "./place.tsx";
 
 const WHY: Readonly<Record<string, string>> = {
@@ -99,6 +102,52 @@ function Door() {
   );
 }
 
+const PAGES = [
+  { path: "/", kinds: ["", "p", "o"], name: "看板" },
+  { path: "/pipelines", kinds: ["pipelines"], name: "流水线" },
+  { path: "/machines", kinds: ["machines"], name: "机器" },
+] as const;
+
+function Nav({ kind }: { readonly kind: string }) {
+  return (
+    <nav class="pages" aria-label="工厂">
+      {PAGES.map(({ path, kinds, name }) => (
+        <a
+          key={path}
+          href={path}
+          aria-current={kinds.some((one) => one === kind) ? "page" : undefined}
+          onClick={(event) => {
+            event.preventDefault();
+            go(path);
+          }}
+        >
+          {name}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+interface Floor {
+  readonly machines: readonly MachineView[] | undefined;
+  readonly workshop: Workshop | undefined;
+  readonly refresh: () => Promise<void>;
+}
+
+function useFloor(api: Api, view: Inside, wanted: boolean): Floor {
+  const [machines, setMachines] = useState<readonly MachineView[]>();
+  const [workshop, setWorkshop] = useState<Workshop>();
+  const refresh = async (): Promise<void> => {
+    const [crew, bench] = await Promise.all([api.machines(), api.workshop()]);
+    if (crew.kind === "ok") setMachines(crew.value);
+    if (bench.kind === "ok") setWorkshop(bench.value);
+  };
+  useEffect(() => {
+    if (wanted) void refresh();
+  }, [wanted, view.round, view.heard]);
+  return { machines, workshop, refresh };
+}
+
 interface ShopfloorProps {
   readonly api: Api;
   readonly live: Live;
@@ -109,7 +158,9 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
   const [path, orders] = [usePath(), [...view.orders.values()]];
   const [placing, setPlacing] = useState(false);
   const all = pipelines(view.shop.pipelines, orders);
-  const [, kind, id = ""] = path.split("/");
+  const [, kind = "", id = ""] = path.split("/");
+  const onFloor = kind === "machines" || kind === "pipelines";
+  const { machines, workshop, refresh } = useFloor(api, view, onFloor);
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
   const wanted = order?.pipeline.id ?? id;
   const current = all.find((pipeline) => pipeline.id === wanted) ?? all[0];
@@ -127,7 +178,8 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
             <RepoLink url={view.shop.repo_url} />
           </div>
         </div>
-        {current && (
+        <Nav kind={kind} />
+        {current && !onFloor && (
           <Picker
             choices={choices(all, orders)}
             chosen={current.id}
@@ -171,7 +223,27 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
         <Detail api={api} order={order} repo={view.shop.repo_url} heard={view.heard} put={live.put} />
       )}
       {kind === "o" && !order && <p class="empty">没有 #{id} 这张订单。</p>}
-      {kind !== "o" && current && <Board key={current.id} pipeline={current} orders={orders} />}
+      {kind === "machines" && machines && (
+        <Machines
+          api={api}
+          admin={view.me.admin}
+          machines={machines}
+          pipelines={view.shop.pipelines}
+          refresh={() => void refresh()}
+        />
+      )}
+      {kind === "pipelines" && workshop && (
+        <Pipelines
+          api={api}
+          admin={view.me.admin}
+          workshop={workshop}
+          machines={machines ?? []}
+          chosen={id}
+          refresh={refresh}
+        />
+      )}
+      {onFloor && !(kind === "machines" ? machines : workshop) && <p class="empty">正在看…</p>}
+      {kind !== "o" && !onFloor && current && <Board key={current.id} pipeline={current} orders={orders} />}
       {placing && (
         <Place
           api={api}

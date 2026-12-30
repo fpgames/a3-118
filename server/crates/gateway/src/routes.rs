@@ -1,11 +1,13 @@
 use std::{convert::Infallible, future::ready, sync::Arc, time::Duration};
 
 use a3_core::{
-    ANSWER_LIMIT, CommandKey, Entry, MachineId, OrderId, OrderKey, Person, PipelineId, RunId, SessionId, Spec,
+    ANSWER_LIMIT, CommandKey, Edit, MachineId, OrderId, OrderKey, Person, PipelineId, Receipt, RunId,
+    SessionId, Spec, StepId,
 };
 use a3_protocol as wire;
 use axum::{
     Json, Router,
+    body::Body as Bytes,
     extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
@@ -19,11 +21,12 @@ use axum::{
         IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
     },
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
-use tokio::sync::oneshot;
+use subtle::ConstantTimeEq;
+use tokio::{sync::oneshot, time::timeout};
 use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
 use tower_http::{
     services::{ServeDir, ServeFile},
@@ -31,13 +34,17 @@ use tower_http::{
 };
 
 use crate::{
-    Access, Call, Following, Listening, Request, Requests, Standing, Surroundings, convert,
+    Access, Arrange, Call, Following, Listening, Request, Requests, Standing, Surroundings, Told, Trouble,
+    code::{CodeCall, CodeSource, READ},
+    convert,
     login::{Passes, forget},
     reply::Problem,
 };
 
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(15);
+const LOOK_LIMIT: Duration = Duration::from_secs(25);
+const VERSION_LIMIT: usize = 32;
 const HOST: &str = "cli";
 const POLICY: &str = "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; default-src 'self'";
 const LAST_SEEN: HeaderName = HeaderName::from_static("last-event-id");
@@ -49,6 +56,7 @@ struct Gate {
     passes: Passes,
     now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     random: Arc<dyn Fn() -> String + Send + Sync>,
+    code: Option<CodeSource>,
 }
 
 struct Admin;
@@ -60,10 +68,12 @@ struct Member {
     admin: bool,
 }
 
+struct Owner(Person);
+
 type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub fn router(access: Access, requests: Requests, surroundings: Surroundings) -> Router {
-    let Surroundings { now_ms, random, web, files } = surroundings;
+    let Surroundings { now_ms, random, web, files, code } = surroundings;
     let passes = Passes::new(access.admin());
     let api = Router::new()
         .route("/healthz", get(async || "ok"))
@@ -86,10 +96,24 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/orders/{order}", get(order))
         .route("/v1/orders/{order}/events", get(entries))
         .route("/v1/orders/{order}/commands", post(command))
-        .route("/v1/machines", get(machines))
+        .route("/v1/machines", get(machines).post(join))
+        .route("/v1/machines/{machine}", put(tune).delete(leave))
+        .route("/v1/machines/{machine}/code", post(rekey))
+        .route("/v1/machines/{machine}/models", get(look))
+        .route("/v1/looks/{look}", post(looked))
+        .route("/v1/project", post(prepared))
+        .route("/git/{key}/{repo}/info/refs", get(branches))
+        .route("/git/{key}/{repo}/git-upload-pack", post(objects))
+        .route("/v1/workshop", get(workshop))
+        .route("/v1/workshop/models", put(choose))
+        .route("/v1/workshop/pipelines", post(save))
+        .route("/v1/workshop/pipelines/{pipeline}", delete(remove))
+        .route("/v1/workshop/proposals/{number}", post(accept).delete(withdraw))
+        .route("/v1/workshop/skills", get(skills))
+        .route("/v1/workshop/skills/{name}", get(skill))
         .route("/v1/admin/say", post(say))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(Gate { access: Arc::new(access), requests, passes, now_ms, random });
+        .with_state(Gate { access: Arc::new(access), requests, passes, now_ms, random, code });
     let site = match web {
         None => api,
         Some(web) => {
@@ -149,6 +173,15 @@ impl FromRequestParts<Gate> for Member {
     }
 }
 
+impl FromRequestParts<Gate> for Owner {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, gate: &Gate) -> Result<Self, Problem> {
+        let Member { person, admin } = Member::from_request_parts(parts, gate).await?;
+        if admin { Ok(Self(person)) } else { Err(Problem::AdminOnly) }
+    }
+}
+
 impl Gate {
     async fn standing(&self, person: &Person, now_ms: u64) -> Result<Standing, Problem> {
         match self.passes.role(person, now_ms) {
@@ -176,29 +209,46 @@ impl Gate {
     }
 }
 
+#[derive(Deserialize)]
+struct Caller {
+    version: Option<String>,
+}
+
 async fn listen(
     Machine(machine): Machine,
     State(gate): State<Gate>,
+    Query(Caller { version }): Query<Caller>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Problem> {
     let name = machine.to_string();
-    let Listening { backlog, coming } = gate.ask(|reply| Request::Listen { machine, reply }).await??;
+    let plain = |text: &String| {
+        text.len() <= VERSION_LIMIT && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+    };
+    let version = version.filter(plain);
+    let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
+    let code = gate.code.as_ref().zip(key);
+    let repo = code.map(|(code, key)| wire::RepoLink { name: code.name.clone(), path: code.path(&key) });
+    let Listening { backlog, coming } =
+        gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
     let hello = wire::Hello {
         protocol: wire::PROTOCOL,
         machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
         open: backlog.iter().map(|work| work.run.to_string()).collect(),
+        repo,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
-    let calls = stream::iter(backlog.into_iter().map(Call::Do)).chain(ReceiverStream::new(coming));
+    let calls = stream::iter(backlog.into_iter().map(|work| Call::Do(Box::new(work))))
+        .chain(ReceiverStream::new(coming));
     let calls = calls.map(|call| match call {
         Call::Do(work) => {
-            let work = convert::work(work);
+            let work = convert::work(*work);
             Event::default().event(wire::event::WORK).id(work.run.clone()).json_data(work)
         }
         Call::Drop(run) => {
             let dropped = wire::Dropped { run: run.to_string() };
             Event::default().event(wire::event::DROPPED).json_data(dropped)
         }
+        Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
     let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(HEARTBEAT)))
@@ -340,7 +390,8 @@ async fn events(
     let seen = headers.get(LAST_SEEN).and_then(|seen| seen.to_str().ok()).and_then(|seen| seen.parse().ok());
     let after = seen.or(after);
     let Following { backlog, coming } = gate.ask(|reply| Request::Follow { after, reply }).await?;
-    let reset = backlog.is_none().then(|| Event::default().event(wire::event::RESET).data("{}"));
+    let again = || Event::default().event(wire::event::RESET).data("{}");
+    let reset = backlog.is_none().then(again);
     let visitor = (!gate.access.is_admin(&headers)).then_some(person);
     let coming = BroadcastStream::new(coming)
         .take_while(move |entry| {
@@ -348,10 +399,14 @@ async fn events(
             async move { complete && gate.still_lets_in(visitor.as_ref()).await }
         })
         .filter_map(|entry| ready(entry.ok()));
-    let news = stream::iter(backlog.unwrap_or_default()).chain(coming).map(|entry: Entry| {
-        let seq = entry.seq.to_string();
-        let event = Event::default().event(wire::event::NEWS).id(seq);
-        event.json_data(convert::event(entry)).expect("这些类型都能写成 JSON")
+    let missed = backlog.unwrap_or_default().into_iter().map(Told::News);
+    let news = stream::iter(missed).chain(coming).map(move |told| match told {
+        Told::Changed => again(),
+        Told::News(entry) => {
+            let seq = entry.seq.to_string();
+            let event = Event::default().event(wire::event::NEWS).id(seq);
+            event.json_data(convert::event(entry)).expect("这些类型都能写成 JSON")
+        }
     });
     let hello = Event::default().comment("已连上");
     let all = stream::iter([Some(hello), reset].into_iter().flatten()).chain(news).map(Ok);
@@ -443,4 +498,184 @@ async fn command(
 async fn machines(_: Member, State(gate): State<Gate>) -> Result<Json<Vec<wire::MachineView>>, Problem> {
     let machines = gate.ask(|reply| Request::Machines { reply }).await?;
     Ok(Json(machines.into_iter().map(convert::machine).collect()))
+}
+
+async fn join(
+    _: Owner,
+    State(gate): State<Gate>,
+    body: Body<wire::JoinMachine>,
+) -> Result<Json<wire::Joined>, Problem> {
+    let machine = MachineId::parse(&body?.0.machine)?;
+    let code = gate.ask(|reply| Request::Arrange(Arrange::Join { machine, reply })).await??;
+    Ok(Json(wire::Joined { code }))
+}
+
+async fn rekey(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+) -> Result<Json<wire::Joined>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    let code = gate.ask(|reply| Request::Arrange(Arrange::Rekey { machine, reply })).await??;
+    Ok(Json(wire::Joined { code }))
+}
+
+async fn tune(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+    body: Body<wire::Tuning>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    let tuning = convert::tuning(body?.0)?;
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Tune { machine, tuning, reply })).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn leave(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Leave { machine, reply })).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn look(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+) -> Result<Json<wire::Catalog>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    let looking = gate.ask(|reply| Request::Arrange(Arrange::Look { machine, reply }));
+    Ok(Json(timeout(LOOK_LIMIT, looking).await.map_err(|_| Trouble::NoAnswer)???))
+}
+
+async fn looked(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(look): Path<String>,
+    body: Body<wire::Catalog>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let Json(catalog) = body?;
+    let receipt =
+        gate.ask(|reply| Request::Arrange(Arrange::Looked { machine, look, catalog, reply })).await?;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn workshop(_: Member, State(gate): State<Gate>) -> Result<Json<wire::Workshop>, Problem> {
+    Ok(Json(convert::bench(gate.ask(|reply| Request::Bench { reply }).await?)))
+}
+
+async fn choose(
+    _: Owner,
+    State(gate): State<Gate>,
+    body: Body<wire::Chosen>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let Json(wire::Chosen { pipeline, step, model }) = body?;
+    let step = (PipelineId::parse(&pipeline)?, StepId::parse(&step)?);
+    let model = model.map(convert::picked);
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Choose { step, model, reply })).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn save(
+    Owner(by): Owner,
+    State(gate): State<Gate>,
+    body: Body<wire::SavePipeline>,
+) -> Result<Json<wire::Proposal>, Problem> {
+    let Json(wire::SavePipeline { commit: seen, pipeline, skills }) = body?;
+    let skills = skills.into_iter().map(convert::skill).collect();
+    let edit = Edit::Save { pipeline: convert::drawn(pipeline)?, skills };
+    let proposal = gate.ask(|reply| Request::Edit { edit, seen, by, reply }).await??;
+    Ok(Json(convert::proposal(proposal)))
+}
+
+async fn remove(
+    Owner(by): Owner,
+    State(gate): State<Gate>,
+    Path(pipeline): Path<String>,
+) -> Result<Json<wire::Proposal>, Problem> {
+    let edit = Edit::Remove { pipeline: PipelineId::parse(&pipeline)? };
+    let proposal = gate.ask(|reply| Request::Edit { edit, seen: None, by, reply }).await??;
+    Ok(Json(convert::proposal(proposal)))
+}
+
+async fn accept(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(number): Path<u64>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    gate.ask(|reply| Request::Accept { number, reply }).await??;
+    Ok(Json(convert::receipt(Receipt::Applied)))
+}
+
+async fn withdraw(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(number): Path<u64>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    gate.ask(|reply| Request::Withdraw { number, reply }).await??;
+    Ok(Json(convert::receipt(Receipt::Applied)))
+}
+
+async fn skills(_: Owner, State(gate): State<Gate>) -> Result<Json<Vec<String>>, Problem> {
+    Ok(Json(gate.ask(|reply| Request::Skills { reply }).await??))
+}
+
+async fn skill(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path(name): Path<String>,
+) -> Result<Json<wire::SkillText>, Problem> {
+    let id = StepId::parse(&name)?;
+    let text = gate.ask(|reply| Request::Skill { name: id, reply }).await??;
+    Ok(Json(wire::SkillText { name, text: text.ok_or(Problem::NoSkill)? }))
+}
+
+async fn prepared(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    body: Body<wire::ProjectState>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let project = convert::prepared(body?.0);
+    let receipt = gate.ask(|reply| Request::Arrange(Arrange::Prepared { machine, project, reply })).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+#[derive(Deserialize)]
+struct Service {
+    service: Option<String>,
+}
+
+impl Gate {
+    fn code_for(&self, key: &str) -> Result<&CodeSource, Problem> {
+        let mine = |known: &String| bool::from(self.passes.git_key(known).as_bytes().ct_eq(key.as_bytes()));
+        let known = self.access.keys().all().iter().any(mine);
+        self.code.as_ref().filter(|_| known).ok_or(Problem::Unauthorized)
+    }
+}
+
+async fn branches(
+    State(gate): State<Gate>,
+    Path((key, _)): Path<(String, String)>,
+    Query(Service { service }): Query<Service>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let code = gate.code_for(&key)?;
+    if service.as_deref() != Some(READ) {
+        return Err(Problem::ReadOnly);
+    }
+    Ok((code.fetch)(CodeCall::new(&headers, None)).await?)
+}
+
+async fn objects(
+    State(gate): State<Gate>,
+    Path((key, _)): Path<(String, String)>,
+    headers: HeaderMap,
+    wanted: Bytes,
+) -> Result<Response, Problem> {
+    let code = gate.code_for(&key)?;
+    Ok((code.fetch)(CodeCall::new(&headers, Some(wanted))).await?)
 }

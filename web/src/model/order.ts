@@ -6,6 +6,7 @@ import type {
   OrderView,
   PipelineView,
   StepView,
+  Wait,
 } from "../generated/protocol.ts";
 
 export type Mood = "waiting" | "working" | "asking" | "stopped" | "done" | "gone";
@@ -95,6 +96,15 @@ export function progress(order: OrderView): string | undefined {
   return at < 0 ? `共 ${steps.length} 步` : `第 ${at + 1} 步，共 ${steps.length} 步`;
 }
 
+const WAITS: Readonly<Record<Wait, string>> = {
+  no_machine: "还没有机器",
+  not_taken: "没有机器接这条流水线",
+  paused: "机器暂停接活了",
+  away: "等机器上线",
+  unready: "机器还在准备项目",
+  busy: "等机器空出来",
+};
+
 export function status(order: OrderView, nowMs: number): string {
   const { state, paused } = order;
   if (paused && state.kind === "queued") return "暂停了";
@@ -103,7 +113,7 @@ export function status(order: OrderView, nowMs: number): string {
     case "opening":
       return "正在开工";
     case "queued":
-      return "等机器空出来";
+      return state.wait ? WAITS[state.wait] : "马上开始";
     case "working":
       return `在做 ${clock(nowMs - state.since_ms)}${held}`;
     case "recording":
@@ -166,7 +176,7 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
   const open = finished.filter((order) => mood(order) !== "gone");
   const merged = finished.filter((order) => order.state.kind === "merged").slice(0, SHOWN_AFTER_MERGE);
   return [
-    { id: QUEUE, name: "排队", about: "等机器空出来", human: false, orders: inOrder(QUEUE) },
+    { id: QUEUE, name: "排队", about: "等着开工", human: false, orders: inOrder(QUEUE) },
     ...pipeline.steps.map((step) => ({
       id: step.id,
       name: step.name,

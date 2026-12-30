@@ -1,20 +1,24 @@
 mod factory;
 mod file;
+mod machine;
 mod name;
 mod news;
 mod order;
 mod orders;
 mod pipeline;
 
-pub use factory::{Action, Ask, Changes, Event, Factory, Outcome, Receipt, Refusal, Run, RunState, Work};
+pub use factory::{
+    Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Run, RunState, StepKey, Work,
+};
 pub use file::{File, FileKind, FileName, Md5, Offer};
+pub use machine::{Engine, Fast, Machine, Model, Project, Tuning, Wait};
 pub use name::{CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RunId, SessionId, StepId};
 pub use news::{Entry, News, NewsKind};
 pub use order::{
     Attempt, Check, Checked, Command, CommandKind, Delivery, Draft, Found, MainSession, Order, OrderId,
     Placing, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
 };
-pub use pipeline::{Config, ConfigError, Pipeline, Skill, Step, StepKind};
+pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
 
 pub const TEXT_LIMIT: usize = 30_000;
 pub const ANSWER_LIMIT: usize = 100_000;

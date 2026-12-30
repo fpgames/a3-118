@@ -1,4 +1,4 @@
-use a3_core::{Attempt, Check, Checked, File, OrderId, Placing, Verdict};
+use a3_core::{Attempt, Check, Checked, Edit, File, OrderId, Person, Placing, StepKind, Verdict};
 use regex::Regex;
 use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -7,6 +7,26 @@ const KILO: u64 = 1024;
 
 pub(crate) fn unfinished(order: OrderId) -> String {
     format!("正在做，做完后在这里写说明。\n\n{}", closes(order))
+}
+
+pub(crate) fn proposal(edit: &Edit, skills: &[&str], by: &Person) -> String {
+    let mut lines = match edit {
+        Edit::Remove { pipeline } => {
+            vec![format!("删掉流水线 `{pipeline}`。用到的 Skill 都留着，正在做的订单照原来的做完。")]
+        }
+        Edit::Save { pipeline, .. } => {
+            let steps = pipeline.steps.iter().map(|step| match &step.kind {
+                StepKind::Human => format!("{}（等人看）", step.name),
+                StepKind::Session { .. } => step.name.clone(),
+            });
+            vec![format!("步骤：{}", steps.collect::<Vec<_>>().join(" → "))]
+        }
+    };
+    if !skills.is_empty() {
+        lines.push(format!("改了 Skill：{}", skills.join("、")));
+    }
+    lines.push(format!("@{by} 在工厂界面里改的。合并后一分钟内生效，只管新下的订单。"));
+    lines.join("\n\n")
 }
 
 pub(crate) fn finished(order: OrderId, description: &str) -> String {
@@ -35,7 +55,9 @@ pub(crate) fn attempt(attempt: &Attempt, step: &str, back: Option<&str>) -> Stri
     let back = back.map(|back| format!("，退回「{back}」")).unwrap_or_default();
     let head = match &attempt.by {
         None => {
-            format!("**「{step}」第 {} 次：{verdict}{back}** · 执行编号 `{}`", attempt.number, attempt.run)
+            let used = attempt.used.as_ref().map(|used| format!(" · 模型 {used}")).unwrap_or_default();
+            let (number, run) = (attempt.number, &attempt.run);
+            format!("**「{step}」第 {number} 次：{verdict}{back}** · 执行编号 `{run}`{used}")
         }
         Some(by) => format!("**{by} 看了「{step}」：{verdict}{back}**"),
     };
@@ -88,6 +110,7 @@ pub(crate) fn log_line(attempt: &Attempt) -> String {
         "by": attempt.by,
         "note": attempt.note,
         "files": attempt.files.len(),
+        "model": attempt.used,
     });
     format!("{line}\n")
 }
@@ -130,6 +153,7 @@ mod tests {
             checks: vec![check],
             files: vec![File { number: 1, offer, stored: true }],
             at_ms: 1_700_000_000_000,
+            used: Some("GPT-6 Luna".to_owned()),
         }
     }
 
@@ -149,7 +173,9 @@ mod tests {
     fn an_attempt_says_what_happened_and_leaves_one_line_in_the_log() {
         let text = attempt(&lamp(), "检查", Some("做"));
         assert!(
-            text.starts_with("**「检查」第 2 次：没通过，退回「做」** · 执行编号 `run-7f3k9qabcdef`"),
+            text.starts_with(
+                "**「检查」第 2 次：没通过，退回「做」** · 执行编号 `run-7f3k9qabcdef` · 模型 GPT-6 Luna"
+            ),
             "{text}"
         );
         assert!(text.contains("| 亮不亮 | 没测 | 没有灯泡 下次再看 |"), "{text}");

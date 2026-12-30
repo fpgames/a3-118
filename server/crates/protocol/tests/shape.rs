@@ -7,7 +7,17 @@ fn unknown_fields_are_ignored_and_missing_ones_are_refused() {
         from_value(json!({ "run": "r", "text": "好", "delivers": true, "team": false, "later": true }))
             .unwrap();
     let (run, text) = ("r".to_owned(), "好".to_owned());
-    assert_eq!(work, Work { run, session: None, text, expects: Vec::new(), delivers: true, team: false });
+    let expected = Work {
+        run,
+        session: None,
+        text,
+        expects: Vec::new(),
+        delivers: true,
+        team: false,
+        model: None,
+        branch: None,
+    };
+    assert_eq!(work, expected);
     assert!(from_value::<Work>(json!({ "run": "r" })).is_err());
     assert!(from_value::<Failure>(json!({ "code": "made_up", "message": "" })).is_err());
 }

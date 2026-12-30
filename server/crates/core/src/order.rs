@@ -1,10 +1,10 @@
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandKey, File, MachineId, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT, SessionId, Skill, Step,
-    StepId, StepKind,
+    CommandKey, Engine, File, MachineId, Model, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT, SessionId,
+    Skill, Step, StepId, StepKind,
 };
 
 const TITLE_LIMIT: usize = 200;
@@ -133,6 +133,8 @@ pub struct Attempt {
     pub checks: Vec<Check>,
     pub files: Vec<File>,
     pub at_ms: u64,
+    #[serde(default)]
+    pub used: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +144,7 @@ pub struct Delivery {
     pub note: String,
     pub checks: Vec<Check>,
     pub description: Option<String>,
+    pub used: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,16 +179,30 @@ pub struct Found {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stage {
     Opening,
-    Queued { step: StepId, note: Option<String> },
-    Working { step: StepId, run: RunId, since_ms: u64 },
-    Asking { step: StepId },
+    Queued {
+        step: StepId,
+        note: Option<String>,
+    },
+    Working {
+        step: StepId,
+        run: RunId,
+        since_ms: u64,
+        #[serde(default)]
+        note: Option<String>,
+    },
+    Asking {
+        step: StepId,
+    },
     Recording,
     Finishing,
     Ready,
     Cancelling,
     Merged,
     Cancelled,
-    Stopped { resume: Box<Stage>, reason: String },
+    Stopped {
+        resume: Box<Stage>,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +233,8 @@ pub struct Order {
     pub stage: Stage,
     pub paused: bool,
     pub main: Option<MainSession>,
+    #[serde(default)]
+    pub unfit: BTreeSet<MachineId>,
     pub template: String,
     pub description: Option<String>,
     pub described: bool,
@@ -268,6 +287,12 @@ pub enum Write {
         order: OrderId,
         pull: Option<u64>,
     },
+}
+
+impl Order {
+    pub fn is_open(&self) -> bool {
+        !matches!(self.stage, Stage::Ready | Stage::Merged | Stage::Cancelled | Stage::Cancelling)
+    }
 }
 
 impl Command {
@@ -345,12 +370,12 @@ impl Order {
     }
 }
 
-pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>) -> String {
+pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Option<&Model>) -> String {
     let StepKind::Session { skill, team, .. } = &step.kind else { return String::new() };
     let (spec, name, number) = (&order.spec, &step.name, order.next_number(&step.id));
     let mut parts = vec![format!("工厂 {} 号订单，现在做「{name}」这个节点，第 {number} 次。", order.id.0)];
     if *team {
-        parts.push(TEAM.to_owned());
+        parts.push(format!("{TEAM}{}", worker(model)));
     }
     parts.push("# 任务单\n\n## 订单\n\n下面是下单人的原话。照着做，不做没写的。".to_owned());
     parts.push(format!("**{}**", spec.title()));
@@ -388,8 +413,36 @@ const NOTE: &str = "交结论时的说明会直接显示在看板的卡片上，
 const TEAM: &str = "这个节点要由协同会话来做，不是你做。用 cindy_orca 开一个协同会话，把下面「任务单」开始的全部内容\
                     原样交给它，包括最后怎么交。它会自己把结论交给工厂，你不要替它交，也不要替它改结论。\
                     等它回报以后结束协同，回复一句「已转交」就行。\n\n\
+                    只有一种情况由你来交：协同会话开不了，或者它出错停下了。这时调用 deliver 交「做不了」，\
+                    说明里写报错的原话。\n\n\
                     开协同时，start_team 的 worker_permission_mode 一定写 auto。写 bypassPermissions 会停下来等人点确认，\
-                    这里没有人。create_worker 的 agent 写 pi。";
+                    这里没有人。";
+
+fn worker(model: Option<&Model>) -> String {
+    let Some(model) = model else { return "create_worker 的 agent 写 pi。".to_owned() };
+    let mut parts = match &model.group {
+        Some(group) => vec![("model_group", group.as_str())],
+        None => vec![
+            ("agent", model.engine.as_str()),
+            ("provider_id", model.provider.as_str()),
+            ("model", model.model.as_str()),
+            ("agent_device_id", model.device.as_deref().unwrap_or("local")),
+        ],
+    };
+    if !model.effort.is_empty() {
+        parts.push(("effort", &model.effort));
+    }
+    if model.engine != Engine::Acp {
+        parts.push(("fast", model.fast.as_str()));
+    }
+    let parts: Vec<_> = parts.into_iter().map(|(name, value)| format!("- {name}：{value}")).collect();
+    format!(
+        "\n\n这个节点指定用 {}。create_worker 照下面填，一个字都不要改，也不要多填别的模型参数。\
+         开不了就照上面说的交「做不了」，不要换别的模型：\n\n{}",
+        model.name,
+        parts.join("\n")
+    )
+}
 
 fn earlier(order: &Order) -> String {
     let mut seen = Vec::new();

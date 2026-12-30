@@ -1,0 +1,127 @@
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{MachineId, PipelineId, SLOTS};
+
+const MOST_SLOTS: usize = 20;
+const PART_LIMIT: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    ClaudeCode,
+    Codex,
+    Pi,
+    Acp,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fast {
+    #[default]
+    Off,
+    On,
+    Ultra,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    pub engine: Engine,
+    pub provider: String,
+    pub model: String,
+    pub effort: String,
+    pub fast: Fast,
+    pub device: Option<String>,
+    pub group: Option<String>,
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tuning {
+    pub enabled: bool,
+    pub slots: usize,
+    pub pipelines: Option<BTreeSet<PipelineId>>,
+    pub model: Option<Model>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    pub id: MachineId,
+    pub tuning: Tuning,
+    pub seen_at_ms: Option<u64>,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+impl Engine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::Pi => "pi",
+            Self::Acp => "acp",
+        }
+    }
+}
+
+impl Fast {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "false",
+            Self::On => "true",
+            Self::Ultra => "ultrafast",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    NoMachine,
+    NotTaken,
+    Paused,
+    Away,
+    Unready,
+    Busy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Project {
+    Preparing,
+    Ready,
+    Broken { reason: String },
+}
+
+impl Model {
+    pub fn is_sound(&self) -> bool {
+        let required = [&self.provider, &self.model, &self.name];
+        let optional = [Some(&self.effort), Some(&self.source), self.device.as_ref(), self.group.as_ref()];
+        let fits = |text: &String| text.len() <= PART_LIMIT && !text.contains(char::is_control);
+        required.iter().all(|text| !text.is_empty() && fits(text)) && optional.into_iter().flatten().all(fits)
+    }
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self { enabled: true, slots: SLOTS, pipelines: None, model: None }
+    }
+}
+
+impl Tuning {
+    pub fn is_sound(&self) -> bool {
+        (1..=MOST_SLOTS).contains(&self.slots)
+            && self.pipelines.as_ref().is_none_or(|only| !only.is_empty())
+            && self.model.as_ref().is_none_or(Model::is_sound)
+    }
+}
+
+impl Machine {
+    pub fn new(id: MachineId) -> Self {
+        Self { id, tuning: Tuning::default(), seen_at_ms: None, version: None }
+    }
+
+    pub fn takes(&self, pipeline: &PipelineId) -> bool {
+        self.tuning.pipelines.as_ref().is_none_or(|only| only.contains(pipeline))
+    }
+}

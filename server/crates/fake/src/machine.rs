@@ -34,6 +34,55 @@ pub fn delivered(work: &Value, verdict: &str, note: &str) -> Value {
     body
 }
 
+fn listed(provider: (&str, &str), engines: &[(&str, &str)], names: &[(&str, &str, &str)]) -> Vec<Value> {
+    let ((provider, provider_name), mut models) = (provider, Vec::new());
+    for (id, name, about) in names {
+        for (engine, engine_name) in engines {
+            let efforts = ["low", "medium", "high"].map(|id| json!({ "id": id, "name": id }));
+            models.push(json!({
+                "id": id, "name": name, "about": about, "engine": engine, "engine_name": engine_name,
+                "provider": provider, "provider_name": provider_name, "efforts": efforts,
+                "usual_effort": "medium", "speeds": ["on"], "shown": !name.contains("旧"),
+            }));
+        }
+    }
+    models
+}
+
+pub fn catalog() -> Value {
+    let engines = [("claude_code", "Claude Code"), ("codex", "Codex"), ("pi", "Pi")];
+    let team = listed(
+        ("team", "团队共用"),
+        &engines,
+        &[
+            ("north/large", "North 大号", "想得最久，适合拆需求和做检查"),
+            ("north/small", "North 小号", "快，适合改字和整理"),
+            ("river/fast", "River 快版", "出东西快"),
+            ("river/old", "River 旧版", "留着对比"),
+        ],
+    );
+    let own = listed(("own-key", "自己的密钥"), &engines[1..2], &[("coast-2", "Coast 2", "写代码顺手")]);
+    let studio = listed(("studio", "画室"), &engines[..1], &[("north/large", "North 大号", "")]);
+    let shared = listed(("coast", "Coast"), &engines[1..], &[("coast-3", "Coast 3", "刚出的")]);
+    let place = |kind: &str, name: &str, device: Option<&str>, models: Vec<Value>| json!({ "kind": kind, "name": name, "device": device, "models": models });
+    let liked = |provider: &str, model: &str, engine: &str| json!({ "provider": provider, "model": model, "engine": engine, "fast": "off" });
+    let away = json!({
+        "kind": "computer", "name": "客厅那台", "device": "device-2", "problem": "不在线", "models": [],
+    });
+    json!({
+        "places": [
+            place("own", "这台电脑", None, team.into_iter().chain(own).collect()),
+            place("computer", "画室那台", Some("device-1"), studio),
+            away,
+            place("computer", "书房那台", Some("device-3"), Vec::new()),
+            place("share", "Coast · 小林分享", Some("share:1"), shared),
+        ],
+        "groups": [{ "id": "group-1", "name": "省着用" }],
+        "favorites": [liked("team", "north/large", "claude_code")],
+        "recents": [liked("own-key", "coast-2", "codex"), liked("team", "river/fast", "pi")],
+    })
+}
+
 impl Machine {
     pub fn start(server: &str, token: &str, script: Script) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
@@ -68,22 +117,39 @@ impl Hands {
         let http = reqwest::Client::new();
         loop {
             sleep(BREATH).await;
-            let request = http.get(format!("{}/v1/work", self.server)).bearer_auth(&self.token);
+            let request = http.get(format!("{}/v1/work?version=0.5.0", self.server)).bearer_auth(&self.token);
             let Ok(reply) = request.send().await else { continue };
             let mut parts = pin!(reply.bytes_stream());
             let mut heard = String::new();
             while let Some(Ok(part)) = parts.next().await {
                 heard.push_str(str::from_utf8(&part).unwrap());
                 while let Some((block, rest)) = heard.split_once("\n\n") {
-                    let work = block.contains("event: work").then(|| block.to_owned());
+                    let field = |name: &str| block.lines().find_map(|line| line.strip_prefix(name));
+                    let event = field("event: ").unwrap_or_default().to_owned();
+                    let data = serde_json::from_str(field("data: ").unwrap_or("null")).unwrap_or_default();
                     heard = rest.to_owned();
-                    if let Some(work) = work {
-                        let data = work.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
-                        self.answer(&http, serde_json::from_str(data).unwrap()).await;
+                    match event.as_str() {
+                        "work" => self.answer(&http, data).await,
+                        "hello" => self.prepare(&http, &data).await,
+                        "look" => self.look(&http, &data).await,
+                        _ => {}
                     }
                 }
             }
         }
+    }
+
+    async fn prepare(&self, http: &reqwest::Client, hello: &Value) {
+        if hello.get("repo").is_some() {
+            let url = format!("{}/v1/project", self.server);
+            drop(http.post(url).bearer_auth(&self.token).json(&json!({ "kind": "ready" })).send().await);
+        }
+    }
+
+    async fn look(&self, http: &reqwest::Client, asked: &Value) {
+        let look = asked.get("look").and_then(Value::as_str).unwrap();
+        let url = format!("{}/v1/looks/{look}", self.server);
+        drop(http.post(url).bearer_auth(&self.token).json(&catalog()).send().await);
     }
 
     async fn answer(&self, http: &reqwest::Client, work: Value) {
@@ -94,10 +160,11 @@ impl Hands {
             let url = format!("{}/v1/runs/{run}/{path}", self.server);
             http.post(url).bearer_auth(&self.token).json(body).send()
         };
-        if post("session", &json!({ "session": main })).await.is_err() {
+        let bodies = (self.script)(&work);
+        let opened = bodies.first().and_then(|body| body.get("kind")) != Some(&json!("unfit"));
+        if opened && post("session", &json!({ "session": main })).await.is_err() {
             return;
         }
-        let bodies = (self.script)(&work);
         for body in bodies {
             let Ok(reply) = post("result", &body).await else { return };
             let accepted = reply.status().is_success();

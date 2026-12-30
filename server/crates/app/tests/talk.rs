@@ -41,7 +41,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let tools = Tools { storage: None, workspace: None, door: None, store: None };
+        let tools = Tools { storage: None, workspace: None, door: None, store: None, mirror: None };
         let setup = Setup { access, world: World::real(), tools, web: None };
         let task = tokio::spawn(serve(listener, setup, async {
             stopped.await.unwrap();
@@ -96,7 +96,7 @@ impl Line {
         let mut line = Self { bytes: Box::pin(bytes), text: String::new() };
         let (event, hello) = line.next().await.unwrap();
         assert_eq!(event, "hello");
-        assert_eq!(hello.get("protocol"), Some(&json!(2)));
+        assert_eq!(hello.get("protocol"), Some(&json!(a3_protocol::PROTOCOL)));
         assert_eq!(hello.get("answer_limit_bytes"), Some(&json!(100_000)));
         line
     }
@@ -144,6 +144,8 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
             expects: Vec::new(),
             delivers: false,
             team: false,
+            model: None,
+            branch: None
         }
     );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;

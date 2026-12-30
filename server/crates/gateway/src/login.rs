@@ -10,7 +10,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use crate::{Secret, Standing};
+use crate::{Secret, Standing, code::CodeSource};
 
 type Known = BTreeMap<Person, (Standing, u64)>;
 
@@ -25,6 +25,7 @@ pub struct Surroundings {
     pub random: Arc<dyn Fn() -> String + Send + Sync>,
     pub web: Option<PathBuf>,
     pub files: Option<String>,
+    pub code: Option<CodeSource>,
 }
 
 #[derive(Clone)]
@@ -36,6 +37,10 @@ pub(crate) struct Passes {
 impl Passes {
     pub fn new(secret: &Secret) -> Self {
         Self { key: secret.reveal().as_bytes().to_vec(), roles: Arc::default() }
+    }
+
+    pub fn git_key(&self, fingerprint: &str) -> String {
+        format!("a3g_{}", self.sign("git", fingerprint, 0))
     }
 
     pub fn issue(&self, person: &Person, now_ms: u64) -> HeaderValue {

@@ -9,9 +9,9 @@
 | 模块 | 从哪看起 |
 |---|---|
 | `src/api` | `live.ts`，听事件、取订单、断线重连。`api.ts`，每个接口 |
-| `src/model` | `order.ts`，订单放哪条泳道、显示什么字 |
-| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景。`picker.tsx`，选流水线的下拉，顶栏和下单共用 |
-| `src/pages` | `board.tsx`，看板。`detail.tsx`，订单详情。`place.tsx`，下单 |
+| `src/model` | `order.ts`，订单放哪条泳道、显示什么字。`factory.ts`，机器的说法、流水线的草稿和哪里没写对。`shelf.ts`，模型怎么分类、怎么搜 |
+| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景。`menu.tsx`，下拉。`field.tsx`，表单里的一项 |
+| `src/pages` | `board.tsx`，看板。`detail.tsx`，订单详情。`place.tsx`，下单。`machines.tsx`，机器。`pipelines.tsx`，流水线。`models.tsx`，选模型 |
 | `src/generated` | 从 Server 生成的类型，不手改 |
 | `style.css` | 颜色、字号和手机上的排法。颜色只在最上面定 |
 

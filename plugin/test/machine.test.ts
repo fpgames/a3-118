@@ -1,9 +1,9 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
-import type { RunResult, Work } from "../src/generated/protocol.ts";
+import type { Catalog, ProjectState, RunResult, Work } from "../src/generated/protocol.ts";
 import type { Delivery, Heard, Link, LinkState } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
-import { FakeCindy } from "./fake-cindy.ts";
+import { FakeCindy, entry, model, open } from "./fake-cindy.ts";
 
 const ONLINE: LinkState = { kind: "online", server: "a3-118.example.com", machine: "mac" };
 const OFFLINE: LinkState = { kind: "offline", server: "a3-118.example.com", reason: "断网" };
@@ -14,6 +14,10 @@ class FakeLink implements Link {
   readonly coming: Loose[] = [];
   readonly attached: string[] = [];
   readonly dropped: string[] = [];
+  readonly looks: string[] = [];
+  readonly shown: [string, Catalog][] = [];
+  readonly states: ProjectState[] = [];
+  repo: { url: string; name: string } | undefined;
   open: readonly string[] | undefined;
   canAttach = true;
   readonly results: [string, RunResult][] = [];
@@ -26,19 +30,34 @@ class FakeLink implements Link {
   next = (waitMs: number): Promise<Heard> => {
     this.waits.push(waitMs);
     const works = this.coming.splice(0).map((work) => ({ delivers: false, team: false, ...work }));
-    const heard = { works, dropped: this.dropped.splice(0) };
+    const heard = { works, dropped: this.dropped.splice(0), looks: this.looks.splice(0) };
     const open = this.open;
     this.open = undefined;
-    return Promise.resolve(open === undefined ? heard : { ...heard, open });
+    const repo = this.repo;
+    this.repo = undefined;
+    const place = repo === undefined ? {} : { repo };
+    return Promise.resolve({ ...heard, ...place, ...(open === undefined ? {} : { open }) });
   };
   readonly attach = (run: string, session: string): Promise<boolean> => {
     if (this.canAttach) this.attached.push(`${run} ${session}`);
     return Promise.resolve(this.canAttach);
   };
+  readonly show = (look: string, catalog: Catalog): Promise<boolean> => {
+    this.shown.push([look, catalog]);
+    return Promise.resolve(true);
+  };
+  readonly prepared = (state: ProjectState): Promise<boolean> => {
+    this.states.push(state);
+    return Promise.resolve(true);
+  };
   readonly submit = (run: string, result: RunResult): Promise<Delivery> => {
-    if (this.delivery.kind === "taken" || this.delivery.kind === "refused" || result.kind === "failed")
+    if (
+      this.delivery.kind === "taken" ||
+      this.delivery.kind === "refused" ||
+      ["failed", "unfit"].includes(result.kind)
+    )
       this.results.push([run, result]);
-    const failed = result.kind === "failed" && this.delivery.kind === "incomplete";
+    const failed = ["failed", "unfit"].includes(result.kind) && this.delivery.kind === "incomplete";
     return Promise.resolve(failed ? { kind: "taken" } : this.delivery);
   };
   readonly offer = (): Promise<never> => Promise.reject(new Error("这里用不到"));
@@ -258,7 +277,8 @@ test("要交结论的活，光回答不算，交了才忘掉", async () => {
   link.coming.push({ run: "r1", text: "做一盏灯", delivers: true });
   await steps(1);
   const text = cindy.sent.get("host-r1")?.text ?? "";
-  for (const part of ["deliver", "run 填 r1", "untested", "get_files"]) expect(text).toContain(part);
+  for (const part of ["deliver", "run 填 r1", "untested", "get_files", "save_dir", "不算改了仓库"])
+    expect(text).toContain(part);
   expect(link.attached).toEqual(["r1 s-1"]);
   cindy.finish("r1", "开了协同，正在等它");
   await steps(3);
@@ -314,7 +334,7 @@ test("已经交了结论的，不打断它收尾", async () => {
   await steps(1);
   link.next = () => {
     machine.settled("r1");
-    return Promise.resolve({ works: [], dropped: [], open: [] });
+    return Promise.resolve({ works: [], dropped: [], looks: [], open: [] });
   };
   await steps(1);
   expect(await cindy.getRun("host-r1")).toEqual({ kind: "working" });
@@ -351,4 +371,238 @@ test("没告诉工厂是哪个会话之前，不开始说话", async () => {
   await steps(1);
   expect(cindy.sent.size).toBe(1);
   expect(cindy.sessions.size).toBe(1);
+});
+
+test("新会话用指定的模型开，接着做时换成这一步的模型", async () => {
+  cindy.shelves.set(undefined, open([entry(), entry({ id: "coast-2", name: "Coast 2" })]));
+  link.coming.push({ run: "r1", text: "做", delivers: true, model: model() });
+  await steps(1);
+  expect(cindy.runtimes.get("s-1")).toMatchObject({ engine: "codex", model: "coast-3" });
+  expect(await machine.inspect("r1", "s-1")).toEqual({ ok: true, used: "Coast 3" });
+  link.dropped.push("r1");
+  link.coming.push({
+    run: "r2",
+    text: "查",
+    session: "s-1",
+    delivers: true,
+    model: model({ model: "coast-2" }),
+  });
+  await steps(1);
+  expect(cindy.sent.get("host-r2")).toMatchObject({ session: "s-1", revision: 2 });
+  expect(cindy.runtimes.get("s-1")?.model).toBe("coast-2");
+  link.dropped.push("r2");
+  link.coming.push({ run: "r3", text: "没选模型", session: "s-1", delivers: true });
+  await steps(1);
+  expect(cindy.runtimes.get("s-1")?.model).toBe("coast-2");
+  expect(await machine.inspect("r3", "s-1")).toEqual({ ok: true, used: "Coast 2" });
+});
+
+test("机器上没有指定的模型，就说清楚原因退回去，不开会话也不换别的", async () => {
+  const [shared, group] = [
+    { device: "share:1", source: "小林分享" },
+    { group: "g-1", source: "省着用" },
+  ];
+  cindy.shelves.set(undefined, open([entry({ speeds: ["on"] })], { groups: [{ id: "g-2", name: "别的" }] }));
+  const cases = [
+    [model({ model: "coast-9" }), "「Coast」里没有这个模型"],
+    [model({ engine: "pi" }), "「Coast」里没有这个模型"],
+    [model({ effort: "max" }), "它不支持「max」这一档"],
+    [model({ fast: "ultra" }), "它不支持 Fast"],
+    [model(shared), "看不到「小林分享」：不在线"],
+    [model(group), "没有这条智能路由"],
+  ] as const;
+  for (const [index, [wanted]] of cases.entries())
+    link.coming.push({ run: `r${index}`, text: "做", delivers: true, model: wanted });
+  await steps(1);
+  expect(link.results).toEqual(cases.map(([, reason], index) => [`r${index}`, { kind: "unfit", reason }]));
+  expect([cindy.sessions.size, cindy.sent.size]).toEqual([0, 0]);
+  cindy.troubles.push(new CindyError("ROUTE_UNAVAILABLE", "开会话失败：来源不可用", false));
+  link.coming.push({ run: "r9", text: "做", delivers: true, model: model({ fast: "on" }) });
+  await steps(1);
+  expect(link.results.at(-1)).toEqual(["r9", { kind: "unfit", reason: "开会话失败：来源不可用" }]);
+});
+
+test("协同会话用错了模型就不收，用对了才记下来", async () => {
+  cindy.shelves.set("share:1", open([entry()]));
+  const wanted = model({ device: "share:1" });
+  link.coming.push({ run: "r1", text: "查", delivers: true, team: true, model: wanted });
+  await steps(1);
+  expect(cindy.runtimes.has("s-1")).toBe(false);
+  expect(await machine.inspect("r1", "w-1")).toMatchObject({ ok: false });
+  const worker = (used: string) => ({
+    session: "w-1",
+    runtime: { engine: "codex", provider: "coast", model: used } as const,
+    broken: false,
+  });
+  cindy.team = [worker("coast-2")];
+  const refused = await machine.inspect("r1", "w-1");
+  expect(refused).toMatchObject({ ok: false });
+  expect(JSON.stringify(refused)).toContain("指定用「Coast 3」，你用的是「coast-2」");
+  cindy.team = [worker("coast-3")];
+  expect(await machine.inspect("r1", "w-1")).toEqual({ ok: true, used: "Coast 3" });
+  expect(await machine.inspect("r1", "s-1")).toEqual({ ok: true, used: "usual" });
+  cindy.troubles.push(new CindyError("HOST_NOT_READY", "正在启动", true));
+  expect(await machine.inspect("r1", "w-1")).toMatchObject({ ok: false });
+  expect(await machine.inspect("别的活", "w-1")).toEqual({ ok: true });
+});
+
+test("协同会话都出错停下了，一分钟后就交回去，不干等", async () => {
+  link.coming.push({ run: "r1", text: "查", delivers: true, team: true });
+  await steps(1);
+  cindy.finish("r1", "已转交");
+  const runtime = { engine: "pi", provider: "team", model: "usual" } as const;
+  cindy.team = [{ session: "w-1", runtime, broken: true }];
+  await steps(1);
+  now = 59_000;
+  await steps(1);
+  expect(link.results).toEqual([]);
+  now = 60_000;
+  cindy.team = [...cindy.team, { session: "w-2", runtime, broken: false }];
+  await steps(1);
+  expect(link.results).toEqual([]);
+  cindy.team = cindy.team.slice(0, 1);
+  await steps(1);
+  expect(link.results).toMatchObject([["r1", { kind: "failed", session: "s-1" }]]);
+});
+
+test("工厂要看模型，就把这台、别的电脑和别人分享的都交上去", async () => {
+  const locations = [
+    { device: "device-1", name: "画室" },
+    { device: "device-2", name: "客厅" },
+    { device: "share:1", name: "小林分享" },
+  ];
+  cindy.shelves.set(undefined, open([entry({ effortNames: { low: "省" } })], { locations }));
+  cindy.shelves.set("device-1", open([]));
+  cindy.shelves.set("share:1", open([entry({ engine: "acp", engineName: "Boat", speeds: ["on"] })]));
+  const favorite = { provider: "coast", model: "coast-3", engine: "codex", fast: "off" } as const;
+  cindy.liked = { favorites: [favorite, { ...favorite, model: "早没了" }], recents: [favorite] };
+  link.looks.push("look-1");
+  await steps(1);
+  await expect.poll(() => link.shown.length).toBe(1);
+  const [look, catalog] = link.shown[0] ?? [];
+  expect(look).toBe("look-1");
+  expect(
+    catalog?.places.map(({ kind, name, problem, models }) => [kind, name, problem, models.length]),
+  ).toEqual([
+    ["own", "这台电脑", undefined, 1],
+    ["computer", "画室", undefined, 0],
+    ["computer", "客厅", "不在线", 0],
+    ["share", "小林分享", undefined, 1],
+  ]);
+  expect(catalog?.places[0]?.models[0]).toMatchObject({
+    engine_name: "Codex",
+    efforts: [
+      { id: "low", name: "省" },
+      { id: "high", name: "high" },
+    ],
+  });
+  expect(catalog?.places[3]?.models[0]).toMatchObject({ engine_name: "Boat", speeds: ["on"] });
+  expect([catalog?.favorites, catalog?.recents]).toEqual([[favorite], [favorite]]);
+});
+
+test("模型太多时只去掉说明和藏起来的，不会发不出去", async () => {
+  const many = Array.from({ length: 1_500 }, (_, index) =>
+    entry({ id: `m-${index}`, about: "说明".repeat(30), shown: index < 600 }),
+  );
+  cindy.shelves.set(undefined, open(many));
+  link.looks.push("look-1");
+  await steps(1);
+  await expect.poll(() => link.shown.length).toBe(1);
+  const catalog = link.shown[0]?.[1];
+  expect(catalog?.places[0]?.models).toHaveLength(600);
+  expect(new TextEncoder().encode(JSON.stringify(catalog)).length).toBeLessThan(256 * 1024);
+});
+
+const REPO = { url: "https://a3-118.example.com/git/k1/game.git", name: "game" };
+const breathe = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+test("连上以后自己拉项目，好了才说好了，重开不重复拉", async () => {
+  link.repo = REPO;
+  await steps(1);
+  expect(link.states).toEqual([{ kind: "preparing" }]);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  expect(cindy.saved).toEqual({ runs: {}, home: { url: REPO.url, project: "/projects/game-factory-1" } });
+  link.coming.push({ run: "r1", text: "做", delivers: true, branch: "a3-118/12" });
+  await steps(1);
+  expect(cindy.places.get("s-1")).toEqual({ project: "/projects/game-factory-1", branch: "a3-118/12" });
+  expect(cindy.saved).toMatchObject({ home: { url: REPO.url } });
+  link.repo = REPO;
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  restart();
+  link.repo = REPO;
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  expect(cindy.cloned).toEqual([REPO.url]);
+});
+
+test("拉不下来就说清楚，隔一会儿再试，越隔越久", async () => {
+  const offline = new CindyError("REFUSED", "拉项目失败：连不上", true);
+  cindy.cloneTroubles.push(offline, offline);
+  link.repo = REPO;
+  const waits = [0, 5_000, 10_000];
+  for (const wait of waits.slice(0, 2)) {
+    now += wait;
+    await steps(1);
+    await breathe();
+    await steps(1);
+    expect(link.states.at(-1)).toEqual({ kind: "broken", reason: "拉项目失败：连不上" });
+    now += 4_999 * (wait === 0 ? 1 : 2);
+    await steps(1);
+    await breathe();
+    await steps(1);
+    now -= 4_999 * (wait === 0 ? 1 : 2);
+  }
+  expect(cindy.cloned).toEqual([]);
+  now += 10_000;
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+});
+
+test("换了接入码就换一份项目，旧的从侧边栏移走；项目被删了就重新拉", async () => {
+  const settle = async (): Promise<void> => {
+    await steps(1);
+    await breathe();
+    await steps(1);
+  };
+  link.repo = REPO;
+  await settle();
+  const fresh = { ...REPO, url: REPO.url.replace("k1", "k2") };
+  link.repo = fresh;
+  await settle();
+  expect([...cindy.projects.values()]).toEqual([fresh.url]);
+  expect(cindy.saved).toMatchObject({ home: { url: fresh.url } });
+  cindy.projects.clear();
+  restart();
+  link.repo = fresh;
+  await settle();
+  expect(cindy.cloned).toEqual([REPO.url, fresh.url, fresh.url]);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+});
+
+test("停在确认框上两分钟，就停下来说清楚；点掉了就接着等", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  const later = async (ms: number): Promise<void> => {
+    now += ms;
+    await steps(1);
+  };
+  cindy.held = true;
+  await later(20_000);
+  await later(60_000);
+  cindy.held = false;
+  await later(60_000);
+  cindy.held = true;
+  await later(20_000);
+  await later(119_000);
+  expect(link.results).toEqual([]);
+  await later(20_000);
+  expect(link.results).toMatchObject([["r1", { kind: "failed", session: "s-1" }]]);
+  expect(JSON.stringify(link.results)).toContain("等人点确认");
 });

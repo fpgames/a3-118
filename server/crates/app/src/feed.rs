@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use a3_core::{Entry, News, OrderId};
+use a3_gateway::Told;
 use tokio::sync::broadcast;
 
 const KEPT: usize = 5_000;
@@ -9,7 +10,7 @@ const BEHIND: usize = 1_024;
 pub(crate) struct Feed {
     entries: VecDeque<Entry>,
     last: u64,
-    telling: broadcast::Sender<Entry>,
+    telling: broadcast::Sender<Told>,
 }
 
 impl Feed {
@@ -30,14 +31,20 @@ impl Feed {
         for entry in entries {
             self.entries.push_back(entry.clone());
             if self.telling.receiver_count() > 0 {
-                drop(self.telling.send(entry));
+                drop(self.telling.send(Told::News(entry)));
             }
         }
         let extra = self.entries.len().saturating_sub(KEPT);
         self.entries.drain(..extra);
     }
 
-    pub fn follow(&self, after: Option<u64>) -> (Option<Vec<Entry>>, broadcast::Receiver<Entry>) {
+    pub fn changed(&self) {
+        if self.telling.receiver_count() > 0 {
+            drop(self.telling.send(Told::Changed));
+        }
+    }
+
+    pub fn follow(&self, after: Option<u64>) -> (Option<Vec<Entry>>, broadcast::Receiver<Told>) {
         let coming = self.telling.subscribe();
         let Some(after) = after else { return (Some(Vec::new()), coming) };
         let oldest = self.entries.front().map_or(self.last + 1, |entry| entry.seq);

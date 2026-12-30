@@ -196,7 +196,7 @@ function Work({ order, step }: { readonly order: OrderView; readonly step: strin
 }
 
 function Handed({ attempt }: { readonly attempt: AttemptView }) {
-  const { checks = [], files = [], note, run } = attempt;
+  const { checks = [], files = [], note, run, used } = attempt;
   const seen = files.filter((file) => file.kind === "image" || file.kind === "video");
   const rest = files.filter((file) => !seen.includes(file));
   const [chosen, setChosen] = useState(seen[0]?.number);
@@ -208,6 +208,7 @@ function Handed({ attempt }: { readonly attempt: AttemptView }) {
   return (
     <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
+      {typeof used === "string" && <p class="hint">用的模型：{used}</p>}
       <div>
         {compared && (
           <div class="gallery">

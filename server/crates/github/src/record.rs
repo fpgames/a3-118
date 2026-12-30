@@ -57,6 +57,8 @@ pub(crate) struct AttemptRecord {
     at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<FileRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    used: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +148,7 @@ impl AttemptRecord {
             checks: checks.collect(),
             at_ms: attempt.at_ms,
             files: files.map(|file| FileRecord { number: file.number, offer: file.offer.clone() }).collect(),
+            used: attempt.used.clone(),
         }
     }
 
@@ -167,6 +170,7 @@ impl AttemptRecord {
             checks: checks.map(|CheckRecord { what, verdict, note }| Check { what, verdict, note }).collect(),
             files: files.map(|FileRecord { number, offer }| File { number, offer, stored: true }).collect(),
             at_ms: self.at_ms,
+            used: self.used,
         })
     }
 }

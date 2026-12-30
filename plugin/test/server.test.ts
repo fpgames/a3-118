@@ -13,7 +13,18 @@ import { createMachine } from "../src/roles/machine.ts";
 import { FakeCindy } from "./fake-cindy.ts";
 
 const use = (link: Link, tool: string, args: unknown) =>
-  useTool({ link, session: "s-1", settled: () => undefined, alive: () => undefined }, tool, args);
+  useTool(
+    {
+      link,
+      session: "s-1",
+      save: () => Promise.reject(new Error("用不到")),
+      inspect: () => Promise.resolve({ ok: true }),
+      settled: () => undefined,
+      alive: () => undefined,
+    },
+    tool,
+    args,
+  );
 
 const PROGRAM = `server/target/debug/a3-118${process.platform === "win32" ? ".exe" : ""}`;
 const [ADMIN, MAC] = ["a".repeat(40), "m".repeat(40)];
@@ -141,6 +152,7 @@ function plug(cindy: FakeCindy, token = MAC) {
   const states: LinkState[] = [];
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.min(ms, 20)));
   const link = createLink({
+    version: "0.5.0",
     cindy: network(token),
     nowMs: () => Date.now(),
     sleep,
@@ -195,7 +207,7 @@ test.skipIf(NOT_BUILT)("口令不对，连不上也派不了活", { timeout: 30_
   await start();
   const { states, until } = plug(new FakeCindy(), "x".repeat(40));
   await until(() => states.at(-1)?.kind === "offline");
-  expect(states.at(-1)).toMatchObject({ reason: "口令不对" });
+  expect(states.at(-1)).toMatchObject({ reason: "接入码不对，或者这台机器已经被移除了" });
 });
 
 test.skipIf(NOT_BUILT)("会话做出文件，直接传到存储，少一样会催", { timeout: 30_000 }, async () => {

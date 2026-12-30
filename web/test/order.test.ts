@@ -20,7 +20,7 @@ import {
 } from "../src/model/order.ts";
 import { PIPELINE, attempt, order } from "./orders.ts";
 
-const working = { kind: "working", run: "run-1", since_ms: 0 } as const;
+const working = { kind: "working", run: "run-1", machine: "mac-7", since_ms: 0 } as const;
 const stopped = { kind: "stopped", reason: "缺一把钥匙" } as const;
 
 function where(one: OrderView): readonly string[] {

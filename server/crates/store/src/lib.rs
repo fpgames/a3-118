@@ -1,13 +1,16 @@
-use std::{fmt, time::Duration};
+use std::{collections::BTreeMap, fmt, time::Duration};
 
-use a3_core::{Entry, Order, OrderId, OrderKey, Placing, Run};
+use a3_core::{
+    Entry, Kept, Machine, MachineId, Model, Order, OrderId, OrderKey, PipelineId, Placing, Run, StepId,
+    StepKey,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, Postgres, Transaction, migrate::Migrator};
 use tokio::time::sleep;
 use tracing::{error, warn};
 
-static MIGRATIONS: Migrator = sqlx::migrate!();
+static MIGRATIONS: Migrator = Migrator { ignore_missing: true, ..sqlx::migrate!() };
 
 const LOCK: i64 = 3118;
 const RUNS_LOADED: i64 = 2_000;
@@ -38,9 +41,8 @@ impl From<sqlx::migrate::MigrateError> for StoreError {
 
 #[derive(Debug, Default)]
 pub struct Saved {
-    pub orders: Vec<Order>,
-    pub placing: Vec<Placing>,
-    pub runs: Vec<Run>,
+    pub kept: Kept,
+    pub keys: BTreeMap<MachineId, String>,
     pub last_seq: u64,
 }
 
@@ -49,12 +51,19 @@ pub struct Batch<'a> {
     pub orders: Vec<&'a Order>,
     pub placing: Vec<(&'a OrderKey, Option<&'a Placing>)>,
     pub runs: Vec<&'a Run>,
+    pub machines: Vec<(&'a MachineId, Option<&'a Machine>)>,
+    pub models: Vec<(&'a StepKey, Option<&'a Model>)>,
     pub entries: &'a [Entry],
 }
 
 impl Batch<'_> {
     pub fn is_empty(&self) -> bool {
-        self.orders.is_empty() && self.placing.is_empty() && self.runs.is_empty() && self.entries.is_empty()
+        self.orders.is_empty()
+            && self.placing.is_empty()
+            && self.runs.is_empty()
+            && self.machines.is_empty()
+            && self.models.is_empty()
+            && self.entries.is_empty()
     }
 }
 
@@ -93,9 +102,26 @@ impl Store {
             RUNS_LOADED
         );
         let runs = understood(runs.fetch_all(&mut *connection).await?, "执行");
+        let rows = sqlx::query!(
+            r#"SELECT id, key_hash AS "key_hash!", body AS "body!" FROM machines
+               WHERE key_hash IS NOT NULL AND body IS NOT NULL ORDER BY id"#
+        );
+        let (mut machines, mut keys) = (Vec::new(), BTreeMap::new());
+        for row in rows.fetch_all(&mut *connection).await? {
+            for machine in understood::<Machine>(vec![row.body], "机器") {
+                keys.insert(machine.id.clone(), row.key_hash.clone());
+                machines.push(machine);
+            }
+        }
+        let rows = sqlx::query!("SELECT pipeline, step, body FROM models").fetch_all(&mut *connection);
+        let models = rows.await?.into_iter().filter_map(|row| {
+            let key = (PipelineId::parse(&row.pipeline).ok()?, StepId::parse(&row.step).ok()?);
+            Some((key, understood(vec![row.body], "选好的模型").pop()?))
+        });
+        let kept = Kept { orders, placing, runs, machines, models: models.collect() };
         let last = sqlx::query_scalar!(r#"SELECT COALESCE(MAX(seq), 0) AS "last!" FROM events"#);
         let last_seq = positive(last.fetch_one(&mut *connection).await?);
-        Ok(Saved { orders, placing, runs, last_seq })
+        Ok(Saved { kept, keys, last_seq })
     }
 
     pub async fn save(&mut self, batch: &Batch<'_>) -> Result<(), StoreError> {
@@ -114,6 +140,28 @@ impl Store {
                 Err(problem) => return Err(problem.into()),
             }
         }
+    }
+
+    pub async fn adopt(&mut self, known: &[(MachineId, String)]) -> Result<(), StoreError> {
+        for (id, key) in known {
+            let body = json(&Machine::new(id.clone()));
+            sqlx::query!(
+                "INSERT INTO machines (id, key_hash, body) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                id.as_str(),
+                key,
+                body
+            )
+            .execute(&mut self.connection)
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn give_key(&mut self, id: &MachineId, key: &str) -> Result<(), StoreError> {
+        sqlx::query!("UPDATE machines SET key_hash = $2 WHERE id = $1", id.as_str(), key)
+            .execute(&mut self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn entries(&mut self, order: OrderId) -> Result<Vec<Entry>, StoreError> {
@@ -171,6 +219,12 @@ async fn write(connection: &mut PgConnection, batch: &Batch<'_>) -> Result<(), s
     for run in closed.into_iter().chain(open) {
         write_run(&mut transaction, run).await?;
     }
+    for (id, machine) in &batch.machines {
+        write_machine(&mut transaction, id, *machine).await?;
+    }
+    for ((pipeline, step), model) in &batch.models {
+        write_model(&mut transaction, pipeline, step, *model).await?;
+    }
     for Entry { seq, news } in batch.entries {
         let (order, at_ms) = (number(news.order), signed(news.at_ms));
         sqlx::query!(
@@ -219,6 +273,44 @@ async fn write_run(transaction: &mut Transaction<'_, Postgres>, run: &Run) -> Re
     .execute(&mut **transaction)
     .await
     .map(|_| ())
+}
+
+async fn write_machine(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: &MachineId,
+    machine: Option<&Machine>,
+) -> Result<(), sqlx::Error> {
+    let written = match machine {
+        Some(machine) => sqlx::query!(
+            "INSERT INTO machines (id, body) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET body = $2",
+            id.as_str(),
+            json(machine)
+        ),
+        None => {
+            sqlx::query!("UPDATE machines SET key_hash = NULL, body = NULL WHERE id = $1", id.as_str())
+        }
+    };
+    written.execute(&mut **transaction).await.map(|_| ())
+}
+
+async fn write_model(
+    transaction: &mut Transaction<'_, Postgres>,
+    pipeline: &PipelineId,
+    step: &StepId,
+    model: Option<&Model>,
+) -> Result<(), sqlx::Error> {
+    let (pipeline, step) = (pipeline.as_str(), step.as_str());
+    let written = match model {
+        Some(model) => sqlx::query!(
+            "INSERT INTO models (pipeline, step, body) VALUES ($1, $2, $3)
+             ON CONFLICT (pipeline, step) DO UPDATE SET body = $3",
+            pipeline,
+            step,
+            json(model)
+        ),
+        None => sqlx::query!("DELETE FROM models WHERE pipeline = $1 AND step = $2", pipeline, step),
+    };
+    written.execute(&mut **transaction).await.map(|_| ())
 }
 
 fn is_passing(error: &sqlx::Error) -> bool {

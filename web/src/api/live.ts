@@ -8,6 +8,7 @@ export interface Inside {
   readonly orders: ReadonlyMap<number, OrderView>;
   readonly live: boolean;
   readonly heard: number;
+  readonly round: number;
 }
 
 export type View = { readonly kind: "loading" } | { readonly kind: "outside" } | Inside;
@@ -102,9 +103,9 @@ export function createLive({ api, listen, after }: LiveNeeds): Live {
       cancel = after(RETRY_MS, () => void reload());
       return;
     }
-    const [live, heard] = view.kind === "inside" ? [view.live, view.heard] : [true, 0];
+    const [live, heard, round] = view.kind === "inside" ? [view.live, view.heard, view.round] : [true, 0, 0];
     const known = new Map(orders.value.map((order) => [order.number, order]));
-    show({ kind: "inside", me: me.value, shop: shop.value, orders: known, live, heard });
+    show({ kind: "inside", me: me.value, shop: shop.value, orders: known, live, heard, round: round + 1 });
     lookLater(shop.value);
     if (loading === changed) loading = undefined;
     stale = stale.union(changed);

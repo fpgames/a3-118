@@ -18,7 +18,17 @@
 | 操作一张订单：满意、退回、重试、暂停、继续、撤销 | `POST /v1/orders/{id}/commands` |
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
-| 每台机器在不在线 | `GET /v1/machines` |
+| 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
+| 加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
+| 改机器的设置、移除 | `PUT`、`DELETE /v1/machines/{name}` |
+| 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
+| 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
+| 给一步选模型 | `PUT /v1/workshop/models` |
+| 存一条流水线、删一条，都是开一个 PR | `POST /v1/workshop/pipelines`、`DELETE /v1/workshop/pipelines/{id}` |
+| 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |
+| 仓库里有哪些 Skill、看一个的全文 | `GET /v1/workshop/skills`、`GET /v1/workshop/skills/{name}` |
+
+除了看机器和流水线，后面这些只有仓库的管理员能用，别人会收到 `admin_only`。
 
 浏览器登录后带着签名的 Cookie。命令行和自己写的程序带上管理口令，写成 `Authorization: Bearer 口令`。
 
@@ -26,7 +36,10 @@
 
 | 想做的事 | 接口 |
 |---|---|
-| 等派给自己的活 | `GET /v1/work` |
+| 等派给自己的活，报上插件的版本 | `GET /v1/work` |
+| 拉项目的代码，地址在报到时给，只能拉 | `/git/…` |
+| 说一声项目准备得怎样 | `POST /v1/project` |
+| 工厂问有哪些模型，交回去 | `POST /v1/looks/{id}` |
 | 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
 | 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
@@ -56,7 +69,7 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 | `finished` `merged` `cancelled` | 做完、合并、撤销 |
 
 - 重连时带上最后一个编号，写在 `Last-Event-ID` 或 `?after=` 里，漏掉的会补发。
-- 收到 `reset`，说明中间缺得太多，或者 Server 的数据重来过。把订单全部重新取一遍。
+- 收到 `reset`，说明中间缺得太多，或者机器、模型、流水线变了。把手上的全部重新取一遍。
 - 不认识的 `kind` 跳过就行，以后会加新的。
 
 ## 规矩

@@ -125,6 +125,10 @@ impl Api {
         read(accepted(self.request(method, &self.at(path)).json(body).send().await?).await?).await
     }
 
+    pub async fn remove(&self, path: &str) -> Result<(), GitHubError> {
+        accepted(self.request(Method::DELETE, &self.at(path)).send().await?).await.map(|_| ())
+    }
+
     pub async fn mutate(&self, query: &str, variables: Value) -> Result<Value, GitHubError> {
         let root = self.base.strip_suffix("/v3").unwrap_or(&self.base);
         let request = self.request(Method::POST, &format!("{root}/graphql"));

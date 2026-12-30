@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
-    FILES_PER_RUN, File, FileKind, FileName, Found, MachineId, MainSession, NOTE_LIMIT, News, ORDER_LIMIT,
-    Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, RUN_LIMIT, RunId, SLOTS, SessionId, Spec,
-    Stage, StepId, StepKind, TEXT_LIMIT, Verdict, Write, orders::Orders,
+    FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
+    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, Person, PipelineId, Placing, Project, RUN_LIMIT, RunId,
+    SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -20,6 +20,7 @@ pub enum Outcome {
     Answered { session: SessionId, answer: String },
     Delivered(Delivery),
     Failed { session: Option<SessionId>, reason: String },
+    Unfit { reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +45,8 @@ pub struct Run {
     pub files: Vec<File>,
     pub asked_at_ms: u64,
     pub state: RunState,
+    #[serde(default)]
+    pub model: Option<Model>,
 }
 
 impl RunState {
@@ -77,7 +80,11 @@ pub struct Work {
     pub expects: BTreeSet<FileKind>,
     pub delivers: bool,
     pub team: bool,
+    pub model: Option<Model>,
+    pub order: Option<OrderId>,
 }
+
+pub type StepKey = (PipelineId, StepId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
@@ -89,7 +96,7 @@ pub struct Ask {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Connected { machine: MachineId },
+    Connected { machine: MachineId, version: Option<String> },
     Disconnected { machine: MachineId },
     Ticked,
     Asked { run: RunId, ask: Ask },
@@ -108,6 +115,11 @@ pub enum Event {
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
+    Prepared { machine: MachineId, project: Project },
+    Joined { machine: MachineId },
+    Tuned { machine: MachineId, tuning: Tuning },
+    Left { machine: MachineId },
+    Chosen { step: StepKey, model: Option<Model> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,12 +142,24 @@ pub struct Changes {
     pub placing: BTreeSet<OrderKey>,
     pub runs: BTreeSet<RunId>,
     pub news: Vec<News>,
+    pub machines: BTreeSet<MachineId>,
+    pub models: BTreeSet<StepKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error("没有这台机器：{0}")]
     UnknownMachine(MachineId),
+    #[error("已经有一台叫 {0} 的机器了")]
+    RepeatedMachine(MachineId),
+    #[error("机器名 {0} 太常见，正常的内容也会被拦下。改成带数字或连字符的，比如 {0}-7")]
+    PlainMachine(MachineId),
+    #[error("{0} 手上还有 {1} 张在做，先暂停接活，等它做完再移除")]
+    StillWorking(MachineId, usize),
+    #[error("机器的设置不对：同时做 1 到 20 张，至少接一条流水线")]
+    BadTuning,
+    #[error("模型没选对，重新选一次")]
+    BadModel,
     #[error("没有这个执行编号：{0}")]
     UnknownRun(RunId),
     #[error("执行编号重复：{0}")]
@@ -202,7 +226,9 @@ type Change = Result<(Receipt, Vec<Action>), Refusal>;
 
 #[derive(Debug)]
 pub struct Factory {
-    machines: BTreeSet<MachineId>,
+    machines: BTreeMap<MachineId, Machine>,
+    models: BTreeMap<StepKey, Model>,
+    projects: Option<BTreeMap<MachineId, Project>>,
     online: BTreeSet<MachineId>,
     away_since: BTreeMap<MachineId, u64>,
     config: Option<Result<Config, String>>,
@@ -211,12 +237,25 @@ pub struct Factory {
     sequence: Vec<RunId>,
     orders: Orders,
     touched: BTreeSet<RunId>,
+    retuned: BTreeSet<MachineId>,
+    rechosen: BTreeSet<StepKey>,
+}
+
+#[derive(Debug, Default)]
+pub struct Kept {
+    pub orders: Vec<Order>,
+    pub placing: Vec<Placing>,
+    pub runs: Vec<Run>,
+    pub machines: Vec<Machine>,
+    pub models: Vec<(StepKey, Model)>,
 }
 
 impl Factory {
     pub fn new(machines: impl IntoIterator<Item = MachineId>) -> Self {
         Self {
-            machines: machines.into_iter().collect(),
+            machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
+            models: BTreeMap::new(),
+            projects: None,
             online: BTreeSet::new(),
             away_since: BTreeMap::new(),
             config: None,
@@ -225,19 +264,32 @@ impl Factory {
             sequence: Vec::new(),
             orders: Orders::default(),
             touched: BTreeSet::new(),
+            retuned: BTreeSet::new(),
+            rechosen: BTreeSet::new(),
         }
     }
 
-    pub fn restore(
-        &mut self,
-        orders: Vec<Order>,
-        placing: Vec<Placing>,
-        runs: Vec<Run>,
-        now_ms: u64,
-    ) -> Vec<Action> {
+    pub fn needs_the_project(&mut self) {
+        self.projects = Some(BTreeMap::new());
+    }
+
+    pub fn project(&self, machine: &MachineId) -> Option<&Project> {
+        self.projects.as_ref()?.get(machine)
+    }
+
+    fn is_ready(&self, machine: &MachineId) -> bool {
+        self.projects.is_none() || self.project(machine) == Some(&Project::Ready)
+    }
+
+    pub fn restore(&mut self, kept: Kept, now_ms: u64) -> Vec<Action> {
+        let Kept { orders, placing, runs, machines, models } = kept;
         self.sequence = runs.iter().map(|run| run.id.clone()).collect();
         self.runs = runs.into_iter().map(|run| (run.id.clone(), run)).collect();
-        self.away_since = self.machines.iter().map(|machine| (machine.clone(), now_ms)).collect();
+        let known: BTreeSet<_> = machines.iter().map(|machine| machine.id.clone()).collect();
+        self.retuned = self.machines.keys().filter(|id| !known.contains(*id)).cloned().collect();
+        self.machines.extend(machines.into_iter().map(|machine| (machine.id.clone(), machine)));
+        self.models = models.into_iter().collect();
+        self.away_since = self.machines.keys().map(|machine| (machine.clone(), now_ms)).collect();
         self.orders.restore(orders, placing)
     }
 
@@ -265,6 +317,10 @@ impl Factory {
         self.config.as_ref()
     }
 
+    pub fn commit(&self) -> Option<&str> {
+        self.commit.as_deref()
+    }
+
     pub fn file(&self, run: &RunId, number: u32) -> Option<&File> {
         let current = self.runs.get(run).into_iter().flat_map(|run| &run.files);
         let recorded = self.orders().flat_map(|order| &order.attempts).filter(|attempt| attempt.run == *run);
@@ -288,14 +344,31 @@ impl Factory {
         Ok(files.collect())
     }
 
-    pub fn machines(&self) -> impl Iterator<Item = (&MachineId, bool)> {
-        self.machines.iter().map(|machine| (machine, self.online.contains(machine)))
+    pub fn machines(&self) -> impl Iterator<Item = (&Machine, bool)> {
+        self.machines.values().map(|machine| (machine, self.online.contains(&machine.id)))
+    }
+
+    pub fn machine(&self, id: &MachineId) -> Option<&Machine> {
+        self.machines.get(id)
+    }
+
+    pub fn models(&self) -> &BTreeMap<StepKey, Model> {
+        &self.models
     }
 
     pub fn take_changes(&mut self) -> Changes {
         let touched = self.orders.take_touched();
         let runs = std::mem::take(&mut self.touched);
-        Changes { orders: touched.orders, placing: touched.placing, runs, news: touched.news }
+        let machines = std::mem::take(&mut self.retuned);
+        let models = std::mem::take(&mut self.rechosen);
+        Changes {
+            orders: touched.orders,
+            placing: touched.placing,
+            runs,
+            news: touched.news,
+            machines,
+            models,
+        }
     }
 
     pub fn apply(&mut self, event: Event, now_ms: u64) -> Change {
@@ -308,10 +381,17 @@ impl Factory {
 
     fn change(&mut self, event: Event, now_ms: u64) -> Change {
         match event {
-            Event::Connected { machine } => self.connect(machine),
+            Event::Connected { machine, version } => self.connect(machine, version),
             Event::Disconnected { machine } => {
                 self.online.remove(&machine);
-                self.away_since.insert(machine, now_ms);
+                if let Some(projects) = &mut self.projects {
+                    projects.remove(&machine);
+                }
+                if let Some(known) = self.machines.get_mut(&machine) {
+                    known.seen_at_ms = Some(now_ms);
+                    self.retuned.insert(machine.clone());
+                    self.away_since.insert(machine, now_ms);
+                }
                 Ok(done())
             }
             Event::Ticked => {
@@ -341,12 +421,92 @@ impl Factory {
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
             Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
+            Event::Prepared { machine, project } => {
+                if !self.machines.contains_key(&machine) {
+                    return Err(Refusal::UnknownMachine(machine));
+                }
+                if let Some(projects) = &mut self.projects {
+                    projects.insert(machine.clone(), project);
+                    self.retuned.insert(machine);
+                }
+                Ok(done())
+            }
+            Event::Joined { machine } => self.join(machine, now_ms),
+            Event::Tuned { machine, tuning } => self.tune(machine, tuning),
+            Event::Left { machine } => self.leave(machine),
+            Event::Chosen { step, model } => self.choose(step, model),
         }
     }
 
-    fn connect(&mut self, machine: MachineId) -> Change {
-        if !self.machines.contains(&machine) {
+    fn join(&mut self, machine: MachineId, now_ms: u64) -> Change {
+        if self.machines.contains_key(&machine) {
+            return Err(Refusal::RepeatedMachine(machine));
+        }
+        if machine.as_str().bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            return Err(Refusal::PlainMachine(machine));
+        }
+        self.retuned.insert(machine.clone());
+        self.away_since.insert(machine.clone(), now_ms);
+        self.machines.insert(machine.clone(), Machine::new(machine));
+        Ok(done())
+    }
+
+    fn tune(&mut self, machine: MachineId, tuning: Tuning) -> Change {
+        if !tuning.is_sound() {
+            return Err(Refusal::BadTuning);
+        }
+        let Some(known) = self.machines.get_mut(&machine) else {
             return Err(Refusal::UnknownMachine(machine));
+        };
+        known.tuning = tuning;
+        self.retuned.insert(machine);
+        Ok(done())
+    }
+
+    fn leave(&mut self, machine: MachineId) -> Change {
+        if !self.machines.contains_key(&machine) {
+            return Err(Refusal::UnknownMachine(machine));
+        }
+        let busy = self.runs.values().filter(|run| run.machine == machine && run.state.is_open()).count();
+        if busy > 0 {
+            return Err(Refusal::StillWorking(machine, busy));
+        }
+        self.machines.remove(&machine);
+        self.online.remove(&machine);
+        self.away_since.remove(&machine);
+        self.orders.lost_machine(&machine);
+        self.retuned.insert(machine);
+        Ok(done())
+    }
+
+    fn choose(&mut self, step: StepKey, model: Option<Model>) -> Change {
+        if model.as_ref().is_some_and(|model| !model.is_sound()) {
+            return Err(Refusal::BadModel);
+        }
+        if self.models.get(&step) == model.as_ref() {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        }
+        self.rechosen.insert(step.clone());
+        match model {
+            Some(model) => self.models.insert(step, model),
+            None => self.models.remove(&step),
+        };
+        Ok(done())
+    }
+
+    fn model_for(&self, machine: &MachineId, pipeline: &PipelineId, step: &StepId) -> Option<Model> {
+        let chosen = self.models.get(&(pipeline.clone(), step.clone()));
+        let usual = || self.machines.get(machine).and_then(|machine| machine.tuning.model.as_ref());
+        chosen.or_else(usual).cloned()
+    }
+
+    fn connect(&mut self, machine: MachineId, version: Option<String>) -> Change {
+        let Some(known) = self.machines.get_mut(&machine) else {
+            return Err(Refusal::UnknownMachine(machine));
+        };
+        if known.version != version {
+            known.version = version;
+            self.retuned.insert(machine.clone());
         }
         let mut actions = Vec::new();
         for id in &self.sequence {
@@ -407,10 +567,55 @@ impl Factory {
             let theirs = self.runs.values().filter(|run| run.machine == *machine && run.order.is_some());
             theirs.filter(|run| run.state.is_open()).count()
         };
-        let free = self.online.iter().filter(|machine| {
-            order.main.as_ref().is_none_or(|main| main.machine == **machine) && taken(machine) < SLOTS
+        let free = self.machines.values().filter(|machine| {
+            let ready = order.main.is_some() || machine.tuning.enabled;
+            ready
+                && suits(machine, order)
+                && self.online.contains(&machine.id)
+                && self.is_ready(&machine.id)
+                && taken(&machine.id) < machine.tuning.slots
         });
-        free.min_by_key(|machine| taken(machine)).cloned()
+        free.map(|machine| &machine.id).min_by_key(|machine| taken(machine)).cloned()
+    }
+
+    pub fn wait(&self, order: &Order) -> Option<Wait> {
+        if order.paused || !matches!(order.stage, Stage::Queued { .. }) {
+            return None;
+        }
+        if self.machines.is_empty() {
+            return Some(Wait::NoMachine);
+        }
+        let mut suitable: Vec<_> = self.machines.values().filter(|machine| suits(machine, order)).collect();
+        if suitable.is_empty() {
+            return Some(Wait::NotTaken);
+        }
+        suitable.retain(|machine| order.main.is_some() || machine.tuning.enabled);
+        if suitable.is_empty() {
+            return Some(Wait::Paused);
+        }
+        suitable.retain(|machine| self.online.contains(&machine.id));
+        if suitable.is_empty() {
+            return Some(Wait::Away);
+        }
+        let ready = suitable.iter().any(|machine| self.is_ready(&machine.id));
+        Some(if ready { Wait::Busy } else { Wait::Unready })
+    }
+
+    fn unfit(&mut self, id: &RunId, machine: &MachineId, reason: &str, now_ms: u64) -> Change {
+        let run = self.mine(id, machine)?;
+        let name = run.model.as_ref().map_or("默认的模型", |model| &model.name).to_owned();
+        let order = run.order;
+        run.state = RunState::Failed { at_ms: now_ms, reason: reason.to_owned() };
+        self.touched.insert(id.clone());
+        let Some(order) = order else { return Ok(done()) };
+        self.orders.unfit(order, id, machine);
+        let known = self.orders.get(order);
+        let another = known.is_some_and(|order| self.machines.values().any(|machine| suits(machine, order)));
+        if !another {
+            let reason = format!("没有机器能用「{name}」。{machine} 上{reason}。换一个模型，或者过会儿重试");
+            self.orders.stuck(order, reason, now_ms);
+        }
+        Ok(done())
     }
 
     fn place(&mut self, key: OrderKey, spec: Spec, by: Person, pipeline: &PipelineId) -> Change {
@@ -431,13 +636,18 @@ impl Factory {
         if self.runs.contains_key(&run) {
             return Err(Refusal::RepeatedRun(run));
         }
-        let main = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?.main.clone();
-        let Some((step, text)) = self.orders.brief(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
+        let order = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?;
+        let (main, pipeline) = (order.main.clone(), order.pipeline.id.clone());
+        let Stage::Queued { step, .. } = &order.stage else { return Ok((Receipt::AlreadyDone, Vec::new())) };
+        let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
+        let model = self.model_for(&machine, &pipeline, step);
+        let Some((step, text)) = self.orders.brief(id, model.as_ref()) else {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        };
         let StepKind::Session { team, output, .. } = &step.kind else {
             unreachable!("{id} 排到了给人看的节点，读配置和退回时都该拦下");
         };
         let (team, expects) = (*team, output.clone());
-        let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
         let started = Run {
             id: run.clone(),
             machine: machine.clone(),
@@ -449,6 +659,7 @@ impl Factory {
             files: Vec::new(),
             asked_at_ms: now_ms,
             state: RunState::Sent,
+            model,
         };
         let send = Action::Send { machine, work: work(&started) };
         self.add(started)?;
@@ -474,7 +685,7 @@ impl Factory {
         if text.trim().is_empty() || text.len() > TEXT_LIMIT {
             return Err(Refusal::BadText);
         }
-        if !self.machines.contains(&machine) {
+        if !self.machines.contains_key(&machine) {
             return Err(Refusal::UnknownMachine(machine));
         }
         if self.runs.contains_key(&id) {
@@ -494,6 +705,7 @@ impl Factory {
             files: Vec::new(),
             asked_at_ms: now_ms,
             state,
+            model: None,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.add(run)?;
@@ -575,6 +787,9 @@ impl Factory {
         if !run.state.is_open() {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
+        if let Outcome::Unfit { reason } = outcome {
+            return self.unfit(id, machine, &clip(&reason, NOTE_LIMIT), now_ms);
+        }
         let (order, missing) = (run.order, run.missing());
         let stored: Vec<_> = run.latest().filter(|file| file.stored).cloned().collect();
         let (state, session, delivery) = match outcome {
@@ -593,9 +808,17 @@ impl Factory {
                 let note = clip(&reason, NOTE_LIMIT);
                 let (checks, description) = (Vec::new(), None);
                 let by = session.clone().unwrap_or_else(|| SessionId::parse("none").expect("合规"));
-                let blocked = Delivery { session: by, verdict: Verdict::Blocked, note, checks, description };
+                let blocked = Delivery {
+                    session: by,
+                    verdict: Verdict::Blocked,
+                    note,
+                    checks,
+                    description,
+                    used: None,
+                };
                 (RunState::Failed { at_ms: now_ms, reason }, session, Some(blocked))
             }
+            Outcome::Unfit { .. } => unreachable!("上面已经处理了"),
             Outcome::Delivered(delivery) => {
                 let Some(order) = order else { return Err(Refusal::NothingToDeliver) };
                 if delivery.verdict == Verdict::Passed && !missing.is_empty() {
@@ -617,6 +840,14 @@ impl Factory {
         }
         Ok((Receipt::Applied, self.orders.delivered(order, id, delivery, stored, now_ms)))
     }
+}
+
+fn suits(machine: &Machine, order: &Order) -> bool {
+    let fits = match &order.main {
+        Some(main) => main.machine == machine.id,
+        None => machine.takes(&order.pipeline.id),
+    };
+    fits && !order.unfit.contains(&machine.id)
 }
 
 fn done() -> (Receipt, Vec<Action>) {
@@ -650,6 +881,8 @@ fn work(run: &Run) -> Work {
         expects: run.expects.clone(),
         delivers: run.order.is_some(),
         team: run.team,
+        model: run.model.clone(),
+        order: run.order,
     }
 }
 

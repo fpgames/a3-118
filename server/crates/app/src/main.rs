@@ -9,7 +9,7 @@ use std::{
 use a3_app::{Client, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Workspace};
+use a3_github::{Config as GitHubConfig, Door, LoginSettings, Mirror, Settings as GitHubSettings, Workspace};
 use a3_protocol::{
     AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
     PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
@@ -106,7 +106,13 @@ struct Serve {
     listen: SocketAddr,
     #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
     admin_token: String,
-    #[arg(long, env = "A3_MACHINES", hide_env_values = true, help = "名字=口令，多台用逗号隔开")]
+    #[arg(
+        long,
+        env = "A3_MACHINES",
+        default_value = "",
+        hide_env_values = true,
+        help = "名字=口令，多台用逗号隔开。平时在界面里加机器，不用写"
+    )]
     machines: String,
     #[command(flatten)]
     files: Files,
@@ -273,7 +279,7 @@ impl Server {
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt().json().with_writer(std::io::stderr).init();
-    match start(Cli::parse().command).await {
+    match Box::pin(start(Cli::parse().command)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             error!("{problem}");
@@ -289,6 +295,7 @@ async fn start(command: Command) -> Result<(), Failure> {
             let access = Access::parse(&admin_token, &machines)?;
             let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
             let door = login.door(github.as_ref())?;
+            let mirror = github.as_ref().map(Mirror::new).transpose()?;
             let workspace = github.map(Workspace::new).transpose()?;
             let storage = files.storage()?;
             let store = if database_url.is_empty() { None } else { Some(Store::open(&database_url).await?) };
@@ -302,7 +309,7 @@ async fn start(command: Command) -> Result<(), Failure> {
                 database = store.is_some(),
                 "Server 启动了"
             );
-            let tools = Tools { storage, workspace, door, store };
+            let tools = Tools { storage, workspace, door, store, mirror };
             serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
             info!("Server 停下了");
             Ok(())
@@ -368,7 +375,7 @@ fn state(order: &OrderView) -> String {
     let step = named.map_or("", |step| step.name.as_str());
     let text = match &order.state {
         OrderState::Opening => "正在开 PR".to_owned(),
-        OrderState::Queued => format!("「{step}」等机器"),
+        OrderState::Queued { .. } => format!("「{step}」等机器"),
         OrderState::Working { run, .. } => format!("「{step}」在做 {run}"),
         OrderState::Asking => format!("「{step}」等人看"),
         OrderState::Recording => format!("「{step}」正在记结果"),

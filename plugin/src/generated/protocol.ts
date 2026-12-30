@@ -1,12 +1,16 @@
 import { z } from "zod";
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
+
+export const RepoLink = z.object({ name: z.string(), path: z.string() });
+export type RepoLink = z.infer<typeof RepoLink>;
 
 export const Hello = z.object({
   protocol: z.int().nonnegative(),
   machine: z.string(),
   answer_limit_bytes: z.int().nonnegative(),
   open: z.array(z.string()),
+  repo: RepoLink.nullable().optional(),
 });
 export type Hello = z.infer<typeof Hello>;
 
@@ -16,6 +20,25 @@ export type Dropped = z.infer<typeof Dropped>;
 export const FileKind = z.enum(["image", "video", "model", "document", "other"]);
 export type FileKind = z.infer<typeof FileKind>;
 
+export const Engine = z.enum(["claude_code", "codex", "pi", "acp"]);
+export type Engine = z.infer<typeof Engine>;
+
+export const Fast = z.enum(["off", "on", "ultra"]);
+export type Fast = z.infer<typeof Fast>;
+
+export const Model = z.object({
+  engine: Engine,
+  provider: z.string(),
+  model: z.string(),
+  effort: z.string(),
+  fast: Fast,
+  device: z.string().nullable().optional(),
+  group: z.string().nullable().optional(),
+  name: z.string(),
+  source: z.string(),
+});
+export type Model = z.infer<typeof Model>;
+
 export const Work = z.object({
   run: z.string(),
   session: z.string().nullable().optional(),
@@ -23,6 +46,8 @@ export const Work = z.object({
   expects: z.array(FileKind).optional(),
   delivers: z.boolean(),
   team: z.boolean(),
+  model: Model.nullable().optional(),
+  branch: z.string().nullable().optional(),
 });
 export type Work = z.infer<typeof Work>;
 
@@ -44,7 +69,9 @@ export const RunResult = z.discriminatedUnion("kind", [
     note: z.string(),
     checks: z.array(Check).optional(),
     pull: z.string().nullable().optional(),
+    used: z.string().nullable().optional(),
   }),
+  z.object({ kind: z.literal("unfit"), reason: z.string() }),
   z.object({ kind: z.literal("failed"), session: z.string().nullable().optional(), reason: z.string() }),
 ]);
 export type RunResult = z.infer<typeof RunResult>;
@@ -102,7 +129,38 @@ export const RunView = z.object({
 });
 export type RunView = z.infer<typeof RunView>;
 
-export const MachineView = z.object({ machine: z.string(), online: z.boolean() });
+export const ProjectState = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("preparing") }),
+  z.object({ kind: z.literal("ready") }),
+  z.object({ kind: z.literal("broken"), reason: z.string() }),
+]);
+export type ProjectState = z.infer<typeof ProjectState>;
+
+export const Tuning = z.object({
+  enabled: z.boolean(),
+  slots: z.int().nonnegative(),
+  pipelines: z.array(z.string()).nullable().optional(),
+  model: Model.nullable().optional(),
+});
+export type Tuning = z.infer<typeof Tuning>;
+
+export const Doing = z.object({
+  order: z.int().nonnegative(),
+  title: z.string(),
+  step: z.string(),
+  since_ms: z.int().nonnegative(),
+});
+export type Doing = z.infer<typeof Doing>;
+
+export const MachineView = z.object({
+  machine: z.string(),
+  online: z.boolean(),
+  version: z.string().nullable().optional(),
+  seen_at_ms: z.int().nonnegative().nullable().optional(),
+  project: ProjectState.nullable().optional(),
+  tuning: Tuning,
+  doing: z.array(Doing),
+});
 export type MachineView = z.infer<typeof MachineView>;
 
 export const ErrorCode = z.enum([
@@ -133,6 +191,14 @@ export const ErrorCode = z.enum([
   "not_now",
   "no_login",
   "not_allowed",
+  "admin_only",
+  "no_answer",
+  "repeated_machine",
+  "busy",
+  "bad_pipeline",
+  "proposal_waiting",
+  "stale",
+  "no_store",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -224,10 +290,18 @@ export const PipelineView = z.object({
 });
 export type PipelineView = z.infer<typeof PipelineView>;
 
+export const Wait = z.enum(["no_machine", "not_taken", "paused", "away", "unready", "busy"]);
+export type Wait = z.infer<typeof Wait>;
+
 export const OrderState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opening") }),
-  z.object({ kind: z.literal("queued") }),
-  z.object({ kind: z.literal("working"), run: z.string(), since_ms: z.int().nonnegative() }),
+  z.object({ kind: z.literal("queued"), wait: Wait.nullable().optional() }),
+  z.object({
+    kind: z.literal("working"),
+    run: z.string(),
+    machine: z.string(),
+    since_ms: z.int().nonnegative(),
+  }),
   z.object({ kind: z.literal("asking") }),
   z.object({ kind: z.literal("recording") }),
   z.object({ kind: z.literal("finishing") }),
@@ -253,6 +327,7 @@ export const AttemptView = z.object({
   checks: z.array(Check).optional(),
   files: z.array(FileView).optional(),
   at_ms: z.int().nonnegative(),
+  used: z.string().nullable().optional(),
 });
 export type AttemptView = z.infer<typeof AttemptView>;
 
@@ -321,3 +396,101 @@ export type EventView = z.infer<typeof EventView>;
 
 export const Me = z.object({ login: z.string(), admin: z.boolean() });
 export type Me = z.infer<typeof Me>;
+
+export const Look = z.object({ look: z.string() });
+export type Look = z.infer<typeof Look>;
+
+export const PlaceKind = z.enum(["own", "computer", "share"]);
+export type PlaceKind = z.infer<typeof PlaceKind>;
+
+export const EffortView = z.object({ id: z.string(), name: z.string() });
+export type EffortView = z.infer<typeof EffortView>;
+
+export const ListedModel = z.object({
+  id: z.string(),
+  name: z.string(),
+  engine: Engine,
+  engine_name: z.string(),
+  provider: z.string(),
+  provider_name: z.string(),
+  about: z.string().optional(),
+  efforts: z.array(EffortView).optional(),
+  usual_effort: z.string().nullable().optional(),
+  speeds: z.array(Fast).optional(),
+  shown: z.boolean(),
+});
+export type ListedModel = z.infer<typeof ListedModel>;
+
+export const Place = z.object({
+  kind: PlaceKind,
+  name: z.string(),
+  device: z.string().nullable().optional(),
+  problem: z.string().nullable().optional(),
+  models: z.array(ListedModel),
+});
+export type Place = z.infer<typeof Place>;
+
+export const Group = z.object({ id: z.string(), name: z.string() });
+export type Group = z.infer<typeof Group>;
+
+export const Favorite = z.object({
+  provider: z.string(),
+  model: z.string(),
+  engine: Engine,
+  effort: z.string().nullable().optional(),
+  fast: Fast,
+});
+export type Favorite = z.infer<typeof Favorite>;
+
+export const Catalog = z.object({
+  places: z.array(Place),
+  groups: z.array(Group).optional(),
+  favorites: z.array(Favorite).optional(),
+  recents: z.array(Favorite).optional(),
+});
+export type Catalog = z.infer<typeof Catalog>;
+
+export const JoinMachine = z.object({ machine: z.string() });
+export type JoinMachine = z.infer<typeof JoinMachine>;
+
+export const Joined = z.object({ code: z.string() });
+export type Joined = z.infer<typeof Joined>;
+
+export const Chosen = z.object({
+  pipeline: z.string(),
+  step: z.string(),
+  model: Model.nullable().optional(),
+});
+export type Chosen = z.infer<typeof Chosen>;
+
+export const SkillText = z.object({ name: z.string(), text: z.string() });
+export type SkillText = z.infer<typeof SkillText>;
+
+export const Running = z.object({ pipeline: z.string(), orders: z.int().nonnegative() });
+export type Running = z.infer<typeof Running>;
+
+export const Proposal = z.object({
+  number: z.int().nonnegative(),
+  url: z.string(),
+  title: z.string(),
+  at_ms: z.int().nonnegative(),
+});
+export type Proposal = z.infer<typeof Proposal>;
+
+export const Workshop = z.object({
+  commit: z.string().nullable().optional(),
+  problem: z.string().nullable().optional(),
+  pipelines: z.array(PipelineView),
+  skills: z.array(SkillText),
+  chosen: z.array(Chosen),
+  running: z.array(Running),
+  proposal: Proposal.nullable().optional(),
+});
+export type Workshop = z.infer<typeof Workshop>;
+
+export const SavePipeline = z.object({
+  commit: z.string().nullable().optional(),
+  pipeline: PipelineView,
+  skills: z.array(SkillText).optional(),
+});
+export type SavePipeline = z.infer<typeof SavePipeline>;

@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pipeline, step, body FROM models",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pipeline",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "pipeline"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "step",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "step"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "body",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "de2aee62dbece91a3b828a27933ab35da2dd329d6c16a968347e2ae8436d6d4c"
+}

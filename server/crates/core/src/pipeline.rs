@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{FileKind, PipelineId, SKILL_LIMIT, StepId};
 
@@ -45,6 +45,20 @@ pub struct Pipeline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub pipelines: Vec<Pipeline>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edit {
+    Save { pipeline: Pipeline, skills: Vec<Skill> },
+    Remove { pipeline: PipelineId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -144,6 +158,24 @@ impl Config {
         Self::read(text, skills, true)
     }
 
+    pub fn with(text: Option<&str>, pipeline: &Pipeline) -> Result<String, ConfigError> {
+        let mut top = editable(text)?;
+        listed(&mut top)?.insert(pipeline.id.to_string(), written(pipeline));
+        Ok(show(&top))
+    }
+
+    pub fn without(text: Option<&str>, id: &PipelineId) -> Result<String, ConfigError> {
+        let mut top = editable(text)?;
+        let known = listed(&mut top)?;
+        if known.shift_remove(id.as_str()).is_none() {
+            return Place(String::new()).wrong(format!("没有流水线 {id}，刷新一下再看"));
+        }
+        if known.is_empty() {
+            return Place(String::new()).wrong("至少要留一条流水线");
+        }
+        Ok(show(&top))
+    }
+
     fn read(text: &str, skills: &BTreeMap<String, String>, complete: bool) -> Result<Self, ConfigError> {
         let top = Place(String::new());
         let value: Value = match serde_json::from_str(text) {
@@ -162,6 +194,100 @@ impl Config {
         let pipelines = listed.iter().map(|(id, value)| pipeline(id, value, skills, complete));
         Ok(Self { pipelines: pipelines.collect::<Result<_, _>>()? })
     }
+}
+
+fn editable(text: Option<&str>) -> Result<Map<String, Value>, ConfigError> {
+    let Some(text) = text else {
+        let plain = Pipeline::plain();
+        let listed = Map::from_iter([(plain.id.to_string(), written(&plain))]);
+        return Ok(Map::from_iter([("pipelines".to_owned(), Value::Object(listed))]));
+    };
+    match serde_json::from_str(text) {
+        Ok(Value::Object(top)) => Ok(top),
+        _ => Place(String::new()).wrong("现在的 .a3-118/config.json 读不懂，先去 GitHub 上改好"),
+    }
+}
+
+fn listed(top: &mut Map<String, Value>) -> Result<&mut Map<String, Value>, ConfigError> {
+    let listed = top.entry("pipelines").or_insert_with(|| Value::Object(Map::new()));
+    listed
+        .as_object_mut()
+        .map_or_else(|| Place(String::new()).wrong("现在的 pipelines 读不懂，先去 GitHub 上改好"), Ok)
+}
+
+fn written(pipeline: &Pipeline) -> Value {
+    let mut fields = Map::from_iter([("name".to_owned(), json!(pipeline.name))]);
+    if !pipeline.when.is_empty() {
+        fields.insert("when".to_owned(), json!(pipeline.when));
+    }
+    if pipeline.max_back != MAX_BACK {
+        fields.insert("maxBack".to_owned(), json!(pipeline.max_back));
+    }
+    let steps = pipeline.steps.iter().map(|step| {
+        let mut fields =
+            Map::from_iter([("id".to_owned(), json!(step.id)), ("name".to_owned(), json!(step.name))]);
+        let mut put = |name: &str, value: Value| drop(fields.insert(name.to_owned(), value));
+        match &step.kind {
+            StepKind::Human => put("human", json!(true)),
+            StepKind::Session { skill, team, output } => {
+                if let Some(skill) = skill {
+                    put("skill", json!(skill.name));
+                }
+                if *team {
+                    put("team", json!(true));
+                }
+                if !output.is_empty() {
+                    put("output", json!(output));
+                }
+            }
+        }
+        if let Some(back) = &step.back {
+            put("back", json!(back));
+        }
+        Value::Object(fields)
+    });
+    fields.insert("steps".to_owned(), Value::Array(steps.collect()));
+    Value::Object(fields)
+}
+
+fn show(top: &Map<String, Value>) -> String {
+    format!("{}\n", laid_out(&Value::Object(top.clone()), 0))
+}
+
+fn laid_out(value: &Value, depth: usize) -> String {
+    const LINES: usize = 3;
+    let (outer, inner) = ("  ".repeat(depth), "  ".repeat(depth + 1));
+    let many = |open: char, parts: Vec<String>, close: char| {
+        format!("{open}\n{inner}{}\n{outer}{close}", parts.join(&format!(",\n{inner}")))
+    };
+    match value {
+        Value::Object(fields) if depth > LINES => {
+            let parts: Vec<_> = fields
+                .iter()
+                .map(|(name, value)| format!("{}: {}", json!(name), on_one_line(value)))
+                .collect();
+            format!("{{ {} }}", parts.join(", "))
+        }
+        Value::Object(fields) if !fields.is_empty() => {
+            let parts =
+                fields.iter().map(|(name, value)| format!("{}: {}", json!(name), laid_out(value, depth + 1)));
+            many('{', parts.collect(), '}')
+        }
+        Value::Array(items) if items.iter().any(Value::is_object) => {
+            many('[', items.iter().map(|item| laid_out(item, depth + 1)).collect(), ']')
+        }
+        Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_) => on_one_line(value),
+    }
+}
+
+fn on_one_line(value: &Value) -> String {
+    let Value::Array(items) = value else { return value.to_string() };
+    format!("[{}]", items.iter().map(on_one_line).collect::<Vec<_>>().join(", "))
 }
 
 fn pipeline(
@@ -277,6 +403,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{Config, StepKind};
+    use crate::PipelineId;
 
     fn skills() -> BTreeMap<String, String> {
         BTreeMap::from([("do".to_owned(), "照着做".to_owned()), ("review".to_owned(), "检查".to_owned())])
@@ -310,6 +437,38 @@ mod tests {
         let names = Config::skills(text).unwrap();
         let skills = names.into_iter().map(|name| (name, "怎么做".to_owned())).collect();
         assert_eq!(Config::parse(text, &skills).unwrap().pipelines.len(), 5);
+    }
+
+    #[test]
+    fn what_is_edited_on_the_page_is_written_back_the_same() {
+        let text = r#"{"$schema":"x","pipelines":{"dev":{"name":"开发","maxBack":1,"steps":[
+            {"id":"do","name":"做","skill":"do","output":["image","document"]},
+            {"id":"look","name":"看","human":true,"back":"do"},
+            {"id":"check","name":"查","skill":"review","team":true,"back":"do"}]},"other":{"steps":[{"id":"a"}]}}}"#;
+        let before = Config::parse(text, &skills()).unwrap();
+        let mut dev = before.pipelines[0].clone();
+        let same = Config::with(Some(text), &dev).unwrap();
+        assert_eq!(Config::parse(&same, &skills()).unwrap(), before);
+        assert!(same.starts_with("{\n  \"$schema\": \"x\",\n  \"pipelines\": {\n    \"dev\": {\n"), "{same}");
+        assert!(same.contains(
+            "\n        { \"id\": \"look\", \"name\": \"看\", \"human\": true, \"back\": \"do\" },\n"
+        ));
+        assert!(same.contains(r#""output": ["image", "document"]"#), "{same}");
+        dev.id = PipelineId::parse("copy").unwrap();
+        dev.name = String::new();
+        let unnamed = Config::with(Some(text), &dev).unwrap();
+        let problem = Config::parse(&unnamed, &skills()).unwrap_err().to_string();
+        assert_eq!(problem, "流水线 copy：name 要写成一段不空的文字");
+        let left = Config::without(Some(text), &before.pipelines[0].id).unwrap();
+        assert_eq!(Config::parse(&left, &skills()).unwrap().pipelines, before.pipelines[1..]);
+        let gone = |text: &str, id: &PipelineId| Config::without(Some(text), id).unwrap_err().to_string();
+        assert_eq!(gone(&left, &before.pipelines[1].id), "至少要留一条流水线");
+        assert_eq!(gone(&left, &before.pipelines[0].id), "没有流水线 dev，刷新一下再看");
+        assert!(gone("[", &dev.id).contains("读不懂"));
+        let first = Config::with(None, &before.pipelines[1]).unwrap();
+        let names: Vec<_> =
+            Config::parse(&first, &skills()).unwrap().pipelines.into_iter().map(|one| one.id).collect();
+        assert_eq!(names, [PipelineId::parse("work").unwrap(), PipelineId::parse("other").unwrap()]);
     }
 
     #[test]

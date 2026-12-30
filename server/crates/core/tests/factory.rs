@@ -75,7 +75,7 @@ fn sent(actions: &[Action]) -> Vec<(String, String, Option<String>)> {
 #[test]
 fn an_online_machine_gets_work_at_once() {
     let mut factory = factory();
-    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac"), version: None }).unwrap();
     let (_, actions) = apply(&mut factory, asked(1, "mac", None)).unwrap();
     assert_eq!(sent(&actions), [("mac".to_owned(), run(1).to_string(), None)]);
 }
@@ -86,7 +86,8 @@ fn an_offline_machine_gets_everything_when_it_connects() {
     assert!(apply(&mut factory, asked(1, "mac", None)).unwrap().1.is_empty());
     assert!(apply(&mut factory, asked(2, "win", None)).unwrap().1.is_empty());
     assert!(apply(&mut factory, asked(3, "mac", None)).unwrap().1.is_empty());
-    let (_, actions) = apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    let (_, actions) =
+        apply(&mut factory, Event::Connected { machine: machine("mac"), version: None }).unwrap();
     let runs: Vec<_> = sent(&actions).into_iter().map(|(_, run, _)| run).collect();
     assert_eq!(runs, [run(1).to_string(), run(3).to_string()]);
 }
@@ -94,19 +95,20 @@ fn an_offline_machine_gets_everything_when_it_connects() {
 #[test]
 fn reconnecting_sends_only_unfinished_work_again() {
     let mut factory = factory();
-    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac"), version: None }).unwrap();
     apply(&mut factory, asked(1, "mac", None)).unwrap();
     apply(&mut factory, asked(2, "mac", None)).unwrap();
     apply(&mut factory, answered(1, "mac", "s1")).unwrap();
     apply(&mut factory, Event::Disconnected { machine: machine("mac") }).unwrap();
-    let (_, actions) = apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    let (_, actions) =
+        apply(&mut factory, Event::Connected { machine: machine("mac"), version: None }).unwrap();
     assert_eq!(sent(&actions), [("mac".to_owned(), run(2).to_string(), None)]);
 }
 
 #[test]
 fn continuing_uses_the_earlier_session() {
     let mut factory = factory();
-    apply(&mut factory, Event::Connected { machine: machine("mac") }).unwrap();
+    apply(&mut factory, Event::Connected { machine: machine("mac"), version: None }).unwrap();
     apply(&mut factory, asked(1, "mac", None)).unwrap();
     assert_eq!(apply(&mut factory, asked(2, "mac", Some(1))), Err(Refusal::NothingToContinue(run(1))));
     apply(&mut factory, answered(1, "mac", "s1")).unwrap();
@@ -141,7 +143,7 @@ fn bad_requests_change_nothing() {
         Err(Refusal::UnknownMachine(machine("nas")))
     );
     assert_eq!(
-        apply(&mut factory, Event::Connected { machine: machine("nas") }),
+        apply(&mut factory, Event::Connected { machine: machine("nas"), version: None }),
         Err(Refusal::UnknownMachine(machine("nas")))
     );
     assert_eq!(factory.runs().count(), 0);
@@ -224,7 +226,7 @@ fn files_are_refused_with_a_reason_and_change_nothing() {
 fn any_event() -> impl Strategy<Value = Event> {
     let name = prop_oneof![Just("mac"), Just("win")];
     prop_oneof![
-        name.clone().prop_map(|on| Event::Connected { machine: machine(on) }),
+        name.clone().prop_map(|on| Event::Connected { machine: machine(on), version: None }),
         name.clone().prop_map(|on| Event::Disconnected { machine: machine(on) }),
         (0..12_usize, name.clone(), proptest::option::of(0..12_usize))
             .prop_map(|(number, on, continues)| asked(number, on, continues)),
@@ -252,9 +254,9 @@ proptest! {
         let mut factory = factory();
         for event in events {
             let before: Vec<_> = factory.runs().cloned().collect();
-            let online: Vec<_> = factory.machines().filter(|(_, on)| *on).map(|(name, _)| name.clone()).collect();
+            let online: Vec<_> = factory.machines().filter(|(_, on)| *on).map(|(machine, _)| machine.id.clone()).collect();
             let connecting =
-                if let Event::Connected { machine } = &event { Some(machine.clone()) } else { None };
+                if let Event::Connected { machine, version: None } = &event { Some(machine.clone()) } else { None };
             let result = apply(&mut factory, event);
             for old in &before {
                 let new = factory.run(&old.id).unwrap();

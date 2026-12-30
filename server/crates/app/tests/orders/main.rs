@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
+mod control;
+
 use std::{
     collections::BTreeSet,
     sync::{
@@ -12,7 +14,7 @@ use std::{
 use a3_app::{Client, Pace, Setup, Tools, World, new_command_key, new_order_key, serve};
 use a3_fake::{Database, Fault, GitHub, LOGIN, Machine, REPO, Script, TOKEN, delivered};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config, Door, LoginSettings, Settings, Workspace};
+use a3_github::{Config, Door, LoginSettings, Mirror, Settings, Workspace};
 use a3_protocol::{Command, CommandKind, CommandOrder, NewsView, OrderState, OrderView, PlaceOrder};
 use a3_store::Store;
 use futures_util::StreamExt;
@@ -86,6 +88,7 @@ impl<'a> Opening<'a> {
         let login =
             LoginSettings { address: url.clone(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
         let door = Some(Door::new(&config, login).unwrap());
+        let mirror = Some(Mirror::new(&config).unwrap());
         let workspace = Some(Workspace::new(config).unwrap());
         let store = match self.database {
             Some(database) => Some(Store::open(&database.url).await.unwrap()),
@@ -102,7 +105,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, workspace, door, store };
+        let tools = Tools { storage: None, workspace, door, store, mirror };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {
@@ -169,7 +172,10 @@ impl Server {
                 sleep(Duration::from_millis(5)).await;
             }
         };
-        timeout(SOON, reached).await.unwrap_or_else(|_| panic!("没等到：{what}"))
+        let Ok(order) = timeout(SOON, reached).await else {
+            panic!("没等到：{what}，现在是 {:?}", client.order(number).await.map(|order| order.state))
+        };
+        order
     }
 
     async fn ready(&self, number: u64) -> OrderView {
@@ -366,7 +372,7 @@ async fn work_waits_while_github_is_away() {
     let github = workshop().await;
     let server = Server::start(&github).await;
     let number = server.place("one").await;
-    server.until(number, "等机器", |order| order.state == OrderState::Queued).await;
+    server.until(number, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     github.set_down(true);
     let _machine = server.machine();
     server.until(number, "等着记结果", |order| order.state == OrderState::Recording).await;
@@ -401,7 +407,7 @@ async fn only_what_the_server_signed_counts() {
 
     let server = Server::start(&github).await;
     let real = server.place("one").await;
-    server.until(real, "等机器", |order| order.state == OrderState::Queued).await;
+    server.until(real, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     github.add_comment(
         real,
         &fake_result.replace(&format!("\"order\":{forged}"), &format!("\"order\":{real}")),
@@ -411,7 +417,7 @@ async fn only_what_the_server_signed_counts() {
     drop(server);
 
     let server = Server::start(&github).await;
-    let order = server.until(real, "等机器", |order| order.state == OrderState::Queued).await;
+    let order = server.until(real, "等机器", |order| matches!(order.state, OrderState::Queued { .. })).await;
     assert_eq!(order.attempts, []);
     let known: Vec<_> = server.client().orders().await.unwrap().iter().map(|order| order.number).collect();
     assert_eq!(known, [real]);

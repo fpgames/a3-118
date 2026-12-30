@@ -1,10 +1,14 @@
-use std::fmt;
+use std::{
+    fmt,
+    sync::{Arc, PoisonError, RwLock},
+};
 
 use regex::Regex;
 
 const NAME_EDGE: &str = "[^A-Za-z0-9_-]";
 
-const SECRETS: [&str; 5] = [
+const SECRETS: [&str; 6] = [
+    r"\ba3[mg]_[a-z0-9]{30,}",
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     r"\b(?:AKIA|ASIA|LTAI|AKID)[A-Za-z0-9]{12,}",
@@ -61,19 +65,31 @@ pub struct Screen {
     known: Vec<String>,
     secrets: Vec<Regex>,
     places: Vec<(&'static str, Regex)>,
+    machines: Arc<RwLock<Vec<Regex>>>,
 }
 
 impl Screen {
     pub(crate) fn new(machines: &[String], secrets: Vec<String>) -> Self {
         let rule = |text: &str| Regex::new(text).expect("写在代码里的规则都合规");
-        let machines = machines.iter().map(|name| {
-            let name = regex::escape(name);
-            ("机器名", rule(&format!("(?:^|{NAME_EDGE})(?P<found>{name})(?:$|{NAME_EDGE})")))
-        });
-        Self {
+        let screen = Self {
             known: secrets,
             secrets: SECRETS.iter().map(|text| rule(text)).collect(),
-            places: PLACES.iter().map(|(what, text)| (*what, rule(text))).chain(machines).collect(),
+            places: PLACES.iter().map(|(what, text)| (*what, rule(text))).collect(),
+            machines: Arc::default(),
+        };
+        for name in machines {
+            screen.learn(name);
+        }
+        screen
+    }
+
+    pub fn learn(&self, machine: &str) {
+        let name = regex::escape(machine);
+        let rule = format!("(?:^|{NAME_EDGE})(?P<found>{name})(?:$|{NAME_EDGE})");
+        let rule = Regex::new(&rule).expect("机器名里的符号都转义过");
+        let mut machines = self.machines.write().unwrap_or_else(PoisonError::into_inner);
+        if machines.iter().all(|known| known.as_str() != rule.as_str()) {
+            machines.push(rule);
         }
     }
 
@@ -87,7 +103,9 @@ impl Screen {
         if known || self.secrets.iter().any(|rule| rule.is_match(&text)) {
             return Err(Leak { what: "密钥", found: None });
         }
-        for (what, rule) in &self.places {
+        let machines = self.machines.read().unwrap_or_else(PoisonError::into_inner);
+        let machines = machines.iter().map(|rule| ("机器名", rule));
+        for (what, rule) in self.places.iter().map(|(what, rule)| (*what, rule)).chain(machines) {
             if let Some(hit) = rule.captures(&text) {
                 let found = hit.name("found").or_else(|| hit.get(0));
                 return Err(Leak { what, found: found.map(|found| found.as_str().to_owned()) });
