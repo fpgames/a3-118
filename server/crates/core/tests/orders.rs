@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use a3_core::{
     Action, Check, Checked, Command, CommandKey, CommandKind, Config, Delivery, Draft, Event, Factory,
-    FileKind, FileName, Found, MachineId, Md5, NewsKind, Offer, Order, OrderId, OrderKey, Outcome, Person,
-    Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec, Stage,
-    StepId, Verdict, Work, Write,
+    FileKind, FileName, Found, MachineId, Md5, News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome,
+    Person, Pipeline, PipelineId, Placing, Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec,
+    Stage, StepId, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
@@ -19,6 +19,10 @@ const PIPELINES: &str = r#"{"pipelines":{
 
 fn mac() -> MachineId {
     MachineId::parse("mac-7").unwrap()
+}
+
+fn win() -> MachineId {
+    MachineId::parse("win-1").unwrap()
 }
 
 fn run(number: usize) -> RunId {
@@ -85,6 +89,7 @@ struct Shop {
     writes: Vec<Write>,
     news: Vec<NewsKind>,
     dropped: Vec<RunId>,
+    saved: Disk,
 }
 
 impl Shop {
@@ -97,9 +102,17 @@ impl Shop {
     }
 
     fn empty() -> Self {
-        let factory = Factory::new([mac()]);
-        let mut shop =
-            Self { factory, runs: 0, now_ms: 0, sent: vec![], writes: vec![], news: vec![], dropped: vec![] };
+        let factory = Factory::new([mac(), win()]);
+        let mut shop = Self {
+            factory,
+            runs: 0,
+            now_ms: 0,
+            sent: vec![],
+            writes: vec![],
+            news: vec![],
+            dropped: vec![],
+            saved: Disk::default(),
+        };
         shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
         shop.does(Event::Connected { machine: mac() });
         shop
@@ -107,7 +120,9 @@ impl Shop {
 
     fn tries(&mut self, event: Event) -> Result<Receipt, Refusal> {
         let (receipt, actions) = self.factory.apply(event, self.now_ms)?;
-        self.news.extend(self.factory.take_changes().news.into_iter().map(|news| news.kind));
+        let news = self.saved.keep(&mut self.factory);
+        self.news.extend(news.into_iter().map(|news| news.kind));
+        self.saved.has_all_of(&self.factory);
         for action in actions {
             match action {
                 Action::Send { work, .. } => {
@@ -353,8 +368,7 @@ fn a_later_step_can_fetch_the_newest_files_of_the_earlier_ones() {
         assert_eq!(inputs.iter().map(|(from, _)| from.clone()).collect::<Vec<_>>(), [run(number)]);
         shop.rejects("worker", "再改");
     }
-    let win = MachineId::parse("win-1").unwrap();
-    assert_eq!(shop.factory.inputs(&run(2), &win), Err(Refusal::NotYours(run(2))));
+    assert_eq!(shop.factory.inputs(&run(2), &win()), Err(Refusal::NotYours(run(2))));
 }
 
 #[test]
@@ -377,6 +391,19 @@ fn news_that_arrives_twice_or_late_changes_nothing() {
         command: Command::Cancel,
         run: run(99),
     });
+}
+
+#[test]
+fn an_order_stays_on_the_machine_that_has_its_session() {
+    let mut shop = Shop::new("strict");
+    shop.delivers(says(Verdict::Passed, "main", "好了")).unwrap();
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.does(Event::Connected { machine: win() });
+    shop.writes_down();
+    assert_eq!(shop.at(), "等着做 check");
+    shop.does(Event::Connected { machine: mac() });
+    assert_eq!(shop.at(), "在做 check");
+    assert_eq!(shop.factory.run(&run(shop.runs)).unwrap().machine, mac());
 }
 
 #[test]
@@ -589,6 +616,37 @@ struct Disk {
     runs: BTreeMap<RunId, Run>,
 }
 
+impl Disk {
+    fn keep(&mut self, factory: &mut Factory) -> Vec<News> {
+        let changes = factory.take_changes();
+        for id in changes.orders {
+            self.orders.insert(id, factory.order(id).unwrap().clone());
+        }
+        for id in changes.runs {
+            self.runs.insert(id.clone(), factory.run(&id).unwrap().clone());
+        }
+        for key in changes.placing {
+            match factory.placing(&key) {
+                Some(placing) => self.placing.insert(key, placing.clone()),
+                None => self.placing.remove(&key),
+            };
+        }
+        changes.news
+    }
+
+    fn has_all_of(&self, factory: &Factory) {
+        for order in factory.orders() {
+            assert_eq!(self.orders.get(&order.id), Some(order), "这张订单变了，却没有存");
+        }
+        for run in factory.runs() {
+            assert_eq!(self.runs.get(&run.id), Some(run), "这次执行变了，却没有存");
+        }
+        for (key, placing) in &self.placing {
+            assert_eq!(factory.placing(key), Some(placing), "这张没开工的订单变了，却没有存");
+        }
+    }
+}
+
 impl Repo {
     fn write(&mut self, write: &Write) -> Event {
         match write.clone() {
@@ -668,19 +726,8 @@ impl Trial {
 
     fn hear(&mut self, event: Event) {
         let Ok((_, actions)) = self.factory.apply(event, 1) else { return };
-        let changes = self.factory.take_changes();
-        for id in changes.orders {
-            self.disk.orders.insert(id, self.factory.order(id).unwrap().clone());
-        }
-        for id in changes.runs {
-            self.disk.runs.insert(id.clone(), self.factory.run(&id).unwrap().clone());
-        }
-        for key in changes.placing {
-            match self.factory.placing(&key) {
-                Some(placing) => self.disk.placing.insert(key, placing.clone()),
-                None => self.disk.placing.remove(&key),
-            };
-        }
+        self.disk.keep(&mut self.factory);
+        self.disk.has_all_of(&self.factory);
         self.act(actions);
     }
 
