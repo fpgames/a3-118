@@ -16,7 +16,7 @@ mod workspace;
 pub use api::GitHubError;
 pub use config::{Config, ConfigError, Settings};
 pub use depot::{CodeError, Depot};
-pub use door::{Door, LoginConfigError, LoginSettings, Role};
+pub use door::{Door, LoginConfigError, LoginSettings, Offer, Role};
 pub use mirror::{Heading, Mirror};
 pub use public::{Leak, Screen};
 pub use template::TemplateError;

@@ -33,6 +33,7 @@ export interface Live {
   readonly view: () => View;
   readonly watch: (seen: () => void) => () => void;
   readonly start: () => Promise<void>;
+  readonly stop: () => void;
   readonly put: (order: OrderView) => void;
 }
 
@@ -135,6 +136,11 @@ export function createLive({ api, listen, after }: LiveNeeds): Live {
       return () => watchers.delete(seen);
     },
     put,
+    stop: () => {
+      line?.close();
+      line = undefined;
+      cancel?.();
+    },
     start: async () => {
       line ??= listen({
         news: (data) => {

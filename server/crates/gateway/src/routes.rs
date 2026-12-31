@@ -85,7 +85,7 @@ struct Manager {
     repo: RepoId,
 }
 
-struct Owner;
+struct Owner(Person);
 
 #[derive(Clone)]
 struct Chosen(RepoId);
@@ -101,6 +101,8 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/login/callback", get(come_in))
         .route("/logout", post(go_out))
         .route("/v1/me", get(me))
+        .route("/v1/choices", get(choices))
+        .route("/v1/choices/{owner}/{name}", get(preview))
         .route("/v1/projects", get(projects).post(add))
         .route("/v1/projects/{owner}/{name}", delete(shut))
         .route("/v1/projects/{owner}/{name}/machines", put(give))
@@ -128,6 +130,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/machines/{machine}", put(tune).delete(leave))
         .route("/v1/machines/{machine}/code", post(rekey))
         .route("/v1/machines/{machine}/models", get(look))
+        .route("/v1/machines/{machine}/check", post(recheck))
         .route("/v1/looks/{look}", post(looked))
         .route("/v1/project", post(prepared))
         .route("/git/{key}/{repo}/info/refs", get(branches))
@@ -244,7 +247,7 @@ impl FromRequestParts<Gate> for Owner {
 
     async fn from_request_parts(parts: &mut Parts, gate: &Gate) -> Result<Self, Problem> {
         let visitor = Visitor::from_request_parts(parts, gate).await?;
-        if gate.is_owner(&visitor).await? { Ok(Self) } else { Err(Problem::OwnerOnly) }
+        if gate.is_owner(&visitor).await? { Ok(Self(visitor.person)) } else { Err(Problem::OwnerOnly) }
     }
 }
 
@@ -534,7 +537,10 @@ async fn me(
         return Err(Problem::NotAllowed);
     }
     let admin = matches!(rooms.as_slice(), [(_, true)]);
-    Ok(Json(wire::Me { login: visitor.person.to_string(), admin, owner }))
+    let Visitor { person, host } = visitor;
+    let login = person.to_string();
+    let known = host || gate.ask(|reply| Request::Known { person, reply }).await??;
+    Ok(Json(wire::Me { login, admin, owner, known }))
 }
 
 async fn projects(
@@ -552,6 +558,31 @@ async fn projects(
             .map(|(admin, one)| convert::project_view(one, admin))
             .collect(),
     ))
+}
+
+async fn choices(Owner(person): Owner, State(gate): State<Gate>) -> Result<Json<wire::Choices>, Problem> {
+    let offers = gate.ask(|reply| Request::Offers { person, reply }).await??;
+    Ok(Json(convert::choices(offers, &gate.directory().await?.repos)))
+}
+
+async fn preview(
+    _: Owner,
+    State(gate): State<Gate>,
+    Path((owner, name)): Path<(String, String)>,
+) -> Result<Json<wire::Preview>, Problem> {
+    let repo = RepoId::parse(&format!("{owner}/{name}"))?;
+    let front = gate.ask(|reply| Request::Peek { repo, reply }).await??;
+    let ready_made = front.config != Some(Ok(a3_core::Config::plain()));
+    Ok(Json(convert::preview(front, ready_made)))
+}
+
+async fn recheck(
+    Manager { repo, .. }: Manager,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    Ok(Json(convert::receipt(gate.at(repo, |reply| Local::Recheck { machine, reply }).await??)))
 }
 
 async fn add(

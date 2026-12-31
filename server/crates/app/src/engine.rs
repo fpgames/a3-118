@@ -8,8 +8,8 @@ use a3_core::{
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
     Access, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following, HandedIn,
-    InputLink, Keys, Lent, Link, Listening, Local, Parcel, Request, Shopfront, Shown, Standing, Station,
-    Summary, Ticket, Trouble, Upload, fingerprint,
+    InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront, Shown,
+    Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
 };
 use a3_github::{Door, GitHubError, Role, Stamped};
 use a3_protocol::Catalog;
@@ -30,6 +30,7 @@ use crate::{
 
 const LINE_DEPTH: usize = 64;
 const WAITING_NEWS: usize = 64;
+const WAITING_SHOWN: usize = 5;
 const HIDDEN: &str = "原因里有不能公开的内容，到那台电脑的会话里看";
 
 struct Line {
@@ -110,7 +111,8 @@ impl Engine {
             keys.replace(saved.keys);
         } else if let Some(supply) = &supply {
             let given = access.machines().map(|machine| (machine.clone(), None)).collect();
-            saved.sites = vec![(Site { repo: supply.first().clone(), given }, Kept::default())];
+            saved.sites =
+                vec![(Site { repo: supply.first().clone(), given, fits: BTreeMap::new() }, Kept::default())];
         }
         works.restore(saved.yard, (world.now_ms)());
         let (telling, news) = mpsc::channel(WAITING_NEWS);
@@ -270,6 +272,18 @@ impl Engine {
             }
             Request::Whose { run, reply } => answer(reply, self.works.home_of(&run).cloned()),
             Request::Checkouts { machine, reply } => answer(reply, self.checkouts(&machine)),
+            Request::Known { person, reply } => {
+                self.visit(reply, async move |door| Ok(door.knows(&person).await));
+            }
+            Request::Offers { person, reply } => {
+                self.visit(reply, async move |door| {
+                    let offers = door.offers(&person).await?.into_iter();
+                    let repos = offers.map(|offer| Offered { repo: offer.repo, private: offer.private });
+                    let (known, more_url) = (door.knows(&person).await, door.more().await?);
+                    Ok(Offers { known, repos: repos.collect(), more_url })
+                });
+            }
+            Request::Peek { repo, reply } => self.peek(&repo, reply),
             Request::Find { repo, reply } => {
                 self.visit(reply, async move |door| door.find(&repo).await);
             }
@@ -331,6 +345,10 @@ impl Engine {
             }
             Local::Skills { reply } => self.entrust(&repo, reply, |reply| Errand::Skills { reply }),
             Local::Skill { name, reply } => self.entrust(&repo, reply, |reply| Errand::Skill { name, reply }),
+            Local::Recheck { machine, reply } => {
+                info!(%repo, %machine, "再查一次缺不缺东西");
+                answer(reply, self.apply(Some(&repo), Event::Rechecked { machine }).await);
+            }
             Local::Choose { step, model, reply } => {
                 answer(reply, self.apply(Some(&repo), Event::Chosen { step, model }).await);
             }
@@ -383,7 +401,9 @@ impl Engine {
         tuning: a3_core::Tuning,
         at: Option<RepoId>,
     ) -> Result<Receipt, Refusal> {
-        let site = at.or_else(|| self.works.only().cloned()).and_then(|repo| self.works.site(&repo));
+        let lent: Vec<_> = self.works.given_to(&machine).cloned().collect();
+        let alone = if let [only] = lent.as_slice() { Some(only.clone()) } else { None };
+        let site = at.or(alone).and_then(|repo| self.works.site(&repo));
         if let Some(mut site) = site.filter(|site| site.given.contains_key(&machine)) {
             if !tuning.is_sound() {
                 return Err(Refusal::BadTuning);
@@ -408,7 +428,7 @@ impl Engine {
             Trouble::Store
         })?;
         let machines: Vec<_> = given.keys().cloned().collect();
-        self.open_shop(Site { repo: repo.clone(), given }, kept).await?;
+        self.open_shop(Site { repo: repo.clone(), given, fits: BTreeMap::new() }, kept).await?;
         info!(%repo, machines = machines.len(), "加了项目");
         for machine in machines {
             self.hang_up(&machine).await;
@@ -444,6 +464,24 @@ impl Engine {
         }
         self.feed.changed();
         Ok(Receipt::Applied)
+    }
+
+    fn peek(&mut self, repo: &RepoId, reply: oneshot::Sender<Result<Shopfront, Trouble>>) {
+        let workspace = self.supply.as_ref().map(|supply| supply.workspace(repo, None));
+        let Some(workspace) = workspace else { return answer(reply, Err(Trouble::NoWorkspace)) };
+        self.visits.spawn(async move {
+            let seen = async {
+                let mut workspace = workspace?;
+                let repo_url = workspace.url();
+                let config = match workspace.configure().await? {
+                    Some(Event::Configured { config, .. }) => Some(config),
+                    _ => None,
+                };
+                Ok(Shopfront { repo_url, config })
+            };
+            let seen: Result<_, GitHubError> = seen.await;
+            answer(reply, seen.map_err(|problem| Trouble::GitHub(problem.to_string())));
+        });
     }
 
     fn checkouts(&self, machine: &MachineId) -> Vec<Checkout> {
@@ -507,6 +545,7 @@ impl Engine {
             shop: self.front(repo, factory),
             working: count(|stage| matches!(stage, Stage::Working { .. })),
             asking: count(|stage| matches!(stage, Stage::Asking { .. } | Stage::Stopped { .. })),
+            waiting: factory.orders().filter_map(waits).take(WAITING_SHOWN).collect(),
             machines: self.works.site(repo)?.given.into_keys().collect(),
         })
     }
@@ -530,8 +569,9 @@ impl Engine {
 
     fn lent(&self, repo: &RepoId, machine: &MachineId) -> Option<Lent> {
         let pipelines = self.works.site(repo)?.given.remove(machine)?;
-        let project = self.works.at(repo).ok()?.project(machine).cloned();
-        Some(Lent { repo: repo.clone(), project, pipelines })
+        let factory = self.works.at(repo).ok()?;
+        let (project, fit) = (factory.project(machine).cloned(), factory.fit(machine).cloned());
+        Some(Lent { repo: repo.clone(), project, pipelines, fit })
     }
 
     fn doings(&self, machine: &MachineId) -> Vec<Doing> {
@@ -745,7 +785,7 @@ impl Engine {
     async fn finish(&mut self, run: RunId, machine: MachineId, outcome: Outcome) -> Result<Receipt, Trouble> {
         let ordered = self.is_ordered(&run);
         let outcome = match outcome {
-            Outcome::Delivered(mut delivery) => {
+            Outcome::Delivered(mut delivery) if ordered => {
                 delivery.used =
                     delivery.used.filter(|used| used.len() <= 200 && self.screen([&**used]).is_ok());
                 let checks = delivery.checks.iter().flat_map(|check| [&check.what, &check.note]);
@@ -757,7 +797,10 @@ impl Engine {
             Outcome::Failed { session, reason } if ordered && self.screen([reason.as_str()]).is_err() => {
                 Outcome::Failed { session, reason: HIDDEN.to_owned() }
             }
-            other @ (Outcome::Failed { .. } | Outcome::Answered { .. } | Outcome::Unfit { .. }) => other,
+            other @ (Outcome::Delivered(_)
+            | Outcome::Failed { .. }
+            | Outcome::Answered { .. }
+            | Outcome::Unfit { .. }) => other,
         };
         Ok(self.apply(None, Event::Finished { run, machine, outcome }).await?)
     }
@@ -876,7 +919,10 @@ impl Engine {
         for Move { repo, action } in moves {
             match action {
                 Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
-                action @ (Action::Start { .. } | Action::Write(_) | Action::Drop { .. }) => {
+                action @ (Action::Start { .. }
+                | Action::Prepare { .. }
+                | Action::Write(_)
+                | Action::Drop { .. }) => {
                     others.push(Move { repo, action });
                 }
             }
@@ -966,6 +1012,18 @@ impl Engine {
                         self.keep().await;
                     }
                 }
+                Action::Prepare { machine } => {
+                    let run = (self.world.new_run)();
+                    info!(?repo, %machine, %run, "看看缺不缺东西");
+                    let preparing = Event::Preparing { machine, run };
+                    match self.works.apply(repo.as_ref(), preparing, (self.world.now_ms)()) {
+                        Ok((_, moves)) => {
+                            self.keep().await;
+                            waiting.extend(moves);
+                        }
+                        Err(refusal) => warn!(?repo, "没法准备。{refusal}"),
+                    }
+                }
                 Action::Start { order } => {
                     let run = (self.world.new_run)();
                     let started = Event::Started { order, run: run.clone() };
@@ -1020,6 +1078,23 @@ async fn stamped(people: &mut Option<mpsc::UnboundedReceiver<Stamped>>) -> Optio
         Some(people) => people.recv().await,
         None => None,
     }
+}
+
+fn waits(order: &Order) -> Option<(OrderId, String, String)> {
+    let what = match &order.stage {
+        Stage::Asking { step } => order.pipeline.step(step).map(|step| step.name.clone())?,
+        Stage::Stopped { .. } => "停下来了".to_owned(),
+        Stage::Opening
+        | Stage::Queued { .. }
+        | Stage::Working { .. }
+        | Stage::Recording
+        | Stage::Finishing
+        | Stage::Ready
+        | Stage::Cancelling
+        | Stage::Merged
+        | Stage::Cancelled => return None,
+    };
+    Some((order.id, order.spec.title().to_owned(), what))
 }
 
 fn answer<T>(reply: oneshot::Sender<T>, value: T) {

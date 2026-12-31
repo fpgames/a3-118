@@ -1,12 +1,15 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import type { Api } from "../api/api.ts";
+import { useEffect, useMemo, useState } from "preact/hooks";
+import { createApi, type Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
-import type { MachineView, Workshop } from "../generated/protocol.ts";
+import type { MachineView, Me, ProjectView, Workshop } from "../generated/protocol.ts";
 import { choices, pipelines, repo } from "../model/order.ts";
+import { busyness, inOrder, landing, owner, route, short } from "../model/project.ts";
 import { Big } from "../parts/button.tsx";
 import { GitHubMark } from "../parts/github.tsx";
+import { InProject, useHere, within } from "../parts/here.ts";
 import { go, usePath } from "../parts/hooks.ts";
+import { Menu } from "../parts/menu.tsx";
 import { Picker } from "../parts/picker.tsx";
 import { Stage } from "../parts/stage.tsx";
 import { Board } from "./board.tsx";
@@ -14,34 +17,177 @@ import { Detail } from "./detail.tsx";
 import { Machines } from "./machines.tsx";
 import { Pipelines } from "./pipelines.tsx";
 import { Place } from "./place.tsx";
+import { Projects } from "./projects.tsx";
+import { Readiness } from "./readiness.tsx";
 
 const WHY: Readonly<Record<string, string>> = {
-  denied: "这个 GitHub 账号在工作仓库里没有写入权限。找仓库管理员加上，再登录一次。",
+  denied: "这个 GitHub 账号在工厂的项目里都没有写入权限。找项目的管理员加上，再登录一次。",
   again: "刚才没有登录成，再试一次。",
 };
 
-interface AppProps {
+export interface Room {
   readonly api: Api;
   readonly live: Live;
 }
 
-export function App({ api, live }: AppProps) {
+interface AppProps {
+  readonly send: typeof fetch;
+  readonly open: (project: string) => Room;
+}
+
+interface Hall {
+  readonly me: Me;
+  readonly projects: readonly ProjectView[];
+}
+
+const LOOK_AGAIN_MS = 15_000;
+
+export function App({ send, open }: AppProps) {
+  const api = useMemo(() => createApi(send), [send]);
+  const [hall, setHall] = useState<Hall | "outside">();
+  const path = usePath();
+  const refresh = async (): Promise<void> => {
+    const [me, projects] = await Promise.all([api.me(), api.projects()]);
+    if (me.kind === "outside" || projects.kind === "outside") setHall("outside");
+    if (me.kind === "ok" && projects.kind === "ok") setHall({ me: me.value, projects: projects.value });
+  };
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), LOOK_AGAIN_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [api]);
+  const inside = hall === "outside" ? undefined : hall;
+  const next = inside && landing(path, inside.projects);
+  useEffect(() => {
+    if (next !== undefined) go(next, true);
+  }, [next]);
+  const { project, kind } = route(path);
+  return (
+    <>
+      <Stage />
+      {hall === "outside" && <Door />}
+      {hall === undefined && <p class="loading">正在打开工厂…</p>}
+      {inside && project !== undefined && (
+        <InProject value={project} key={project}>
+          <Within send={send} hall={inside} project={project} open={open} refresh={refresh} />
+        </InProject>
+      )}
+      {inside && project === undefined && next === undefined && (
+        <Lobby api={api} send={send} hall={inside} kind={kind} refresh={refresh} />
+      )}
+    </>
+  );
+}
+
+interface LobbyProps {
+  readonly api: Api;
+  readonly send: typeof fetch;
+  readonly hall: Hall;
+  readonly kind: string;
+  readonly refresh: () => Promise<void>;
+}
+
+function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
+  const { me, projects } = hall;
+  const [machines, setMachines] = useState<readonly MachineView[]>();
+  const onMachines = kind === "machines" && me.owner;
+  const look = async (): Promise<void> => {
+    const answer = await api.machines();
+    if (answer.kind === "ok") setMachines(answer.value);
+  };
+  useEffect(() => {
+    if (!onMachines) return undefined;
+    void look();
+    const timer = setInterval(() => void look(), LOOK_AGAIN_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [onMachines]);
+  const pages = [
+    { path: "/projects", on: !onMachines, name: "项目" },
+    ...(me.owner ? [{ path: "/machines", on: onMachines, name: "机器" }] : []),
+  ];
+  return (
+    <div class="wrap">
+      <header class="top">
+        <div class="brand">
+          <HomeLink>
+            <img src="/icon.png" alt="回首页" />
+          </HomeLink>
+          <div>
+            <HomeLink>
+              <Wordmark />
+            </HomeLink>
+            <span class="repo">全部项目</span>
+          </div>
+        </div>
+        <Nav pages={pages} />
+        <span class="gap" />
+        <Who api={api} me={me} live />
+      </header>
+      <Again me={me} />
+      {!onMachines && <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />}
+      {onMachines && machines && <Machines api={api} machines={machines} refresh={() => void look()} />}
+      {onMachines && !machines && <p class="empty">正在看…</p>}
+    </div>
+  );
+}
+
+function Again({ me }: { readonly me: Me }) {
+  if (me.known) return null;
+  return (
+    <section class="banner">
+      <div>
+        <h2>重新登录一次，GitHub 上才显示成你</h2>
+        <p>不重新登录也能用，只是你下的单、提的意见会先显示成工厂。</p>
+      </div>
+      <a class="small" href="/login">
+        重新登录
+      </a>
+    </section>
+  );
+}
+
+interface InsideProps {
+  readonly send: typeof fetch;
+  readonly hall: Hall;
+  readonly project: string;
+  readonly open: (project: string) => Room;
+  readonly refresh: () => Promise<void>;
+}
+
+function Within({ hall, project, open, refresh }: InsideProps) {
+  const { api, live } = useMemo(() => open(project), [open, project]);
   const [view, setView] = useState<View>(live.view());
   useEffect(() => {
     const look = (): void => {
       setView(live.view());
     };
-    look();
-    return live.watch(look);
+    const ignore = live.watch(look);
+    void live.start();
+    return () => {
+      ignore();
+      live.stop();
+    };
   }, [live]);
-  return (
-    <>
-      <Stage />
-      {view.kind === "outside" && <Door />}
-      {view.kind === "loading" && <p class="loading">正在打开工厂…</p>}
-      {view.kind === "inside" && <Shopfloor api={api} live={live} view={view} />}
-    </>
-  );
+  if (view.kind === "loading") return <p class="loading">正在打开 {project}…</p>;
+  if (view.kind === "outside")
+    return (
+      <main class="door">
+        <h1>{project}</h1>
+        <p>你没有这个项目的权限，或者它不在工厂里。</p>
+        <Big
+          onClick={() => {
+            go("/projects");
+          }}
+        >
+          看我的项目
+        </Big>
+      </main>
+    );
+  return <Shopfloor api={api} live={live} view={view} hall={hall} project={project} refreshHall={refresh} />;
 }
 
 function Wordmark() {
@@ -89,7 +235,7 @@ function Door() {
       <h1>
         <Wordmark />
       </h1>
-      <p>一间 Agent 工厂。用 GitHub 账号登录，在工作仓库里能写入的人都能进来。</p>
+      <p>一间 Agent 工厂。用 GitHub 账号登录，能写入工厂里任何一个项目的人都能进来。</p>
       {why !== undefined && <p class="problem">{why}</p>}
       <Big
         onClick={() => {
@@ -102,20 +248,20 @@ function Door() {
   );
 }
 
-const PAGES = [
-  { path: "/", kinds: ["", "p", "o"], name: "看板" },
-  { path: "/pipelines", kinds: ["pipelines"], name: "流水线" },
-  { path: "/machines", kinds: ["machines"], name: "机器" },
-] as const;
+interface Page {
+  readonly path: string;
+  readonly on: boolean;
+  readonly name: string;
+}
 
-function Nav({ kind }: { readonly kind: string }) {
+function Nav({ pages }: { readonly pages: readonly Page[] }) {
   return (
     <nav class="pages" aria-label="工厂">
-      {PAGES.map(({ path, kinds, name }) => (
+      {pages.map(({ path, on, name }) => (
         <a
           key={path}
           href={path}
-          aria-current={kinds.some((one) => one === kind) ? "page" : undefined}
+          aria-current={on ? "page" : undefined}
           onClick={(event) => {
             event.preventDefault();
             go(path);
@@ -125,6 +271,68 @@ function Nav({ kind }: { readonly kind: string }) {
         </a>
       ))}
     </nav>
+  );
+}
+
+interface WhoProps {
+  readonly api: Api;
+  readonly me: Me;
+  readonly live: boolean;
+}
+
+function Who({ api, me, live }: WhoProps) {
+  return (
+    <span class="who">
+      <span class={`lamp ${live ? "" : "off"}`} title={live ? "实时" : "断开了，正在重连"} />
+      {me.login}
+      <button
+        type="button"
+        onClick={() =>
+          void api.leave().then(() => {
+            location.assign("/");
+          })
+        }
+      >
+        退出
+      </button>
+    </span>
+  );
+}
+
+interface SwitchProps {
+  readonly projects: readonly ProjectView[];
+  readonly project: string;
+}
+
+function Switch({ projects, project }: SwitchProps) {
+  const options = inOrder(projects).map((one) => ({
+    id: one.repo,
+    view: (
+      <>
+        <span>
+          <b>{short(one.repo)}</b>
+          <small>
+            {owner(one.repo)}，{busyness(one)}
+          </small>
+        </span>
+        {one.asking > 0 && <em>{one.asking}</em>}
+      </>
+    ),
+  }));
+  return (
+    <div class="switch">
+      <Menu
+        label="项目"
+        spoken={`项目：${project}`}
+        options={options}
+        chosen={project}
+        choose={(next) => {
+          go(within(next, "/"));
+        }}
+      >
+        <b>{short(project)}</b>
+      </Menu>
+    </div>
   );
 }
 
@@ -152,13 +360,17 @@ interface ShopfloorProps {
   readonly api: Api;
   readonly live: Live;
   readonly view: Inside;
+  readonly hall: Hall;
+  readonly project: string;
+  readonly refreshHall: () => Promise<void>;
 }
 
-function Shopfloor({ api, live, view }: ShopfloorProps) {
+function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorProps) {
   const [path, orders] = [usePath(), [...view.orders.values()]];
   const [placing, setPlacing] = useState(false);
   const all = pipelines(view.shop.pipelines, orders);
-  const [, kind = "", id = ""] = path.split("/");
+  const { kind, id } = route(path);
+  const here = useHere();
   const onFloor = kind === "machines" || kind === "pipelines";
   const { machines, workshop, refresh } = useFloor(api, view, onFloor);
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
@@ -175,33 +387,31 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
             <HomeLink>
               <Wordmark />
             </HomeLink>
-            <RepoLink url={view.shop.repo_url} />
+            {hall.projects.length > 1 ? (
+              <Switch projects={hall.projects} project={project} />
+            ) : (
+              <RepoLink url={view.shop.repo_url} />
+            )}
           </div>
         </div>
-        <Nav kind={kind} />
+        <Nav
+          pages={[
+            { path: "/projects", on: false, name: "项目" },
+            { path: here("/"), on: !onFloor, name: "看板" },
+            { path: here("/pipelines"), on: kind === "pipelines", name: "流水线" },
+            { path: here("/machines"), on: kind === "machines", name: "机器" },
+          ]}
+        />
         {current && !onFloor && (
           <Picker
             choices={choices(all, orders)}
             chosen={current.id}
             choose={(next) => {
-              go(`/p/${next}`);
+              go(here(`/p/${next}`));
             }}
           />
         )}
-        <span class="who">
-          <span class={`lamp ${view.live ? "" : "off"}`} title={view.live ? "实时" : "断开了，正在重连"} />
-          {view.me.login}
-          <button
-            type="button"
-            onClick={() =>
-              void api.leave().then(() => {
-                location.assign("/");
-              })
-            }
-          >
-            退出
-          </button>
-        </span>
+        <Who api={api} me={view.me} live={view.live} />
         <Big
           disabled={view.shop.pipelines.length === 0}
           onClick={() => {
@@ -211,6 +421,7 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
           下单
         </Big>
       </header>
+      <Again me={view.me} />
       {typeof view.shop.problem === "string" && (
         <section class="banner bad">
           <div>
@@ -224,12 +435,14 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
       )}
       {kind === "o" && !order && <p class="empty">没有 #{id} 这张订单。</p>}
       {kind === "machines" && machines && (
-        <Machines
+        <Readiness
           api={api}
-          admin={view.me.admin}
+          me={view.me}
+          repo={project}
           machines={machines}
           pipelines={view.shop.pipelines}
-          refresh={() => void refresh()}
+          refresh={refresh}
+          removed={refreshHall}
         />
       )}
       {kind === "pipelines" && workshop && (
@@ -255,7 +468,7 @@ function Shopfloor({ api, live, view }: ShopfloorProps) {
           placed={(made) => {
             live.put(made);
             setPlacing(false);
-            go(`/p/${made.pipeline.id}`);
+            go(here(`/p/${made.pipeline.id}`));
           }}
         />
       )}

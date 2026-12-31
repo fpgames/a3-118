@@ -327,4 +327,13 @@ async fn a_connected_machine_starts_on_a_project_as_soon_as_it_is_given() {
     let given = json!({ "machines": [{ "machine": "mac-7", "pipelines": ["one"] }] });
     assert_eq!(server.admin(Method::PUT, &at(TOOL, "machines"), given).await.0, StatusCode::OK);
     server.finishes(TOOL, 1).await;
+    let tuned = json!({ "enabled": true, "slots": 5 });
+    assert_eq!(server.admin(Method::PUT, "/v1/machines/mac-7", tuned).await.0, StatusCode::OK);
+    let (_, machines) = server.admin(Method::GET, "/v1/machines", Value::Null).await;
+    assert_eq!(machines.pointer("/0/tuning/slots"), Some(&json!(5)));
+    assert_eq!(
+        machines.pointer("/0/projects/1/pipelines"),
+        Some(&json!(["one"])),
+        "改整台的设置，不动每个项目的"
+    );
 }

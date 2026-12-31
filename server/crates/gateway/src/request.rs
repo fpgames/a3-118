@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use a3_core::{
-    Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Given, Machine, MachineId,
+    Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Fit, Given, Machine, MachineId,
     Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
     Refusal, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
@@ -128,6 +128,7 @@ pub struct Summary {
     pub shop: Shopfront,
     pub working: usize,
     pub asking: usize,
+    pub waiting: Vec<(OrderId, String, String)>,
     pub machines: Vec<MachineId>,
 }
 
@@ -136,6 +137,19 @@ pub struct Errand {
     pub repo: RepoId,
     pub order: OrderId,
     pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub repo: RepoId,
+    pub private: bool,
+}
+
+#[derive(Debug)]
+pub struct Offers {
+    pub known: bool,
+    pub repos: Vec<Offered>,
+    pub more_url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -176,6 +190,7 @@ pub struct Doing {
 #[derive(Debug)]
 pub struct Lent {
     pub repo: RepoId,
+    pub fit: Option<Fit>,
     pub project: Option<Project>,
     pub pipelines: Option<BTreeSet<PipelineId>>,
 }
@@ -312,6 +327,10 @@ pub enum Local {
         name: StepId,
         reply: oneshot::Sender<Result<Option<String>, Trouble>>,
     },
+    Recheck {
+        machine: MachineId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
     Choose {
         step: StepKey,
         model: Option<Model>,
@@ -339,6 +358,18 @@ pub enum Request {
     Checkouts {
         machine: MachineId,
         reply: oneshot::Sender<Vec<Checkout>>,
+    },
+    Offers {
+        person: Person,
+        reply: oneshot::Sender<Result<Offers, Trouble>>,
+    },
+    Peek {
+        repo: RepoId,
+        reply: oneshot::Sender<Result<Shopfront, Trouble>>,
+    },
+    Known {
+        person: Person,
+        reply: oneshot::Sender<Result<bool, Trouble>>,
     },
     Find {
         repo: RepoId,

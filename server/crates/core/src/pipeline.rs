@@ -45,6 +45,7 @@ pub struct Pipeline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub pipelines: Vec<Pipeline>,
+    pub prepare: Option<Skill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,7 +136,7 @@ impl Pipeline {
 
 impl Config {
     pub fn plain() -> Self {
-        Self { pipelines: vec![Pipeline::plain()] }
+        Self { pipelines: vec![Pipeline::plain()], prepare: None }
     }
 
     pub fn find(&self, id: &PipelineId) -> Option<&Pipeline> {
@@ -145,12 +146,14 @@ impl Config {
     pub fn skills(text: &str) -> Result<BTreeSet<String>, ConfigError> {
         let names = BTreeMap::new();
         let config = Self::read(text, &names, false)?;
+        let prepare = config.prepare.map(|skill| skill.name);
         let steps = config.pipelines.into_iter().flat_map(|pipeline| pipeline.steps);
         Ok(steps
             .filter_map(|step| match step.kind {
                 StepKind::Session { skill: Some(skill), .. } => Some(skill.name),
                 StepKind::Session { skill: None, .. } | StepKind::Human => None,
             })
+            .chain(prepare)
             .collect())
     }
 
@@ -184,7 +187,7 @@ impl Config {
                 return top.wrong(format!("第 {} 行第 {} 列不是正确的 JSON", error.line(), error.column()));
             }
         };
-        let fields = top.object(&value, &["$schema", "pipelines"])?;
+        let fields = top.object(&value, &["$schema", "pipelines", "prepare"])?;
         let Some(Value::Object(listed)) = fields.get("pipelines") else {
             return top.wrong("要有 pipelines，里面写每条流水线");
         };
@@ -192,7 +195,16 @@ impl Config {
             return top.wrong(format!("pipelines 里要有 1 到 {MOST_PIPELINES} 条流水线"));
         }
         let pipelines = listed.iter().map(|(id, value)| pipeline(id, value, skills, complete));
-        Ok(Self { pipelines: pipelines.collect::<Result<_, _>>()? })
+        let pipelines = pipelines.collect::<Result<_, _>>()?;
+        let prepare = match top.text(fields, "prepare")? {
+            None => None,
+            Some(name) => match skills.get(&name) {
+                Some(text) => Some(Skill { name, text: text.clone() }),
+                None if complete => return top.wrong(format!("prepare 要的 Skill {name} 找不到")),
+                None => Some(Skill { name, text: String::new() }),
+            },
+        };
+        Ok(Self { pipelines, prepare })
     }
 }
 
@@ -476,6 +488,19 @@ mod tests {
         let names: Vec<_> =
             Config::parse(&first, &skills()).unwrap().pipelines.into_iter().map(|one| one.id).collect();
         assert_eq!(names, [PipelineId::parse("work").unwrap(), PipelineId::parse("other").unwrap()]);
+    }
+
+    #[test]
+    fn what_a_machine_needs_is_a_skill_too_and_survives_editing() {
+        let text = with(r#"{"id":"do"}"#).replacen('{', r#"{"prepare":"tools","#, 1);
+        assert!(Config::skills(&text).unwrap().contains("tools"));
+        let missing = Config::parse(&text, &BTreeMap::new()).unwrap_err().to_string();
+        assert_eq!(missing, "prepare 要的 Skill tools 找不到");
+        let skills = BTreeMap::from([("tools".to_owned(), "装好编译器".to_owned())]);
+        let config = Config::parse(&text, &skills).unwrap();
+        assert_eq!(config.prepare.unwrap().text, "装好编译器");
+        let edited = Config::with(Some(&text), &super::Pipeline::plain()).unwrap();
+        assert_eq!(Config::parse(&edited, &skills).unwrap().prepare.unwrap().name, "tools");
     }
 
     #[test]

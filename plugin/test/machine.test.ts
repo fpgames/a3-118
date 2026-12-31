@@ -632,6 +632,17 @@ test("几个项目各拉各的，活开在自己的项目里，不再用的移�
   expect(JSON.stringify(cindy.saved)).not.toContain(REPO.url);
 });
 
+test("准备用的会话从主线开，名字看得出是准备哪个项目", async () => {
+  link.repos = [REPO];
+  await steps(1);
+  await breathe();
+  await steps(1);
+  link.coming.push({ run: "r1", text: "装好", delivers: true, branch: "HEAD", repo: REPO.id });
+  await steps(1);
+  expect(cindy.places.get("s-1")).toMatchObject({ branch: "HEAD" });
+  expect(cindy.titles.get("s-1")).toBe("工厂准备 game");
+});
+
 test("更新插件以后，原来那份项目接着用，不重新拉", async () => {
   const project = "/projects/game-factory-9";
   cindy.projects.set(project, REPO.url);

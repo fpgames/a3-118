@@ -1,5 +1,6 @@
 import type { OrderView } from "../generated/protocol.ts";
 import { ago, cells, cover, gist, moment, mood, progress, returns, status } from "../model/order.ts";
+import { useHere } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
 
 interface CardProps {
@@ -8,16 +9,17 @@ interface CardProps {
 }
 
 export function Card({ order, nowMs }: CardProps) {
+  const here = useHere();
   const [image, note, at, back] = [cover(order), gist(order), progress(order), returns(order)];
   const last = order.attempts.at(-1)?.at_ms ?? order.placed_at_ms;
   return (
     <a
       class={`card ${mood(order)} ${image === undefined ? "" : "pictured"}`}
-      href={`/o/${order.number}`}
+      href={here(`/o/${order.number}`)}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey) return;
         event.preventDefault();
-        go(`/o/${order.number}`);
+        go(here(`/o/${order.number}`));
       }}
     >
       <div class="card-top">

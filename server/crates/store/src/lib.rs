@@ -192,7 +192,7 @@ impl Store {
         let machines = understood::<Machine>(bodies.fetch_all(&mut self.connection).await?, "机器");
         let given: Given =
             machines.into_iter().map(|machine| (machine.id, machine.tuning.pipelines)).collect();
-        let (name, site) = (repo.as_str(), json(&Site { repo: repo.clone(), given }));
+        let (name, site) = (repo.as_str(), json(&Site { repo: repo.clone(), given, fits: BTreeMap::new() }));
         let mut transaction = self.connection.begin().await?;
         for old in [
             sqlx::query!("UPDATE orders SET repo = $1 WHERE repo = ''", name),

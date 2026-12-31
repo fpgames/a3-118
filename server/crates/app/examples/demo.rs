@@ -6,17 +6,24 @@ use std::{
     future::pending,
     path::{Path, PathBuf},
     pin::pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use a3_app::{Client, Setup, Supply, Tools, World, new_order_key, serve};
-use a3_fake::{Database, GitHub, LOGIN, REPO, TOKEN, catalog};
+use a3_fake::{Database, GitHub, LOGIN, REPO, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config, Door, LoginSettings, Settings};
-use a3_protocol::{Look, OrderState, OrderView, PlaceOrder, Tickets, Work};
+use a3_protocol::{Hello, Look, OrderState, OrderView, PlaceOrder, Tickets, Work};
 use a3_store::Store;
+use aws_lc_rs::{
+    encoding::AsDer,
+    rsa::{KeyPair, KeySize},
+};
 use axum::{
     Router,
     body::Bytes,
@@ -24,6 +31,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
     routing::put,
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::sleep};
@@ -33,6 +41,10 @@ const URL: &str = "http://127.0.0.1:8119";
 const MOMENT: Duration = Duration::from_millis(300);
 const LONG_S: u64 = 3600;
 const MD5: &str = "d41d8cd98f00b204e9800998ecf8427e";
+
+const TOOL_PIPELINES: &str = r#"{"prepare":"tools","pipelines":{
+    "dev":{"name":"开发","when":"要改代码","steps":[
+        {"id":"write","name":"写代码"},{"id":"accept","name":"你验收","human":true,"back":"write"}]}}}"#;
 
 type Shelf = Arc<Mutex<BTreeMap<String, (String, Bytes)>>>;
 
@@ -131,7 +143,7 @@ fn act(title: &str, step: &str, number: usize) -> Act {
 
 struct Machine {
     http: reqwest::Client,
-    client: Arc<Client>,
+    checked: AtomicBool,
     token: String,
     images: Vec<Bytes>,
 }
@@ -154,9 +166,12 @@ impl Machine {
                             tokio::spawn(self.clone().answer(serde_json::from_str(data).unwrap()));
                         }
                         Some("hello") => {
-                            let request = self.http.post(format!("{URL}/v1/project"));
-                            let ready = request.bearer_auth(&self.token).json(&json!({ "kind": "ready" }));
-                            ready.send().await.unwrap();
+                            let hello: Hello = serde_json::from_str(data).unwrap();
+                            for repo in hello.repos.into_iter().flatten().filter_map(|link| link.repo) {
+                                let request = self.http.post(format!("{URL}/v1/project?repo={repo}"));
+                                let ready = json!({ "kind": "ready" });
+                                request.bearer_auth(&self.token).json(&ready).send().await.unwrap();
+                            }
                         }
                         Some("look") => {
                             let look: Look = serde_json::from_str(data).unwrap();
@@ -177,11 +192,14 @@ impl Machine {
     }
 
     async fn answer(self: Arc<Self>, work: Work) {
-        let Work { run, session, team, model, .. } = work;
+        if work.branch.as_deref() == Some("HEAD") {
+            return self.check(&work.run).await;
+        }
+        let Work { run, session, team, model, repo, .. } = work;
         let used = model.map_or_else(|| "River 快版".to_owned(), |model| model.name);
         let main = session.unwrap_or_else(|| format!("s-{run}"));
         self.post(&format!("{run}/session"), &json!({ "session": main })).await;
-        let order = self.order(&run).await;
+        let order = self.order(&run, repo).await;
         let step = order.step.clone().unwrap();
         let number = order.attempts.iter().filter(|attempt| attempt.step == step).count() + 1;
         let Act { seconds, verdict, note, checks, files } = act(&order.title, &step, number);
@@ -203,9 +221,34 @@ impl Machine {
         self.post(&format!("{run}/result"), &body).await;
     }
 
-    async fn order(&self, wanted: &str) -> OrderView {
+    async fn check(&self, run: &str) {
+        self.post(&format!("{run}/session"), &json!({ "session": format!("s-{run}") })).await;
+        sleep(Duration::from_secs(3)).await;
+        let again = self.checked.swap(true, Ordering::Relaxed);
+        let tool =
+            |what: &str, verdict: &str, note: &str| json!({ "what": what, "verdict": verdict, "note": note });
+        let runtime = tool("Node.js", "passed", "24.22");
+        let compiler = if again {
+            tool("编译器", "passed", "23.1")
+        } else {
+            tool("编译器", "failed", "要 23.1 以上，现在没装。官网下载安装包，装完重启 Cindy")
+        };
+        let (verdict, note) = if again {
+            ("passed", "都齐了")
+        } else {
+            ("rejected", "缺编译器，装好后点「再查一次」")
+        };
+        let body = json!({
+            "kind": "delivered", "session": format!("s-{run}"), "verdict": verdict, "note": note,
+            "checks": [runtime, compiler],
+        });
+        self.post(&format!("{run}/result"), &body).await;
+    }
+
+    async fn order(&self, wanted: &str, repo: Option<String>) -> OrderView {
+        let client = Client::new(URL, Secret::parse(&"a".repeat(40)).unwrap()).unwrap().on(repo);
         loop {
-            let orders = self.client.orders().await.unwrap();
+            let orders = client.orders().await.unwrap();
             let ours =
                 |order: &OrderView| matches!(&order.state, OrderState::Working { run, .. } if run == wanted);
             if let Some(order) = orders.into_iter().find(ours) {
@@ -327,6 +370,11 @@ async fn knock(http: reqwest::Client) {
     }
 }
 
+fn app_key() -> String {
+    let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
+    BASE64_STANDARD.encode(BASE64_STANDARD.encode(pair.as_der().unwrap().as_ref()))
+}
+
 #[tokio::main]
 async fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -336,13 +384,17 @@ async fn main() {
     let example = root.join("pipelines/example");
     put_example(&github, &example, &example);
     github.allow(LOGIN, "admin");
+    let tool = github.tool();
+    tool.put_pipelines(TOOL_PIPELINES, &["tools"]);
+    tool.allow(LOGIN, "admin");
+    github.use_app();
 
     let access = Access::parse(&admin, &format!("mac-7={token},studio-2={}", "s".repeat(40))).unwrap();
     let config = Config::parse(Settings {
         repo: REPO.to_owned(),
-        token: TOKEN.to_owned(),
-        app_id: String::new(),
-        app_key: String::new(),
+        token: String::new(),
+        app_id: "app-id".to_owned(),
+        app_key: app_key(),
         sign_key: "k".repeat(40),
         api: github.url.clone(),
         web: github.url.clone(),
@@ -363,8 +415,10 @@ async fn main() {
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };
 
-    let client = Arc::new(Client::new(URL, Secret::parse(&admin).unwrap()).unwrap());
-    let machine = Arc::new(Machine { http: reqwest::Client::new(), client: client.clone(), token, images });
+    let client = Client::new(URL, Secret::parse(&admin).unwrap()).unwrap();
+    let client = Arc::new(client.on(Some(REPO.to_owned())));
+    let machine =
+        Arc::new(Machine { http: reqwest::Client::new(), checked: AtomicBool::new(false), token, images });
     let listener = TcpListener::bind(ADDRESS).await.unwrap();
     println!("打开 {URL}");
     let served = tokio::join!(
