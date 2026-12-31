@@ -405,8 +405,14 @@ fn a_machine_gets_no_work_until_it_has_what_the_project_needs() {
     let runs = site.runs;
     site.arrives(&mac());
     assert_eq!(site.runs, runs, "查过的不用每次连上都再查");
-    site.does(Some(&game()), preparing("还要链接器"));
-    assert!(site.checking(&game(), &mac()).is_some(), "要的东西变了就重新查");
+    for number in 2..=4 {
+        site.orders(&game(), number, "one");
+    }
+    assert_eq!(site.wait(&game(), 4), Some(Wait::Busy));
+    let (_, moves) = site.works.apply(Some(&game()), preparing("还要链接器"), 1).unwrap();
+    assert_eq!(site.wait(&game(), 4), Some(Wait::Unready), "要的东西变了，马上就不算准备好");
+    site.carry_out(moves);
+    assert!(site.checking(&game(), &mac()).is_some(), "自己重新查");
 }
 
 #[test]
