@@ -8,7 +8,7 @@
 |---|---|
 | [Dockerfile](Dockerfile) | 打镜像，里面有 Server、界面和推代码用的 git |
 | [compose.yaml](compose.yaml) | 在主机上跑起来的例子 |
-| [compatibility.json](compatibility.json) | 插件通讯协议和存储格式的兼容代号，不兼容时分别增加对应的数字。数据库迁移目录另行核对 |
+| [compatibility.json](compatibility.json) | 通讯和存储格式的兼容代号、所有接单插件必须满足的最低版本。数据库迁移目录另行核对 |
 | [a3-update.service](a3-update.service)、[a3-update.timer](a3-update.timer) | 由主机管理员按需安装的 systemd 服务与定时器 |
 | [.env.example](.env.example) | 要填的环境变量。复制成 `.env` 再填，`.env` 不提交 |
 | [nginx.conf](nginx.conf) | 前面用 nginx 接 HTTPS 时的例子。事件流和 `/git/` 要关掉缓冲，交代码的地址要放宽大小，`/v1/admin/` 不对外。`/git/` 的地址里带着机器的凭据，不记访问日志 |

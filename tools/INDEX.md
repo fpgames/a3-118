@@ -8,7 +8,7 @@
 | `public/` | 公开检查 | 密钥、本机路径、真实的 IP 地址、内网域名 |
 | `comments/` | 注释检查 | 代码里的注释 |
 | `release/` | `run.ts` 查插件的版本号，`publish.ts` 发布新版 | 改了插件却没改版本号，装过的人收不到 |
-| `update/` | `compat.ts` 交叉验证前后两版插件与 Server，`run.ts` 负责[主机更新](../deploy/update.md)和退回 | 版本不兼容、备份失败、主线变化、原本在线的机器没连回来 |
+| `update/` | `compat.ts` 交叉验证前后两版插件与 Server，`run.ts` 负责[主机更新](../deploy/update.md)和退回，`notice.ts` 核对通知内容 | 未发布正式插件、机器版本不满足、版本不兼容、备份失败、主线变化、原本在线的机器没连回来 |
 | `types/` | 从 Server 生成 TypeScript 类型 | 两边对不上 |
 | `db/` | 用 Docker 起一个测试用的 Postgres，更新 `server/.sqlx` | 写错的 SQL |
 

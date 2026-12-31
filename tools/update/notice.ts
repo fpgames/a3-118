@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { field, revision, version } from "./rollout.ts";
+import { field, revision, version, type State } from "./rollout.ts";
+import { parse } from "./commands.ts";
 
 type Notice = { readonly revision: string } & (
   | { readonly kind: "waiting"; readonly minimum: string; readonly machines: readonly string[] }
@@ -49,4 +50,24 @@ export function message(data: unknown, now = Date.now()) {
       .update(sha + " " + kind + " " + text)
       .digest("hex");
   return { id, text };
+}
+
+export function report(
+  dir: string,
+  state: State,
+  live: string | undefined,
+  latest: () => string,
+  now = Date.now(),
+) {
+  const path = join(dir, "notice.json");
+  if (!existsSync(path) || state.kind === "switching") return null;
+  const data = parse(readFileSync(path, "utf8"));
+  const note = message(data, now);
+  if (!note || state.current.digest !== live) return null;
+  const kind = field(data, "kind");
+  const sha = field(data, "revision");
+  if (kind === "waiting") {
+    if (state.kind !== "ready" || sha === state.current.revision || sha !== latest()) return null;
+  } else if (sha !== state.current.revision || (kind === "restored") !== (state.kind === "held")) return null;
+  return { ...note, kind, at: field(data, "at"), revision: sha };
 }

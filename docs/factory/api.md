@@ -107,6 +107,12 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 - 收到 `reset`，说明中间缺得太多，或者机器、模型、流水线变了。把手上的全部重新取一遍。
 - 不认识的 `kind` 跳过就行，以后会加新的。
 
+## 提前提醒插件升级
+
+主机上的 `a3-118 machines --prepare-plugin 0.16.0` 用管理口令向 `PUT /v1/admin/plugin-update` 提交 JSON 字符串形式的最低版本，再读回所有机器的版本、在线状态和是否需要核对。管理接口不向公网开放，机器不能发预告。预告只在内存里保留 35 分钟，不影响派活。
+
+机器事件流里的 `plugin_update` 含 `minimum` 和 `required`。预告的 `required` 为假，最低版本是空字符串表示预告到期。已低于运行中 Server 的硬性要求时只返回 `required` 为真的升级事件，不建立接单会话。旧版插件可以忽略不认识的事件。
+
 ## 看工厂拓扑
 
 `GET /v1/topology` 返回机器列表，每台机器的 `doing` 列出正在执行的项目、订单、步骤、起始时间和是否等人。`network` 里有这次 Server 启动后重连的次数 `reconnects`，有记录时还会给出最近断线时间 `disconnected_at_ms` 和通讯往返毫秒数 `round_trip_ms`。

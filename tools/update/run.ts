@@ -5,7 +5,7 @@ import { host } from "./docker.ts";
 import { parse } from "./commands.ts";
 import { latest, resolveRelease } from "./github.ts";
 import { update, readState, revision, WaitingForPlugins, type State } from "./rollout.ts";
-import { record } from "./notice.ts";
+import { record, report } from "./notice.ts";
 
 const dir = ".a3-update";
 function operate(db: DatabaseSync): string {
@@ -28,6 +28,7 @@ function operate(db: DatabaseSync): string {
   }
   if (typeof data !== "string") throw new Error("请先登记正在使用的主线版本");
   const state = readState(parse(data));
+  if (action === "notice") return JSON.stringify(report(dir, state, machine.live(), latest));
   if (action === "status") {
     return JSON.stringify({
       kind: state.kind,
@@ -43,7 +44,7 @@ function operate(db: DatabaseSync): string {
     return "已恢复，下次检查再更新";
   }
   if (action !== "apply" && action !== "rollback")
-    throw new Error("请使用 status、adopt、apply、rollback 或 resume");
+    throw new Error("请使用 status、notice、adopt、apply、rollback 或 resume");
   if (state.kind !== "ready" || action === "rollback") {
     if (state.kind === "switching") process.exitCode = 1;
     const result = update(machine, state);
