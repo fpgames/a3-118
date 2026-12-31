@@ -174,6 +174,25 @@ test("断网时做完的，重开并连上后补交", async () => {
   expect(link.results).toHaveLength(1);
 });
 
+test("一下来几百件，记得下的马上开，记不下的等有空位再开，一件都不退", async () => {
+  const chosen = model({ device: "d".repeat(64) });
+  cindy.shelves.set(chosen.device ?? undefined, open([entry()]));
+  const runs = Array.from({ length: 300 }, (_, index) => `run-${String(index).padStart(12, "0")}`);
+  link.coming.push(...runs.map((run) => ({ run, text: "做", delivers: true, model: chosen })));
+  await steps(1);
+  const first = cindy.sent.size;
+  expect(first).toBeGreaterThan(100);
+  expect(first).toBeLessThan(300);
+  for (let round = 0; round < 20; round += 1) {
+    expect(new TextEncoder().encode(JSON.stringify(cindy.saved)).length).toBeLessThan(64_000);
+    for (const key of cindy.sent.keys()) machine.settled(key.replace("host-", ""));
+    now += 11 * 60_000;
+    await steps(1);
+  }
+  expect(cindy.sent.size).toBe(300);
+  expect(link.results).toEqual([]);
+});
+
 test("Server 不认的结果只交一次，不会一直重试", async () => {
   link.coming.push({ run: "r1", text: "你好" });
   await steps(1);

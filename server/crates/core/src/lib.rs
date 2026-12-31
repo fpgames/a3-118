@@ -40,4 +40,3 @@ pub const DESCRIPTION_LIMIT: usize = 50_000;
 pub const PULL_TITLE_LIMIT: usize = 200;
 pub const FILE_LIMIT_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub const FILES_PER_RUN: usize = 200;
-pub const SLOTS: usize = 3;

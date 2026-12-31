@@ -17,6 +17,7 @@ import {
   proposalText,
   removeStep,
   sharedBy,
+  slotsText,
   standing,
   type Draft,
 } from "../src/model/factory.ts";
@@ -60,6 +61,8 @@ test("机器的情况一句话说清", () => {
   const hour = 3_600_000;
   expect(standing(machine(), 0)).toBe("在线，接活中");
   expect(standing(machine({ tuning: { enabled: false, slots: 1 } }), 0)).toBe("在线，暂停接活");
+  const limits = [{ enabled: true }, { enabled: true, slots: null }, { enabled: true, slots: 50 }];
+  expect(limits.map(slotsText)).toEqual(["不限", "不限", "最多 50 张"]);
   expect(standing(machine({ project: { kind: "preparing" } }), 0)).toBe("在线，正在准备项目");
   const broken = machine({ project: { kind: "broken", reason: "拉不下来" } });
   expect(standing(broken, 0)).toBe("在线，项目没准备好，先不派活");

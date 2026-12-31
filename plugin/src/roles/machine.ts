@@ -98,7 +98,8 @@ const CALL_LIMIT = 20;
 const UNANSWERED =
   "会话停下来等人点确认，叫了很多次都没有人点，先停下。去 Cindy 里看它要做什么，再点重试，会重新问一次";
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
-const RUN_LIMIT = 200;
+const NOTEBOOK_LIMIT_BYTES = 60_000;
+const PAGE_BYTES = 1_000;
 const REMINDER_LIMIT = 2;
 
 const NO_SHEET = "没有这张任务单，可能已经做完，或者撤销了。不用再做，回报一声就行";
@@ -143,6 +144,11 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const old = book.data?.home;
     homes = book.data?.homes ?? (old ? { [old.url]: old } : {});
     return notes;
+  };
+
+  const isFull = async (): Promise<boolean> => {
+    const book = JSON.stringify({ runs: Object.fromEntries(await recall()), homes });
+    return new TextEncoder().encode(book).length + PAGE_BYTES > NOTEBOOK_LIMIT_BYTES;
   };
 
   const write = async (run: string, note: Note): Promise<void> => {
@@ -249,8 +255,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       waiting.delete(run);
       return;
     }
-    if (!note && (await recall()).size >= RUN_LIMIT) {
-      await giveBack(run, undefined, "手上的活太多，接不下了");
+    if (!note && (await isFull())) {
+      waiting.set(run, { work, sinceMs: nowMs() });
       return;
     }
     try {

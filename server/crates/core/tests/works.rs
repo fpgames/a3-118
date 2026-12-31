@@ -76,7 +76,7 @@ impl Yard {
                 .unwrap();
         }
         let mut site = Self { works, runs: 0, keys: 0, started: vec![], dropped: vec![], now_ms: 1 };
-        let tuning = Tuning { slots, ..Tuning::default() };
+        let tuning = Tuning { slots: Some(slots), ..Tuning::default() };
         site.does(None, Event::Tuned { machine: mac(), tuning });
         for repo in [game(), tool()] {
             site.does(Some(&repo), configured());
@@ -280,7 +280,7 @@ fn each_project_says_which_pipelines_a_machine_takes() {
     site.orders(&game(), 1, "one");
     site.orders(&tool(), 1, "one");
     assert_eq!((site.wait(&game(), 1), site.is_working(&tool(), 1)), (Some(Wait::NotTaken), true));
-    site.does(None, Event::Tuned { machine: mac(), tuning: Tuning { slots: 4, ..Tuning::default() } });
+    site.does(None, Event::Tuned { machine: mac(), tuning: Tuning { slots: Some(4), ..Tuning::default() } });
     assert_eq!(site.wait(&game(), 1), Some(Wait::NotTaken), "改同时做几张，不会冲掉这个项目的选择");
 }
 
@@ -432,6 +432,33 @@ fn a_check_that_never_ends_is_given_up_and_does_not_hold_the_machine() {
     assert!(site.works.site(&game()).unwrap().fits.is_empty(), "收回机器时，正在查的不用等");
 }
 
+#[test]
+fn a_machine_takes_everything_unless_someone_sets_a_limit() {
+    let mut site = Yard::new(1);
+    for number in 1..=120 {
+        site.orders(&if number % 2 == 0 { game() } else { tool() }, number, "one");
+    }
+    assert_eq!((site.load(&mac()), site.wait(&game(), 120)), (1, Some(Wait::Busy)), "设了 1 张就只做 1 张");
+    site.does(None, Event::Tuned { machine: mac(), tuning: Tuning::default() });
+    assert_eq!((site.load(&mac()), site.wait(&game(), 120)), (120, None), "取消以后排着的马上开工");
+    for slots in [Some(0), Some(1), Some(5000), None] {
+        assert_eq!(Tuning { slots, ..Tuning::default() }.is_sound(), slots != Some(0));
+    }
+}
+
+#[test]
+fn machines_without_a_limit_share_the_work() {
+    let mut site = Yard::new(1);
+    site.does(None, Event::Tuned { machine: mac(), tuning: Tuning::default() });
+    let moves = site.works.give(&game(), all(&[mac(), win()]), 1).unwrap();
+    site.carry_out(moves);
+    site.arrives(&win());
+    for number in 1..=20 {
+        site.orders(&game(), number, "one");
+    }
+    assert_eq!((site.load(&mac()), site.load(&win())), (10, 10));
+}
+
 proptest! {
     #[test]
     fn whatever_happens_no_machine_is_overloaded_or_borrowed(
@@ -461,8 +488,7 @@ proptest! {
                 }
             }
             for (machine, _) in site.works.machines() {
-                let most = if machine.id == mac() { slots } else { Tuning::default().slots };
-                prop_assert!(site.load(&machine.id) <= most);
+                prop_assert!(site.load(&machine.id) <= slots || machine.id == win());
             }
             for repo in [game(), tool()] {
                 let given = site.works.site(&repo).unwrap().given;
