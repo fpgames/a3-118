@@ -246,6 +246,7 @@ async fn only_the_owner_adds_and_removes_projects() {
         (Method::PUT, at(REPO, "machines"), json!({ "machines": [] })),
         (Method::DELETE, format!("/v1/projects/{REPO}"), Value::Null),
         (Method::GET, "/v1/knocks".to_owned(), Value::Null),
+        (Method::GET, "/v1/topology".to_owned(), Value::Null),
         (Method::POST, "/v1/machines".to_owned(), json!({ "machine": "win-1" })),
     ];
     for (method, path, body) in changes {
@@ -253,6 +254,7 @@ async fn only_the_owner_adds_and_removes_projects() {
         assert_eq!((status, text(&reply, "code").as_str()), (StatusCode::FORBIDDEN, "admin_only"), "{path}");
     }
     assert_eq!(server.sees(&keeper, "/v1/me").await.1.get("owner"), Some(&json!(true)));
+    assert_eq!(server.sees(&keeper, "/v1/topology").await.0, StatusCode::OK);
     assert_eq!(server.sees(&boss, "/v1/me").await.1.get("owner"), Some(&json!(false)));
 
     let post = async |body: Value| server.call_as("", &keeper, Method::POST, "/v1/projects", body).await;
