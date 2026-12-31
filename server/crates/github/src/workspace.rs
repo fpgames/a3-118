@@ -155,7 +155,7 @@ impl Workspace {
     }
 
     pub fn behind(config: Config, screen: Screen) -> Result<Self, GitHubError> {
-        let Config { repo, keyring, sign_key, api, web, machines: _, secrets: _ } = config;
+        let Config { repo, keyring, sign_key, api, web, machines: _, secrets: _, lfs_hosts: _ } = config;
         Ok(Self {
             web,
             api: Api::repo(api, keyring, repo.clone())?,

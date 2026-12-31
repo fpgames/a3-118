@@ -8,7 +8,7 @@ use reqwest::Method;
 
 use super::*;
 
-struct Desk {
+pub(crate) struct Desk {
     root: PathBuf,
 }
 
@@ -21,7 +21,8 @@ impl Drop for Desk {
 fn git(folder: &Path, args: &[&str]) -> String {
     let who =
         ["-c", "user.name=someone", "-c", "user.email=someone@example.com", "-c", "core.autocrlf=false"];
-    let done = Quick::new("git").current_dir(folder).args(who).args(args).output().unwrap();
+    let raw = ["-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false"];
+    let done = Quick::new("git").current_dir(folder).args(who).args(raw).args(args).output().unwrap();
     assert!(done.status.success(), "git {args:?}：{}", String::from_utf8_lossy(&done.stderr));
     String::from_utf8_lossy(&done.stdout).trim().to_owned()
 }
@@ -33,7 +34,11 @@ async fn clone(root: &Path, url: String, branch: String) {
 }
 
 impl Desk {
-    fn new(github: &GitHub) -> Self {
+    pub(crate) async fn clone(&self, url: String, branch: String) {
+        clone(&self.root, url, branch).await;
+    }
+
+    pub(crate) fn new(github: &GitHub) -> Self {
         let root = env::temp_dir().join(format!("a3-118-desk-{}", new_order_key()));
         fs::create_dir_all(root.join("remote")).unwrap();
         git(&root.join("remote"), &["init", "-q", "--bare", "-b", "main"]);
@@ -47,7 +52,7 @@ impl Desk {
         Self { root }
     }
 
-    fn commit(&self, name: &str, text: &str) {
+    pub(crate) fn commit(&self, name: &str, text: &str) {
         let desk = self.root.join("desk");
         fs::write(desk.join(name), text).unwrap();
         git(&desk, &["add", "-A"]);
@@ -58,7 +63,7 @@ impl Desk {
         git(&self.root.join("desk"), &["reset", "-q", "--hard", "HEAD~1"]);
     }
 
-    fn bundle(&self) -> Vec<u8> {
+    pub(crate) fn bundle(&self) -> Vec<u8> {
         let desk = self.root.join("desk");
         git(&desk, &["bundle", "create", "-q", "../code.bundle", "HEAD", "--not", "--remotes"]);
         fs::read(self.root.join("code.bundle")).unwrap()
@@ -70,7 +75,13 @@ impl Desk {
 }
 
 impl Server {
-    async fn hand_code(&self, token: &str, run: &str, session: &str, bundle: &[u8]) -> (StatusCode, Value) {
+    pub(crate) async fn hand_code(
+        &self,
+        token: &str,
+        run: &str,
+        session: &str,
+        bundle: &[u8],
+    ) -> (StatusCode, Value) {
         let edge = "edge-of-the-parts";
         let part = |about: &str| format!("--{edge}\r\ncontent-disposition: form-data; {about}\r\n\r\n");
         let mut body = format!("{}{session}\r\n", part("name=\"session\"")).into_bytes();

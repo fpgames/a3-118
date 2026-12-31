@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{net::TcpListener, sync::Notify};
 
-use crate::code;
+use crate::{bigs::Bigs, code};
 
 pub const REPO: &str = "someone/game";
 pub const TOOL: &str = "someone/tool";
@@ -87,6 +87,7 @@ struct Repo {
     down: bool,
     only_way: Option<&'static str>,
     code: Option<PathBuf>,
+    bigs: Bigs,
 }
 
 #[derive(Default)]
@@ -185,6 +186,8 @@ impl Shared {
             .route(&code("/info/refs"), get(code_branches))
             .route(&code("/git-upload-pack"), post(code_fetched))
             .route(&code("/git-receive-pack"), post(code_pushed))
+            .route(&code("/info/lfs/objects/batch"), post(big_files))
+            .route(&code("/own/objects/batch"), post(big_files))
             .route(&api("/collaborators/{person}/permission"), get(permission))
             .route(&api("/installation"), get(installation))
             .route(&api(""), get(about))
@@ -231,7 +234,8 @@ impl GitHub {
             .route("/user/installations/{id}/repositories", get(shelf))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
             .with_state(shared.clone());
-        let routes = common.merge(shared.routes()).merge(tool.routes());
+        let bigs = shared.repo().bigs.routes();
+        let routes = common.merge(shared.routes()).merge(tool.routes()).merge(bigs);
         tokio::spawn(async { axum::serve(listener, routes).await });
         Self { url, shared }
     }
@@ -308,6 +312,10 @@ impl GitHub {
     pub fn put_file(&self, path: &str, text: &str) {
         let mut repo = self.shared.repo();
         repo.branches.get_mut(MAIN).unwrap().insert(path.to_owned(), text.to_owned());
+    }
+
+    pub fn asked_for_big_files(&self) -> Vec<String> {
+        self.shared.repo().bigs.asked()
     }
 
     pub fn keep_code(&self, folder: PathBuf) {
@@ -827,6 +835,16 @@ async fn code_fetched(State(shared): State<Shared>, headers: HeaderMap, body: By
 async fn code_pushed(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
     let folder = shared.repo().code.clone();
     code::objects(folder, "git-receive-pack", &headers, body).await
+}
+
+async fn big_files(
+    State(shared): State<Shared>,
+    Extension(Writer(who)): Extension<Writer>,
+    headers: HeaderMap,
+    Json(wanted): Json<Value>,
+) -> Response {
+    let bigs = shared.repo().bigs.clone();
+    bigs.batch(&shared.url, &who, &headers, &wanted)
 }
 
 async fn root(state: State<Shared>, asked: Asked, headers: HeaderMap) -> Response {

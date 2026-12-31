@@ -49,6 +49,7 @@
 | `A3_GITHUB_SIGN_KEY` | 签名用的钥匙，自己随机生成，至少 32 个字符。Server 靠它认出哪些是自己写的 | 必填 |
 | `A3_GITHUB_API` | GitHub 接口的地址，用企业版才要改 | `https://api.github.com` |
 | `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
+| `A3_LFS_HOSTS` | 信得过哪些项目自己的 [Git LFS 服务](machines.md#走-git-lfs-的大文件)，写域名，多个用逗号隔开。会把授权带过去，别写不认识的 | 只用 GitHub 自带的 |
 
 **建议用 GitHub App。** 在 GitHub 的 Settings → Developer settings 里建一个，给 Issues、Pull requests、Contents 读写权限，生成一把私钥，回调地址见[登录](#登录)。要给别的账号或组织的项目用，把它设成公开的，别人装了也没用，工厂只碰主人加进来的项目。再把它装到要用的账号上，勾选项目。
 

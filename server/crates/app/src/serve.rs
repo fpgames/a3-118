@@ -2,6 +2,7 @@ use std::{io, path::PathBuf, sync::Arc};
 
 use a3_files::Storage;
 use a3_gateway::{Access, Http, Surroundings, Transport};
+use a3_github::Door;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -9,7 +10,7 @@ use tokio::{
 use tracing::{error, info};
 
 use crate::{
-    Supply, World,
+    World,
     engine::{Engine, Tools},
     world::new_state,
 };
@@ -37,7 +38,8 @@ pub async fn serve_with(
     let now_ms = world.now_ms.clone();
     let files = tools.storage.as_ref().map(|storage| storage.origin().to_owned());
     let probed = probe(tools.storage.clone(), now_ms());
-    let code = tools.supply.as_ref().map(Supply::source);
+    let wallet = tools.door.as_ref().map(Door::wallet);
+    let code = tools.supply.as_ref().map(|supply| supply.source(wallet));
     let engine = Engine::open(&access, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
     let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files, code };
