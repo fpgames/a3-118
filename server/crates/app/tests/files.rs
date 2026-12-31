@@ -76,7 +76,7 @@ impl Factory {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
-        let tools = Tools { storage, supply: None, door: None, store: None };
+        let tools = Tools { storage, supply: None, door: None, people: None, store: None };
         let setup = Setup { access, world: World::real(), tools, web: Some(SITE.clone()) };
         tokio::spawn(serve(listener, setup, std::future::pending()));
         Self { url, storage: endpoint, shelf }

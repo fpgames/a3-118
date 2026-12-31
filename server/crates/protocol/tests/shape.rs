@@ -18,6 +18,7 @@ fn unknown_fields_are_ignored_and_missing_ones_are_refused() {
         model: None,
         branch: None,
         repo: None,
+        author: None,
     };
     assert_eq!(work, expected);
     assert!(from_value::<Work>(json!({ "run": "r" })).is_err());

@@ -207,6 +207,10 @@ test("要交代码的活，说清怎么提交、怎么打包，不和文件混�
   for (const part of ["git bundle create out/code.bundle HEAD --not --remotes", "push_code", "不要 git push"])
     expect(both).toContain(part);
   expect(both).toContain("必须交：图片。");
+  expect(both).not.toContain("--author");
+  const author = { name: "writer", email: "6+writer@users.noreply.github.com" };
+  const signed = briefing({ ...work, expects: ["code"], author });
+  expect(signed).toContain('--author="writer <6+writer@users.noreply.github.com>"');
   expect(briefing({ ...work, expects: ["code"] })).not.toContain("必须交：");
   expect(briefing({ ...work, expects: ["image"] })).not.toContain("push_code");
 });

@@ -7,7 +7,7 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, Bytes},
     extract::{Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
@@ -26,6 +26,7 @@ pub const REPO: &str = "someone/game";
 pub const TOOL: &str = "someone/tool";
 pub const TOKEN: &str = "fake-github-token";
 pub const LOGIN: &str = "someone";
+pub const BOT: &str = "a3-118[bot]";
 const MAIN: &str = "main";
 const LAG: Duration = Duration::from_millis(400);
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";
@@ -60,6 +61,7 @@ struct Branching {
 
 #[derive(Clone)]
 struct Comment {
+    author: String,
     issue: u64,
     body: String,
     at: String,
@@ -78,6 +80,7 @@ struct Repo {
     people: BTreeMap<String, String>,
     trees: Vec<Files>,
     commits: Vec<(usize, usize)>,
+    emails: Vec<String>,
     faults: BTreeMap<usize, Fault>,
     writes: Vec<String>,
     page: usize,
@@ -86,8 +89,37 @@ struct Repo {
     code: Option<PathBuf>,
 }
 
+#[derive(Default)]
+struct App {
+    on: bool,
+    lasts_s: u64,
+    made: usize,
+    absent: Vec<&'static str>,
+    lent: BTreeMap<String, &'static str>,
+    people: BTreeMap<String, String>,
+    stale: Vec<String>,
+    renewals: BTreeMap<String, String>,
+}
+
+impl App {
+    fn grant(&mut self, person: &str) -> Value {
+        self.made += 1;
+        let (access, refresh) = (format!("ghu_{}", self.made), format!("ghr_{}", self.made));
+        self.people.insert(access.clone(), person.to_owned());
+        if self.lasts_s == 0 {
+            self.stale.push(access.clone());
+        }
+        self.renewals.insert(refresh.clone(), person.to_owned());
+        json!({ "access_token": access, "expires_in": self.lasts_s, "refresh_token": refresh })
+    }
+}
+
+#[derive(Clone)]
+struct Writer(String);
+
 #[derive(Clone, Default)]
 struct Shared {
+    app: Arc<Mutex<App>>,
     name: &'static str,
     repo: Arc<Mutex<Repo>>,
     beside: Option<Arc<Self>>,
@@ -103,10 +135,45 @@ pub struct GitHub {
 type Reply = Result<Json<Value>, Response>;
 
 impl Shared {
+    fn knows(&self, path: &str, headers: &HeaderMap) -> Option<Writer> {
+        let given = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
+        let token = if path.starts_with(&format!("/{}.git/", self.name)) {
+            let pass = BASE64_STANDARD.decode(given.strip_prefix("Basic ")?).ok()?;
+            String::from_utf8(pass).ok()?.strip_prefix("x-access-token:")?.to_owned()
+        } else if path.starts_with("/login/") {
+            return Some(Writer(String::new()));
+        } else {
+            given.strip_prefix("Bearer ")?.to_owned()
+        };
+        let app = self.app.lock().unwrap();
+        if path == "/user" {
+            let person = app.people.get(&token).map(String::as_str).or_else(|| token.strip_prefix("pass-"));
+            return Some(Writer(person?.to_owned()));
+        }
+        if path.starts_with("/app/") || path.ends_with("/installation") {
+            return (app.on && token.starts_with("ey")).then(|| Writer(BOT.to_owned()));
+        }
+        if !app.on {
+            return (token == TOKEN).then(|| Writer(LOGIN.to_owned()));
+        }
+        if let Some(repo) = app.lent.get(&token) {
+            return (*repo == self.name || path == "/graphql").then(|| Writer(BOT.to_owned()));
+        }
+        let person = app.people.get(&token).filter(|_| !app.stale.contains(&token))?.clone();
+        self.repo().people.contains_key(&person).then_some(Writer(person))
+    }
+
     fn new(name: &'static str, node: &'static str, url: &str, beside: Option<Arc<Self>>) -> Self {
         let main = BTreeMap::from([(MAIN.to_owned(), Files::new())]);
         let repo = Repo { node, branches: main, page: 100, ..Repo::default() };
-        Self { name, repo: Arc::new(Mutex::new(repo)), beside, hung: Arc::default(), url: url.to_owned() }
+        Self {
+            name,
+            repo: Arc::new(Mutex::new(repo)),
+            beside,
+            hung: Arc::default(),
+            url: url.to_owned(),
+            app: Arc::default(),
+        }
     }
 
     fn routes(&self) -> Router {
@@ -119,6 +186,7 @@ impl Shared {
             .route(&code("/git-upload-pack"), post(code_fetched))
             .route(&code("/git-receive-pack"), post(code_pushed))
             .route(&api("/collaborators/{person}/permission"), get(permission))
+            .route(&api("/installation"), get(installation))
             .route(&api(""), get(about))
             .route(&api("").replace("someone", "SomeOne"), get(about))
             .route(&api("/issues"), get(issues).post(open_issue))
@@ -149,13 +217,15 @@ impl GitHub {
     pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let tool = Shared::new(TOOL, "tool", &url, None);
-        let shared = Shared::new(REPO, "node", &url, Some(Arc::new(tool.clone())));
+        let app = Arc::<Mutex<App>>::default();
+        let tool = Shared { app: app.clone(), ..Shared::new(TOOL, "tool", &url, None) };
+        let shared = Shared { app, ..Shared::new(REPO, "node", &url, Some(Arc::new(tool.clone()))) };
         let common = Router::new()
             .route("/user", get(user))
             .route("/login/oauth/authorize", get(authorize))
             .route("/login/oauth/access_token", post(pass))
             .route("/graphql", post(ready))
+            .route("/app/installations/{id}/access_tokens", post(lend))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
             .with_state(shared.clone());
         let routes = common.merge(shared.routes()).merge(tool.routes());
@@ -167,6 +237,41 @@ impl GitHub {
     pub fn tool(&self) -> Self {
         let shared = self.shared.beside.as_deref().unwrap().clone();
         Self { url: self.url.clone(), shared }
+    }
+
+    pub fn use_app(&self) {
+        let mut app = self.shared.app.lock().unwrap();
+        (app.on, app.lasts_s) = (true, 8 * 60 * 60);
+    }
+
+    pub fn passes_last(&self, seconds: u64) {
+        self.shared.app.lock().unwrap().lasts_s = seconds;
+    }
+
+    pub fn uninstall(&self) {
+        let mut app = self.shared.app.lock().unwrap();
+        app.absent.push(self.shared.name);
+        app.lent.clear();
+    }
+
+    pub fn take_back_all_tokens(&self) {
+        self.shared.app.lock().unwrap().lent.clear();
+    }
+
+    pub fn leave(&self, person: &str) {
+        let mut app = self.shared.app.lock().unwrap();
+        app.people.retain(|_, known| known != person);
+        app.renewals.retain(|_, known| known != person);
+    }
+
+    pub fn emails(&self) -> Vec<String> {
+        self.shared.repo().emails.clone()
+    }
+
+    pub fn commenters(&self, issue: u64) -> Vec<String> {
+        let repo = self.shared.repo();
+        let ours = repo.comments.iter().filter(|comment| comment.issue == issue);
+        ours.map(|comment| comment.author.clone()).collect()
     }
 
     pub fn fail(&self, write: usize, fault: Fault) {
@@ -236,7 +341,7 @@ impl GitHub {
     }
 
     pub fn add_comment(&self, issue: u64, body: &str) {
-        self.shared.repo().comments.push(Comment::new(issue, body));
+        self.shared.repo().comments.push(Comment::new(LOGIN, issue, body));
     }
 
     pub fn settle(&self) {
@@ -272,8 +377,8 @@ impl GitHub {
 }
 
 impl Comment {
-    fn new(issue: u64, body: &str) -> Self {
-        Self { issue, body: body.to_owned(), at: now(), made: Instant::now() }
+    fn new(author: &str, issue: u64, body: &str) -> Self {
+        Self { author: author.to_owned(), issue, body: body.to_owned(), at: now(), made: Instant::now() }
     }
 
     fn shown(&self) -> Value {
@@ -385,20 +490,14 @@ fn missing() -> Response {
 }
 
 async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next) -> Response {
-    let bearer =
-        request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let visiting = request.uri().path() == "/user" && bearer.starts_with("Bearer pass-");
-    if visiting || request.uri().path().starts_with("/login/") {
-        return next.run(request).await;
-    }
-    let code = format!("Basic {}", BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}")));
-    let allowed = if request.uri().path().starts_with(&format!("/{}.git/", shared.name)) {
-        bearer == code
-    } else {
-        bearer == format!("Bearer {TOKEN}")
-    };
-    if !allowed {
+    let path = request.uri().path().to_owned();
+    let Some(writer) = shared.knows(&path, request.headers()) else {
         return refuse(StatusCode::UNAUTHORIZED, "Bad credentials");
+    };
+    let mut request = request;
+    request.extensions_mut().insert(writer);
+    if path == "/user" || path.starts_with("/login/") || path.starts_with("/app/") {
+        return next.run(request).await;
     }
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
     let fault = {
@@ -476,8 +575,12 @@ async fn issues(State(shared): State<Shared>, Query(asked): Asked) -> Response {
     paged(&shared, "/issues", &asked, found)
 }
 
-async fn open_issue(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
-    let number = shared.repo().add(text(&body, "title"), text(&body, "body"), LOGIN, None);
+async fn open_issue(
+    State(shared): State<Shared>,
+    Extension(Writer(by)): Extension<Writer>,
+    Json(body): Json<Value>,
+) -> Reply {
+    let number = shared.repo().add(text(&body, "title"), text(&body, "body"), &by, None);
     let made = shared.repo().numbered().nth(index(number)).unwrap();
     Ok(Json(made))
 }
@@ -495,8 +598,13 @@ async fn comments(State(shared): State<Shared>, Path(number): Path<u64>, Query(a
     paged(&shared, &format!("/issues/{number}/comments"), &asked, found)
 }
 
-async fn comment(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
-    let made = Comment::new(number, text(&body, "body"));
+async fn comment(
+    State(shared): State<Shared>,
+    Extension(Writer(by)): Extension<Writer>,
+    Path(number): Path<u64>,
+    Json(body): Json<Value>,
+) -> Reply {
+    let made = Comment::new(&by, number, text(&body, "body"));
     let reply = made.shown();
     shared.repo().comments.push(made);
     Ok(Json(reply))
@@ -514,7 +622,11 @@ async fn pulls(State(shared): State<Shared>, Query(asked): Asked) -> Response {
     paged(&shared, "/pulls", &asked, found)
 }
 
-async fn open_pull(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+async fn open_pull(
+    State(shared): State<Shared>,
+    Extension(Writer(by)): Extension<Writer>,
+    Json(body): Json<Value>,
+) -> Reply {
     let mut repo = shared.repo();
     let head = text(&body, "head").to_owned();
     let taken = repo
@@ -526,7 +638,7 @@ async fn open_pull(State(shared): State<Shared>, Json(body): Json<Value>) -> Rep
     }
     let draft = body.get("draft").and_then(Value::as_bool).unwrap_or_default();
     let pull = Branching { head, draft, merged: false };
-    let number = repo.add(text(&body, "title"), text(&body, "body"), LOGIN, Some(pull));
+    let number = repo.add(text(&body, "title"), text(&body, "body"), &by, Some(pull));
     let made = repo.numbered().nth(index(number)).unwrap();
     Ok(Json(made))
 }
@@ -551,9 +663,24 @@ async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body):
     repo.numbered().nth(index(number)).map(Json).ok_or_else(missing)
 }
 
-async fn user(headers: HeaderMap) -> Json<Value> {
-    let bearer = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    Json(json!({ "login": bearer.strip_prefix("Bearer pass-").unwrap_or(LOGIN) }))
+async fn user(Extension(Writer(person)): Extension<Writer>) -> Json<Value> {
+    Json(json!({ "login": person, "id": person.len() }))
+}
+
+async fn installation(State(shared): State<Shared>) -> Reply {
+    let absent = shared.app.lock().unwrap().absent.contains(&shared.name);
+    if absent { Err(missing()) } else { Ok(Json(json!({ "id": 5 }))) }
+}
+
+async fn lend(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    let wanted = body.pointer("/repositories/0").and_then(Value::as_str).ok_or_else(missing)?;
+    let repo = [REPO, TOOL].into_iter().find(|name| name.ends_with(&format!("/{wanted}")));
+    let repo = repo.ok_or_else(missing)?;
+    let mut app = shared.app.lock().unwrap();
+    app.made += 1;
+    let token = format!("ghs_{}", app.made);
+    app.lent.insert(token.clone(), repo);
+    Ok(Json(json!({ "token": token })))
 }
 
 async fn authorize(Query(query): Query<BTreeMap<String, String>>) -> Redirect {
@@ -561,12 +688,20 @@ async fn authorize(Query(query): Query<BTreeMap<String, String>>) -> Redirect {
     Redirect::to(&format!("{}?code=code-{LOGIN}&state={}", part("redirect_uri"), part("state")))
 }
 
-async fn pass(Json(body): Json<Value>) -> Json<Value> {
+async fn pass(State(shared): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
     let right = text(&body, "client_id") == "app-id" && text(&body, "client_secret") == "app-secret";
-    match text(&body, "code").strip_prefix("code-").filter(|_| right) {
-        Some(person) => Json(json!({ "access_token": format!("pass-{person}") })),
-        None => Json(json!({ "error": "bad_verification_code" })),
+    let mut app = shared.app.lock().unwrap();
+    let refused = json!({ "error": "bad_verification_code" });
+    if text(&body, "grant_type") == "refresh_token" {
+        let person = app.renewals.remove(text(&body, "refresh_token"));
+        return Json(person.filter(|_| right).map_or(refused, |person| app.grant(&person)));
     }
+    let person = text(&body, "code").strip_prefix("code-").filter(|_| right).map(ToOwned::to_owned);
+    Json(match person {
+        Some(person) if app.on => app.grant(&person),
+        Some(person) => json!({ "access_token": format!("pass-{person}") }),
+        None => refused,
+    })
 }
 
 async fn permission(State(shared): State<Shared>, Path(person): Path<String>) -> Json<Value> {
@@ -616,6 +751,8 @@ async fn add_commit(State(shared): State<Shared>, Json(body): Json<Value>) -> Re
     let tree = text(&body, "tree").strip_prefix("tree-").and_then(|tree| tree.parse().ok());
     let parents = body.get("parents").and_then(Value::as_array).map_or(0, Vec::len);
     repo.commits.push((tree.ok_or_else(missing)?, parents));
+    let email = body.pointer("/author/email").and_then(Value::as_str).unwrap_or("real@example.com");
+    repo.emails.push(email.to_owned());
     Ok(Json(json!({ "sha": format!("commit-{}", repo.commits.len() - 1) })))
 }
 

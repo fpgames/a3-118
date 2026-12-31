@@ -1,11 +1,10 @@
 use std::fmt;
 
 use a3_core::{Person, RepoId};
-use reqwest::{Client, header::ACCEPT};
 use serde::Deserialize;
-use serde_json::json;
+use tokio::sync::mpsc;
 
-use crate::{Config, GitHubError, api::Api};
+use crate::{Config, GitHubError, Stamped, Wallet, api::Api, keyring::Keyring};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -30,23 +29,12 @@ pub struct LoginSettings {
 
 #[derive(Clone)]
 pub struct Door {
-    http: Client,
-    api: Api,
+    keyring: Keyring,
+    wallet: Wallet,
     base: String,
     web: String,
     address: String,
     id: String,
-    secret: String,
-}
-
-#[derive(Deserialize)]
-struct Pass {
-    access_token: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Who {
-    login: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -73,8 +61,12 @@ impl fmt::Debug for Door {
 }
 
 impl Door {
-    pub fn new(config: &Config, settings: LoginSettings) -> Result<Self, LoginConfigError> {
-        let LoginSettings { address, id, secret } = settings;
+    pub fn new(
+        config: &Config,
+        settings: LoginSettings,
+        keeping: mpsc::UnboundedSender<Stamped>,
+    ) -> Result<Self, LoginConfigError> {
+        let LoginSettings { address, id, secret } = settings.clone();
         let address = address.trim_end_matches('/').to_owned();
         let host = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://127.0.0.1:"));
         if !host.is_some_and(|host| !host.is_empty() && !host.contains(['/', '?', '#', ' '])) {
@@ -83,11 +75,14 @@ impl Door {
         if id.is_empty() || secret.is_empty() {
             return Err(LoginConfigError::Login);
         }
-        let web = config.web.clone();
-        let api =
-            Api::new(config.api.clone(), config.token.clone()).map_err(|_| LoginConfigError::Address)?;
-        let (http, base) = (Client::new(), config.api.clone());
-        Ok(Self { http, api, base, web, address, id, secret })
+        let (web, base, keyring) = (config.web.clone(), config.api.clone(), config.keyring.clone());
+        let wallet = Wallet::new((web.clone(), base.clone()), settings, &config.sign_key, keeping);
+        let wallet = wallet.map_err(|_| LoginConfigError::Login)?;
+        Ok(Self { keyring, wallet, base, web, address, id })
+    }
+
+    pub fn wallet(&self) -> Wallet {
+        self.wallet.clone()
     }
 
     pub fn address(&self) -> &str {
@@ -102,19 +97,19 @@ impl Door {
     }
 
     pub async fn who(&self, code: &str) -> Result<Person, GitHubError> {
-        let body = json!({ "client_id": self.id, "client_secret": self.secret, "code": code });
-        let request = self.http.post(format!("{}/login/oauth/access_token", self.web)).json(&body);
-        let reply = request.header(ACCEPT, "application/json").send().await?;
-        let pass: Pass = reply.json().await.map_err(|_| GitHubError::Unreadable("登录的回复"))?;
-        let token = pass.access_token.ok_or(GitHubError::Unauthorized)?;
-        let theirs = Api::new(self.base.clone(), token)?;
-        let who: Who = theirs.get("/user").await?.ok_or(GitHubError::Unauthorized)?;
-        Person::parse(&who.login).map_err(|_| GitHubError::Unreadable("用户名"))
+        self.wallet.enter(code).await
+    }
+
+    fn at(&self, repo: &RepoId) -> Result<Api, GitHubError> {
+        Api::repo(self.base.clone(), self.keyring.clone(), repo.clone())
     }
 
     pub async fn find(&self, repo: &RepoId) -> Result<Option<RepoId>, GitHubError> {
-        let found: Option<Known> = self.api.get(&format!("/repos/{repo}")).await?;
-        let found = found.filter(|found| found.permissions.push);
+        let found: Option<Known> = match self.at(repo)?.get(&format!("/repos/{repo}")).await {
+            Err(GitHubError::Refused { status: 404, .. }) => return Ok(None),
+            found => found?,
+        };
+        let found = found.filter(|found| self.keyring.is_app() || found.permissions.push);
         found
             .map(|found| RepoId::parse(&found.full_name))
             .transpose()
@@ -123,7 +118,7 @@ impl Door {
 
     pub async fn role(&self, repo: &RepoId, person: &Person) -> Result<Option<Role>, GitHubError> {
         let path = format!("/repos/{repo}/collaborators/{person}/permission");
-        let found: Option<Permission> = self.api.get(&path).await?;
+        let found: Option<Permission> = self.at(repo)?.get(&path).await?;
         Ok(match found.as_ref().map(|found| found.permission.as_str()) {
             Some("admin") => Some(Role::Admin),
             Some("write" | "maintain") => Some(Role::Writer),

@@ -44,6 +44,9 @@ export const Model = z.object({
 });
 export type Model = z.infer<typeof Model>;
 
+export const Author = z.object({ name: z.string(), email: z.string() });
+export type Author = z.infer<typeof Author>;
+
 export const Work = z.object({
   run: z.string(),
   session: z.string().nullable().optional(),
@@ -55,6 +58,7 @@ export const Work = z.object({
   model: Model.nullable().optional(),
   branch: z.string().nullable().optional(),
   repo: z.string().nullable().optional(),
+  author: Author.nullable().optional(),
 });
 export type Work = z.infer<typeof Work>;
 
