@@ -124,6 +124,8 @@ impl Works {
             Event::Asked { .. } => tagged(None, self.yard.advance(event, now_ms)?),
             Event::Attached { run, .. }
             | Event::Prompted { run, .. }
+            | Event::Questioned { run, .. }
+            | Event::Heard { run, .. }
             | Event::Offered { run, .. }
             | Event::Stored { run, .. }
             | Event::Pushed { run, .. }
@@ -137,6 +139,7 @@ impl Works {
             | Event::PullOpened { .. }
             | Event::Started { .. }
             | Event::Recorded { .. }
+            | Event::Noted { .. }
             | Event::Readied { .. }
             | Event::Cancelled { .. }
             | Event::Commanded { .. }

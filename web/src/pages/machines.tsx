@@ -100,7 +100,7 @@ export function Machines({ api, machines, refresh }: MachinesProps) {
                   <b>{doing.title}</b>
                   <i>
                     {doing.repo ? `${short(doing.repo)} · ` : ""}
-                    {doing.step} · {doing.prompted ? "等你点" : clock(nowMs - doing.since_ms)}
+                    {doing.step} · {doing.prompted ? "在等人" : clock(nowMs - doing.since_ms)}
                   </i>
                 </a>
               ))}

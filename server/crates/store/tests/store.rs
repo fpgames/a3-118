@@ -46,6 +46,8 @@ fn order(stage: Stage) -> Order {
         described: false,
         forgiven: 0,
         commands: vec![],
+        questions: 0,
+        answers: vec![],
         placed_at_ms: 1,
     }
 }

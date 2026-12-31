@@ -20,6 +20,7 @@ import { go, useNow, usePhone } from "../parts/hooks.ts";
 import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
 import { Flow } from "./flow.tsx";
+import { Reply } from "./reply.tsx";
 
 const ROOMY = 1_000;
 const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
@@ -82,6 +83,9 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
         </div>
       </div>
       <Banner order={order} repo={repo} ask={ask} />
+      {state.kind === "working" && state.asked && (
+        <Reply key={state.asked.number} api={api} order={order} asked={state.asked} put={put} />
+      )}
       <Flow order={order} nowMs={nowMs} chosen={step} choose={setPicked} />
       <div class="columns">
         <Work key={step} order={order} step={step} repo={repo} />
@@ -402,6 +406,15 @@ function Side({ api, order, heard, nowMs }: SideProps) {
                 <p>{text}</p>
               </div>
             ))}
+        {tab === "words" &&
+          (order.answers ?? []).map(({ number, question, by, text }) => (
+            <div class="word" key={number}>
+              <h3>做的时候问过：{question}</h3>
+              <p>
+                {by} 答：{text}
+              </p>
+            </div>
+          ))}
       </div>
     </section>
   );

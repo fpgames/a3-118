@@ -10,25 +10,25 @@ use reqwest::Method;
 
 use super::*;
 
-static KEY: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static KEY: LazyLock<String> = LazyLock::new(|| {
     let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
     let der = BASE64_STANDARD.encode(pair.as_der().unwrap().as_ref());
     BASE64_STANDARD.encode(format!("-----开头-----\n{der}\n-----结尾-----\n"))
 });
 
-async fn with_app(github: &GitHub, database: &Database) -> Server {
+pub(crate) async fn with_app(github: &GitHub, database: &Database) -> Server {
     github.use_app();
     Opening { database: Some(database), app_key: &KEY, ..Opening::new(github) }.open().await
 }
 
 impl Server {
-    async fn as_someone(&self, cookie: &str, method: Method, path: &str, body: Value) -> Value {
+    pub(crate) async fn as_someone(&self, cookie: &str, method: Method, path: &str, body: Value) -> Value {
         let (status, reply) = self.call_as("", cookie, method, path, body).await;
         assert!(status.is_success(), "{path} {status} {reply}");
         reply
     }
 
-    async fn places(&self, cookie: &str, pipeline: &str) -> u64 {
+    pub(crate) async fn places(&self, cookie: &str, pipeline: &str) -> u64 {
         let body = serde_json::to_value(lamp(&key(), pipeline)).unwrap();
         let placed = self.as_someone(cookie, Method::POST, "/v1/orders", body).await;
         placed.get("number").and_then(Value::as_u64).unwrap()

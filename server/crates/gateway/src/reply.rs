@@ -107,6 +107,9 @@ impl Problem {
                 | Refusal::BadNote
                 | Refusal::BadChecks
                 | Refusal::NotByMain
+                | Refusal::NobodyToAsk
+                | Refusal::StillAsking
+                | Refusal::Unanswered
                 | Refusal::OnlyByMain => (StatusCode::CONFLICT, ErrorCode::NotReady),
                 Refusal::NoConfig => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::BadConfig),
                 Refusal::BadConfig(_) => (StatusCode::CONFLICT, ErrorCode::BadConfig),
@@ -117,7 +120,9 @@ impl Problem {
                 | Refusal::BadModel
                 | Refusal::UnknownPipeline(_)
                 | Refusal::NoSuchStep(_)
-                | Refusal::NoReason => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+                | Refusal::NoReason
+                | Refusal::NoAnswer
+                | Refusal::BadQuestion => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::UnknownOrder(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownOrder),
                 Refusal::RepeatedOrder(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedOrder),
             },

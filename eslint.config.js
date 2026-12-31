@@ -4,7 +4,15 @@ import tseslint from "typescript-eslint";
 
 export default defineConfig(
   {
-    ignores: ["**/dist/**", "**/generated/**", "server/target/**", "artifacts/**", ".cindy/**", ".claude/**"],
+    ignores: [
+      "**/dist/**",
+      "**/generated/**",
+      "server/target/**",
+      "artifacts/**",
+      ".cindy/**",
+      ".cindy-worktrees/**",
+      ".claude/**",
+    ],
   },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,

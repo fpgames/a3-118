@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use a3_core::{
     Action, Ask, Changes, Command, CommandKey, Event, Factory, File, FileKind, Given, Kept, MachineId, Move,
-    Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Receipt, Refusal, RepoId, Run, RunId, Site,
-    Spec, Stage, Work, Works, Write,
+    Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Question, Receipt, Refusal, RepoId, Run,
+    RunId, Site, Spec, Stage, Work, Works, Write,
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
@@ -233,6 +233,14 @@ impl Engine {
             }
             Request::Prompted { run, machine, prompt, reply } => {
                 answer(reply, self.apply(None, Event::Prompted { run, machine, prompt }).await);
+            }
+            Request::Questioned { run, machine, question, reply } => {
+                let receipt = self.question(run.clone(), machine, question).await;
+                info!(%run, accepted = receipt.is_ok(), "会话有问题要问");
+                answer(reply, receipt);
+            }
+            Request::Heard { run, machine, number, reply } => {
+                answer(reply, self.apply(None, Event::Heard { run, machine, number }).await);
             }
             Request::MayPush { run, machine, session, reply } => {
                 answer(reply, self.may_push(&run, &machine, &session).await);
@@ -545,7 +553,7 @@ impl Engine {
             repo: repo.clone(),
             shop: self.front(repo, factory),
             working: count(|stage| matches!(stage, Stage::Working { .. })),
-            asking: count(|stage| matches!(stage, Stage::Asking { .. } | Stage::Stopped { .. })),
+            asking: factory.orders().filter(|order| waits(order).is_some()).count(),
             waiting: factory.orders().filter_map(waits).take(WAITING_SHOWN).collect(),
             machines: self.works.site(repo)?.given.into_keys().collect(),
         })
@@ -584,7 +592,7 @@ impl Engine {
     }
 
     fn doing(&self, repo: RepoId, order: &Order, machine: &MachineId) -> Option<Doing> {
-        let Stage::Working { step, run, since_ms, held, .. } = &order.stage else { return None };
+        let Stage::Working { step, run, since_ms, held, asked, .. } = &order.stage else { return None };
         self.works.run(run).filter(|run| run.machine == *machine)?;
         let step = order.pipeline.step(step).map(|step| step.name.clone()).unwrap_or_default();
         Some(Doing {
@@ -593,7 +601,7 @@ impl Engine {
             title: order.spec.title().to_owned(),
             step,
             since_ms: *since_ms,
-            prompted: held.is_some(),
+            prompted: held.is_some() || asked.is_some(),
         })
     }
 
@@ -806,6 +814,17 @@ impl Engine {
         Ok(self.apply(None, Event::Finished { run, machine, outcome }).await?)
     }
 
+    async fn question(
+        &mut self,
+        run: RunId,
+        machine: MachineId,
+        question: Question,
+    ) -> Result<Receipt, Trouble> {
+        let choices = question.choices.iter().flat_map(|choice| [&choice.label, &choice.about]);
+        self.screen([&question.text].into_iter().chain(choices).map(String::as_str))?;
+        Ok(self.apply(None, Event::Questioned { run, machine, question }).await?)
+    }
+
     fn is_ordered(&self, run: &RunId) -> bool {
         self.works.run(run).is_some_and(|run| run.order.is_some())
     }
@@ -917,9 +936,11 @@ impl Engine {
         let (_, moves) = self.works.apply(None, event, (self.world.now_ms)())?;
         self.keep().await;
         let (mut backlog, mut others): (Vec<Parcel>, Vec<Move>) = (Vec::new(), Vec::new());
+        let mut replies = Vec::new();
         for Move { repo, action } in moves {
             match action {
                 Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
+                Action::Reply { reply, .. } => replies.push(reply),
                 action @ (Action::Start { .. }
                 | Action::Prepare { .. }
                 | Action::Write(_)
@@ -944,7 +965,7 @@ impl Engine {
             old.watcher.abort();
         }
         self.act(others).await;
-        Ok(Listening::new(repos, backlog, coming, expired))
+        Ok(Listening::new(repos, backlog, replies, coming, expired))
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
@@ -1002,6 +1023,11 @@ impl Engine {
                 Action::Send { machine, work } => {
                     let call = Call::Do(Box::new(self.parcel(repo, work).await));
                     self.dispatch(machine, call).await;
+                }
+                Action::Reply { machine, reply } => {
+                    if self.lines.contains_key(&machine) {
+                        self.dispatch(machine, Call::Reply(reply)).await;
+                    }
                 }
                 Action::Prepare { machine } => {
                     let run = (self.world.new_run)();
@@ -1089,6 +1115,7 @@ fn waits(order: &Order) -> Option<(OrderId, String, String)> {
     let what = match &order.stage {
         Stage::Asking { step } => order.pipeline.step(step).map(|step| step.name.clone())?,
         Stage::Stopped { .. } => "停下来了".to_owned(),
+        Stage::Working { asked: Some(_), .. } => "会话想问你".to_owned(),
         Stage::Opening
         | Stage::Queued { .. }
         | Stage::Working { .. }

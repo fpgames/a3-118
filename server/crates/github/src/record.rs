@@ -1,6 +1,6 @@
 use a3_core::{
-    Attempt, Check, Checked, Code, Draft, File, NameError, OrderId, OrderKey, Person, PipelineId, Placing,
-    RunId, Spec, SpecError, StepId, Verdict,
+    Answer, Attempt, Check, Checked, Choice, Code, Draft, File, NameError, OrderId, OrderKey, Person,
+    PipelineId, Placing, Question, RunId, Spec, SpecError, StepId, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,21 @@ pub(crate) enum Record {
     Order(OrderRecord),
     Pull { order: u64 },
     Step(AttemptRecord),
+    Answer(AnswerRecord),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AnswerRecord {
+    pub order: u64,
+    number: u32,
+    step: String,
+    run: String,
+    question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<Choice>,
+    by: String,
+    text: String,
+    at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +137,36 @@ impl OrderRecord {
             by: Person::parse(by.as_deref().unwrap_or(UNKNOWN))?,
             pipeline: pipeline.as_deref().map(PipelineId::parse).transpose()?,
             commit,
+        })
+    }
+}
+
+impl AnswerRecord {
+    pub fn new(OrderId(order): OrderId, answer: &Answer) -> Self {
+        Self {
+            order,
+            number: answer.number,
+            step: answer.step.to_string(),
+            run: answer.run.to_string(),
+            question: answer.question.text.clone(),
+            choices: answer.question.choices.clone(),
+            by: answer.by.to_string(),
+            text: answer.text.clone(),
+            at_ms: answer.at_ms,
+        }
+    }
+
+    pub fn read(self) -> Result<Answer, RecordError> {
+        Ok(Answer {
+            number: self.number,
+            step: StepId::parse(&self.step)?,
+            run: RunId::parse(&self.run)?,
+            question: Question { text: self.question, choices: self.choices },
+            by: Person::parse(&self.by)?,
+            text: self.text,
+            at_ms: self.at_ms,
+            heard: true,
+            noted: true,
         })
     }
 }

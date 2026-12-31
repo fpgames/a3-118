@@ -6,6 +6,9 @@ import type {
   ProjectState,
   Prompt,
   Pushed,
+  Question,
+  Reply as Told,
+  ResultReply,
   RunResult,
   Tickets,
   Work,
@@ -34,6 +37,7 @@ export interface Heard {
   readonly works: readonly Work[];
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
+  readonly replies: readonly Told[];
   readonly open?: readonly string[];
   readonly repos?: readonly Wanted[];
 }
@@ -52,6 +56,8 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
+  readonly question: (run: string, question: Question) => Promise<Answer<ResultReply>>;
+  readonly heard: (run: string, number: number) => Promise<boolean>;
   readonly code: (run: string, call: string, session: string, ticket: string) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (id: string, state: ProjectState) => Promise<boolean>;

@@ -9,7 +9,8 @@ mod pipeline;
 mod works;
 
 pub use factory::{
-    Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Run, RunState, StepKey, Work,
+    Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Reply, Run, RunState, StepKey,
+    Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
 pub use machine::{Engine, Fast, Fit, FitState, Machine, Model, Project, Tuning, Wait};
@@ -18,9 +19,9 @@ pub use name::{
 };
 pub use news::{Entry, News, NewsKind};
 pub use order::{
-    App, Attempt, Check, Checked, Code, Command, CommandKind, Delivery, Draft, Found, Held, MainSession,
-    Order, OrderId, Placing, Prompt, PromptKind, Pull, PullState, Spec, SpecError, Stage, Verdict, Write,
-    closes,
+    Answer, App, Asked, Attempt, Check, Checked, Choice, Code, Command, CommandKind, Delivery, Draft, Found,
+    Held, MainSession, Order, OrderId, Placing, Prompt, PromptKind, Pull, PullState, Question, Spec,
+    SpecError, Stage, Verdict, Write, closes,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
 pub use works::{Given, Move, Site, Works};

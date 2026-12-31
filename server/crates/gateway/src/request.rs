@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use a3_core::{
     Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Fit, Given, Machine, MachineId,
-    Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
-    Refusal, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Question,
+    Receipt, Refusal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use futures_util::{Stream, StreamExt, stream};
@@ -27,6 +27,7 @@ pub struct Parcel {
 pub enum Call {
     Do(Box<Parcel>),
     Drop(RunId),
+    Reply(Reply),
     Look(String),
 }
 
@@ -34,6 +35,7 @@ pub enum Call {
 pub struct Listening {
     pub repos: Vec<Checkout>,
     backlog: Vec<Parcel>,
+    replies: Vec<Reply>,
     coming: mpsc::Receiver<Call>,
     expired: oneshot::Receiver<()>,
 }
@@ -42,10 +44,11 @@ impl Listening {
     pub fn new(
         repos: Vec<Checkout>,
         backlog: Vec<Parcel>,
+        replies: Vec<Reply>,
         coming: mpsc::Receiver<Call>,
         expired: oneshot::Receiver<()>,
     ) -> Self {
-        Self { repos, backlog, coming, expired }
+        Self { repos, backlog, replies, coming, expired }
     }
 
     pub fn open(&self) -> impl Iterator<Item = &RunId> {
@@ -54,6 +57,7 @@ impl Listening {
 
     pub fn calls(self) -> impl Stream<Item = Call> {
         stream::iter(self.backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
+            .chain(stream::iter(self.replies.into_iter().map(Call::Reply)))
             .chain(ReceiverStream::new(self.coming))
             .take_until(self.expired)
     }
@@ -409,6 +413,18 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         prompt: Option<Prompt>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Questioned {
+        run: RunId,
+        machine: MachineId,
+        question: Question,
+        reply: oneshot::Sender<Result<Receipt, Trouble>>,
+    },
+    Heard {
+        run: RunId,
+        machine: MachineId,
+        number: u32,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     MayPush {

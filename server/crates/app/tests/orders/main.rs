@@ -1,6 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
 mod app;
+mod ask;
 mod code;
 mod control;
 mod many;

@@ -7,6 +7,7 @@ pub mod event {
     pub const HELLO: &str = "hello";
     pub const WORK: &str = "work";
     pub const DROPPED: &str = "dropped";
+    pub const REPLY: &str = "reply";
     pub const LOOK: &str = "look";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
@@ -213,6 +214,47 @@ pub struct Prompt {
 pub struct Prompted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<Prompt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Pick {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Question {
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Pick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reply {
+    pub run: String,
+    pub number: u32,
+    pub by: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Asked {
+    pub number: u32,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Pick>,
+    pub since_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AnswerView {
+    pub number: u32,
+    pub step: String,
+    pub question: String,
+    pub by: String,
+    pub text: String,
+    pub at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -426,6 +468,7 @@ pub enum Command {
     Approve { note: String },
     Back { to: String, note: String },
     Retry { note: String },
+    Answer { number: u32, note: String },
     Pause,
     Resume,
     Cancel,
@@ -437,6 +480,7 @@ pub enum CommandKind {
     Approve,
     Back,
     Retry,
+    Answer,
     Pause,
     Resume,
     Cancel,
@@ -473,6 +517,8 @@ pub enum OrderState {
         since_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<Prompt>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked: Option<Asked>,
     },
     Asking,
     Recording,
@@ -577,6 +623,8 @@ pub struct OrderView {
     pub paused: bool,
     pub can: Vec<CommandKind>,
     pub attempts: Vec<AttemptView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerView>,
     pub placed_at_ms: u64,
 }
 
@@ -624,6 +672,10 @@ pub enum NewsView {
     },
     Answered {
         step: String,
+    },
+    Questioned {
+        step: String,
+        question: String,
     },
     Pushed {
         step: String,
@@ -923,6 +975,8 @@ pub struct Protocol {
     pub file_link: FileLink,
     pub attach: Attach,
     pub prompted: Prompted,
+    pub question: Question,
+    pub reply: Reply,
     pub code: Code,
     pub pushed: Pushed,
     pub inputs: Inputs,
