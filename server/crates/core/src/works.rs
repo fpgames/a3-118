@@ -155,35 +155,32 @@ impl Works {
                 return Err(Refusal::StillWorking(machine.clone(), busy));
             }
         }
-        let event = match event {
-            Event::Tuned { machine, tuning } => {
-                Event::Tuned { machine, tuning: Tuning { pipelines: None, ..tuning } }
-            }
-            other => other,
+        let event = if let Event::Tuned { machine, tuning } = event {
+            Event::Tuned { machine, tuning: Tuning { pipelines: None, ..tuning } }
+        } else {
+            event
         };
         let (receipt, mut moves) = tagged(None, self.yard.advance(event.clone(), now_ms)?);
         for (repo, shop) in &mut self.shops {
-            let theirs = match &event {
-                Event::Ticked => event.clone(),
-                Event::Tuned { machine, tuning } => {
-                    let Some(only) = shop.given.get(machine) else { continue };
-                    let tuning = Tuning { pipelines: only.clone(), ..tuning.clone() };
-                    Event::Tuned { machine: machine.clone(), tuning }
+            let theirs = if let Event::Tuned { machine, tuning } = &event {
+                let Some(only) = shop.given.get(machine) else { continue };
+                let tuning = Tuning { pipelines: only.clone(), ..tuning.clone() };
+                Event::Tuned { machine: machine.clone(), tuning }
+            } else if let Event::Left { machine } = &event {
+                if shop.given.remove(machine).is_none() {
+                    continue;
                 }
-                Event::Left { machine } => {
-                    if shop.given.remove(machine).is_none() {
-                        continue;
-                    }
-                    self.resited.insert(repo.clone());
-                    event.clone()
+                self.resited.insert(repo.clone());
+                event.clone()
+            } else if let Event::Connected { machine, .. } | Event::Disconnected { machine } = &event {
+                if !shop.given.contains_key(machine) {
+                    continue;
                 }
-                Event::Connected { machine, .. } | Event::Disconnected { machine } => {
-                    if !shop.given.contains_key(machine) {
-                        continue;
-                    }
-                    event.clone()
-                }
-                _ => continue,
+                event.clone()
+            } else if matches!(event, Event::Ticked) {
+                event.clone()
+            } else {
+                continue;
             };
             moves.extend(tagged(Some(repo), shop.factory.advance(theirs, now_ms)?).1);
         }

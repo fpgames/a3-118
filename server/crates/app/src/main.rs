@@ -274,8 +274,8 @@ impl Login {
 
 #[derive(Args)]
 struct Server {
-    #[arg(long, env = "A3_SERVER", default_value = "http://127.0.0.1:8118")]
-    server: String,
+    #[arg(id = "to_server", long = "server", env = "A3_SERVER", default_value = "http://127.0.0.1:8118")]
+    address: String,
     #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
     admin_token: String,
     #[arg(
@@ -289,7 +289,7 @@ struct Server {
 
 impl Server {
     fn connect(&self) -> Result<Client, Failure> {
-        Ok(Client::new(&self.server, Secret::parse(&self.admin_token)?)?.on(self.project.clone()))
+        Ok(Client::new(&self.address, Secret::parse(&self.admin_token)?)?.on(self.project.clone()))
     }
 }
 

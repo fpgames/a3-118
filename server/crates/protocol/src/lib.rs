@@ -20,8 +20,8 @@ pub struct Hello {
     pub open: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<RepoLink>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub repos: Vec<RepoLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<RepoLink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -641,7 +641,6 @@ pub enum NewsView {
 pub struct Me {
     pub login: String,
     pub admin: bool,
-    #[serde(default)]
     pub owner: bool,
 }
 
@@ -688,7 +687,6 @@ pub struct MachineView {
     pub project: Option<ProjectState>,
     pub tuning: Tuning,
     pub doing: Vec<Doing>,
-    #[serde(default)]
     pub projects: Vec<Lent>,
 }
 
@@ -708,7 +706,7 @@ pub struct ProjectView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AddProject {
     pub repo: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<GiveMachine>,
 }
 
@@ -873,6 +871,9 @@ pub struct Protocol {
     pub shop: Shop,
     pub event_view: EventView,
     pub me: Me,
+    pub project_view: ProjectView,
+    pub add_project: AddProject,
+    pub give_machines: GiveMachines,
     pub project_state: ProjectState,
     pub look: Look,
     pub catalog: Catalog,

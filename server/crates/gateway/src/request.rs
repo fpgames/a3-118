@@ -17,13 +17,13 @@ pub enum Call {
 
 #[derive(Debug)]
 pub struct Listening {
-    pub repos: Vec<Lease>,
+    pub repos: Vec<Checkout>,
     pub backlog: Vec<(Option<RepoId>, Work)>,
     pub coming: mpsc::Receiver<Call>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lease {
+pub struct Checkout {
     pub repo: RepoId,
     pub name: String,
 }
@@ -316,9 +316,9 @@ pub enum Request {
         run: RunId,
         reply: oneshot::Sender<Option<RepoId>>,
     },
-    Leases {
+    Checkouts {
         machine: MachineId,
-        reply: oneshot::Sender<Vec<Lease>>,
+        reply: oneshot::Sender<Vec<Checkout>>,
     },
     Find {
         repo: RepoId,

@@ -44,6 +44,28 @@ describe("和工厂说话", () => {
     ]);
   });
 
+  test("写明了项目，看的和改的都在那个项目里", async () => {
+    const asked: string[] = [];
+    const send: typeof fetch = async (path) => {
+      asked.push(typeof path === "string" ? path : "");
+      return Promise.resolve(new Response("{}"));
+    };
+    const api = createApi(send, "someone/tool");
+    await api.orders();
+    await api.order(7);
+    await api.workshop();
+    await api.skill("write");
+    await api.accept(3);
+    await api.machines();
+    await api.tune("mac-7", { enabled: true, slots: 1 });
+    expect(asked.every((path) => path.startsWith("/v1/projects/someone/tool/"))).toBe(true);
+    asked.length = 0;
+    await api.projects();
+    await api.knocks();
+    await api.remove("mac-7");
+    expect(asked).toEqual(["/v1/projects", "/v1/knocks", "/v1/machines/mac-7"]);
+  });
+
   test("不同意的时候，把工厂的原话拿出来", async () => {
     const refused = answering(409, { code: "conflict", message: "这张订单正在做" });
     expect(await refused.command(1, "cmd-000000000000", { kind: "pause" })).toEqual({

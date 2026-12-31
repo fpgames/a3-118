@@ -4,19 +4,19 @@
 
 订单收不收、下一步是什么、派给哪台机器、谁有权限，都在这里决定。读写 GitHub 也只在这里。
 
-现在能照工作仓库里配的流水线，一个节点一个节点派给机器，把结果写回 GitHub，PR 转正。每个变化都是一个事件，界面和别的程序都听它。
+一个工厂能管多个项目，机器大家共用。照各自工作仓库里配的流水线，一个节点一个节点派给机器，把结果写回 GitHub，PR 转正。每个变化都是一个事件，界面和别的程序都听它。
 
 配了数据库就记在 Postgres 里，重启后接着等机器交。没配就从工作仓库读回订单，正在做的节点会重新派一次。
 
 | 模块 | 从哪看起 |
 |---|---|
-| `crates/core` | `factory.rs`，派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
+| `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
 | `crates/github` | `workspace.rs`，读写工作仓库。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |
 | `crates/protocol` | `lib.rs`，和插件往来的全部类型。改完运行 `npm run types` |
 | `crates/gateway` | `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码和推代码的入口。`login.rs`，认出登录的人 |
-| `crates/app` | `engine.rs`，主循环。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
+| `crates/app` | `engine.rs`，主循环。`supply.rs`，替每个项目拉代码和推代码。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
 | `crates/fake` | 测试用的假 GitHub 和假机器 |
 
 ## 跑起来

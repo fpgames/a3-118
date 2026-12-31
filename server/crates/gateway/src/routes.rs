@@ -35,7 +35,7 @@ use tower_http::{
 };
 
 use crate::{
-    Access, Arrange, Call, Directory, Following, Lease, Listening, Local, Request, Requests, Standing,
+    Access, Arrange, Call, Checkout, Directory, Following, Listening, Local, Request, Requests, Standing,
     Surroundings, Told, Trouble,
     code::{CodeCall, CodeSource, READ},
     convert,
@@ -367,18 +367,18 @@ async fn listen(
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
     let Listening { repos, backlog, coming } =
         gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
-    let link = |key: &String, Lease { repo, name }: Lease| {
+    let link = |key: &String, Checkout { repo, name }: Checkout| {
         let path = format!("/git/{key}/{name}.git");
         wire::RepoLink { name, path, repo: Some(repo.to_string()) }
     };
-    let repos = key.map(|key| repos.into_iter().map(|lease| link(&key, lease)).collect::<Vec<_>>());
-    let repos = repos.filter(|_| gate.code.is_some()).unwrap_or_default();
+    let repos = key.map(|key| repos.into_iter().map(|checkout| link(&key, checkout)).collect::<Vec<_>>());
+    let repos = repos.filter(|_| gate.code.is_some());
     let hello = wire::Hello {
         protocol: wire::PROTOCOL,
         machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
         open: backlog.iter().map(|(_, work)| work.run.to_string()).collect(),
-        repo: repos.first().cloned(),
+        repo: repos.as_ref().and_then(|repos| repos.first().cloned()),
         repos,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
@@ -992,10 +992,10 @@ impl Gate {
         let mine = |known: &String| bool::from(self.passes.git_key(known).as_bytes().ct_eq(key.as_bytes()));
         let holder = self.access.keys().all().into_iter().find(|(_, known)| mine(known));
         let (code, (machine, _)) = self.code.as_ref().zip(holder).ok_or(Problem::Unauthorized)?;
-        let leases = self.ask(|reply| Request::Leases { machine, reply }).await?;
+        let checkouts = self.ask(|reply| Request::Checkouts { machine, reply }).await?;
         let wanted = name.strip_suffix(".git").unwrap_or(name);
-        let lease = leases.into_iter().find(|lease| lease.name == wanted);
-        Ok((code, lease.ok_or(Problem::Unauthorized)?.repo))
+        let checkout = checkouts.into_iter().find(|checkout| checkout.name == wanted);
+        Ok((code, checkout.ok_or(Problem::Unauthorized)?.repo))
     }
 }
 

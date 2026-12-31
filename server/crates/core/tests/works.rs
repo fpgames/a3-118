@@ -221,7 +221,10 @@ fn only_machines_given_to_a_project_work_for_it() {
     assert_eq!(site.works.given_to(&win()).count(), 0);
     assert_eq!(site.works.given_to(&mac()).count(), 2);
     let nobody = MachineId::parse("no-1").unwrap();
-    assert_eq!(site.works.give(&game(), all(&[nobody.clone()]), 1), Err(Refusal::UnknownMachine(nobody)));
+    assert_eq!(
+        site.works.give(&game(), all(std::slice::from_ref(&nobody)), 1),
+        Err(Refusal::UnknownMachine(nobody))
+    );
 }
 
 #[test]

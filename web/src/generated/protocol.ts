@@ -2,7 +2,11 @@ import { z } from "zod";
 
 export const PROTOCOL = 3;
 
-export const RepoLink = z.object({ name: z.string(), path: z.string() });
+export const RepoLink = z.object({
+  name: z.string(),
+  path: z.string(),
+  repo: z.string().nullable().optional(),
+});
 export type RepoLink = z.infer<typeof RepoLink>;
 
 export const Hello = z.object({
@@ -11,6 +15,7 @@ export const Hello = z.object({
   answer_limit_bytes: z.int().nonnegative(),
   open: z.array(z.string()),
   repo: RepoLink.nullable().optional(),
+  repos: z.array(RepoLink).nullable().optional(),
 });
 export type Hello = z.infer<typeof Hello>;
 
@@ -49,6 +54,7 @@ export const Work = z.object({
   team: z.boolean(),
   model: Model.nullable().optional(),
   branch: z.string().nullable().optional(),
+  repo: z.string().nullable().optional(),
 });
 export type Work = z.infer<typeof Work>;
 
@@ -152,8 +158,16 @@ export const Doing = z.object({
   step: z.string(),
   since_ms: z.int().nonnegative(),
   prompted: z.boolean().optional(),
+  repo: z.string().nullable().optional(),
 });
 export type Doing = z.infer<typeof Doing>;
+
+export const Lent = z.object({
+  repo: z.string(),
+  project: ProjectState.nullable().optional(),
+  pipelines: z.array(z.string()).nullable().optional(),
+});
+export type Lent = z.infer<typeof Lent>;
 
 export const MachineView = z.object({
   machine: z.string(),
@@ -163,10 +177,14 @@ export const MachineView = z.object({
   project: ProjectState.nullable().optional(),
   tuning: Tuning,
   doing: z.array(Doing),
+  projects: z.array(Lent),
 });
 export type MachineView = z.infer<typeof MachineView>;
 
 export const ErrorCode = z.enum([
+  "unknown_project",
+  "repeated_project",
+  "which_project",
   "unauthorized",
   "bad_request",
   "unknown_machine",
@@ -439,8 +457,32 @@ export const EventView = z.object({
 });
 export type EventView = z.infer<typeof EventView>;
 
-export const Me = z.object({ login: z.string(), admin: z.boolean() });
+export const Me = z.object({ login: z.string(), admin: z.boolean(), owner: z.boolean() });
 export type Me = z.infer<typeof Me>;
+
+export const ProjectView = z.object({
+  repo: z.string(),
+  repo_url: z.string(),
+  admin: z.boolean(),
+  working: z.int().nonnegative(),
+  asking: z.int().nonnegative(),
+  machines: z.array(z.string()),
+  pipelines: z.array(z.string()),
+  problem: z.string().nullable().optional(),
+});
+export type ProjectView = z.infer<typeof ProjectView>;
+
+export const GiveMachine = z.object({
+  machine: z.string(),
+  pipelines: z.array(z.string()).nullable().optional(),
+});
+export type GiveMachine = z.infer<typeof GiveMachine>;
+
+export const AddProject = z.object({ repo: z.string(), machines: z.array(GiveMachine).optional() });
+export type AddProject = z.infer<typeof AddProject>;
+
+export const GiveMachines = z.object({ machines: z.array(GiveMachine) });
+export type GiveMachines = z.infer<typeof GiveMachines>;
 
 export const Look = z.object({ look: z.string() });
 export type Look = z.infer<typeof Look>;

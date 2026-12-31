@@ -7,8 +7,8 @@ use a3_core::{
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
-    Access, Arrange, Bench, Call, Directory, Doing, Following, HandedIn, InputLink, Keys, Lease, Lent, Link,
-    Listening, Local, Request, Shopfront, Shown, Standing, Station, Summary, Ticket, Trouble, Upload,
+    Access, Arrange, Bench, Call, Checkout, Directory, Doing, Following, HandedIn, InputLink, Keys, Lent,
+    Link, Listening, Local, Request, Shopfront, Shown, Standing, Station, Summary, Ticket, Trouble, Upload,
     fingerprint,
 };
 use a3_github::{Door, GitHubError, Role};
@@ -254,7 +254,7 @@ impl Engine {
                 answer(reply, repos.iter().filter_map(|repo| self.summary(repo)).collect());
             }
             Request::Whose { run, reply } => answer(reply, self.works.home_of(&run).cloned()),
-            Request::Leases { machine, reply } => answer(reply, self.leases(&machine)),
+            Request::Checkouts { machine, reply } => answer(reply, self.checkouts(&machine)),
             Request::Find { repo, reply } => {
                 self.visit(reply, async move |door| door.find(&repo).await);
             }
@@ -344,7 +344,8 @@ impl Engine {
                 answer(reply, left);
             }
             Arrange::Prepared { machine, repo, project, reply } => {
-                let repo = repo.or_else(|| self.leases(&machine).into_iter().next().map(|lease| lease.repo));
+                let repo = repo
+                    .or_else(|| self.checkouts(&machine).into_iter().next().map(|checkout| checkout.repo));
                 info!(%machine, ?repo, ?project, "项目的情况");
                 answer(reply, self.apply(repo.as_ref(), Event::Prepared { machine, project }).await);
             }
@@ -430,14 +431,14 @@ impl Engine {
         Ok(Receipt::Applied)
     }
 
-    fn leases(&self, machine: &MachineId) -> Vec<Lease> {
+    fn checkouts(&self, machine: &MachineId) -> Vec<Checkout> {
         let shared =
             |repo: &RepoId| self.works.repos().filter(|other| other.name() == repo.name()).count() > 1;
-        let leases = self.works.given_to(machine).map(|repo| Lease {
+        let checkouts = self.works.given_to(machine).map(|repo| Checkout {
             repo: repo.clone(),
             name: if shared(repo) { repo.as_str().replace('/', ".") } else { repo.name().to_owned() },
         });
-        leases.collect()
+        checkouts.collect()
     }
 
     fn may_push(
@@ -850,7 +851,7 @@ impl Engine {
                 }
             }
         }
-        let repos = self.leases(&machine);
+        let repos = self.checkouts(&machine);
         let (calls, coming) = mpsc::channel(LINE_DEPTH);
         self.opened += 1;
         let number = self.opened;

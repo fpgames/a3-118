@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
 import type { Catalog, ProjectState, Prompt, RunResult, Work } from "../src/generated/protocol.ts";
-import type { Delivery, Heard, Link, LinkState } from "../src/link/link.ts";
+import type { Delivery, Heard, Link, LinkState, Wanted } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
 import { FakeCindy, entry, model, open } from "./fake-cindy.ts";
 
@@ -17,7 +17,8 @@ class FakeLink implements Link {
   readonly looks: string[] = [];
   readonly shown: [string, Catalog][] = [];
   readonly states: ProjectState[] = [];
-  repo: { url: string; name: string } | undefined;
+  readonly prepares: [string, ProjectState][] = [];
+  repos: readonly Wanted[] | undefined;
   open: readonly string[] | undefined;
   canAttach = true;
   readonly results: [string, RunResult][] = [];
@@ -34,9 +35,9 @@ class FakeLink implements Link {
     const heard = { works, dropped: this.dropped.splice(0), looks: this.looks.splice(0) };
     const open = this.open;
     this.open = undefined;
-    const repo = this.repo;
-    this.repo = undefined;
-    const place = repo === undefined ? {} : { repo };
+    const repos = this.repos;
+    this.repos = undefined;
+    const place = repos === undefined ? {} : { repos };
     return Promise.resolve({ ...heard, ...place, ...(open === undefined ? {} : { open }) });
   };
   readonly attach = (run: string, session: string): Promise<boolean> => {
@@ -47,8 +48,9 @@ class FakeLink implements Link {
     this.shown.push([look, catalog]);
     return Promise.resolve(true);
   };
-  readonly prepared = (state: ProjectState): Promise<boolean> => {
+  readonly prepared = (id: string, state: ProjectState): Promise<boolean> => {
     this.states.push(state);
+    this.prepares.push([id, state]);
     return Promise.resolve(true);
   };
   readonly prompts: [string, Prompt | undefined][] = [];
@@ -521,26 +523,30 @@ test("模型太多时只去掉说明和藏起来的，不会发不出去", async
   expect(new TextEncoder().encode(JSON.stringify(catalog)).length).toBeLessThan(256 * 1024);
 });
 
-const REPO = { url: "https://a3-118.example.com/git/k1/game.git", name: "game" };
+const REPO = { id: "someone/game", url: "https://a3-118.example.com/git/k1/game.git", name: "game" };
+const TOOL = { id: "someone/tool", url: "https://a3-118.example.com/git/k1/tool.git", name: "tool" };
 const breathe = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 test("连上以后自己拉项目，好了才说好了，重开不重复拉", async () => {
-  link.repo = REPO;
+  link.repos = [REPO];
   await steps(1);
   expect(link.states).toEqual([{ kind: "preparing" }]);
   await breathe();
   await steps(1);
   expect(link.states.at(-1)).toEqual({ kind: "ready" });
-  expect(cindy.saved).toEqual({ runs: {}, home: { url: REPO.url, project: "/projects/game-factory-1" } });
+  expect(cindy.saved).toEqual({
+    runs: {},
+    homes: { [REPO.id]: { url: REPO.url, project: "/projects/game-factory-1" } },
+  });
   link.coming.push({ run: "r1", text: "做", delivers: true, branch: "a3-118/12" });
   await steps(1);
   expect(cindy.places.get("s-1")).toEqual({ project: "/projects/game-factory-1", branch: "a3-118/12" });
-  expect(cindy.saved).toMatchObject({ home: { url: REPO.url } });
-  link.repo = REPO;
+  expect(cindy.saved).toMatchObject({ homes: { [REPO.id]: { url: REPO.url } } });
+  link.repos = [REPO];
   await steps(1);
   expect(link.states.at(-1)).toEqual({ kind: "ready" });
   restart();
-  link.repo = REPO;
+  link.repos = [REPO];
   await steps(1);
   await breathe();
   await steps(1);
@@ -551,7 +557,7 @@ test("连上以后自己拉项目，好了才说好了，重开不重复拉", as
 test("拉不下来就说清楚，隔一会儿再试，越隔越久", async () => {
   const offline = new CindyError("REFUSED", "拉项目失败：连不上", true);
   cindy.cloneTroubles.push(offline, offline);
-  link.repo = REPO;
+  link.repos = [REPO];
   const waits = [0, 5_000, 10_000];
   for (const wait of waits.slice(0, 2)) {
     now += wait;
@@ -579,19 +585,80 @@ test("换了接入码就换一份项目，旧的从侧边栏移走；项目被�
     await breathe();
     await steps(1);
   };
-  link.repo = REPO;
+  link.repos = [REPO];
   await settle();
   const fresh = { ...REPO, url: REPO.url.replace("k1", "k2") };
-  link.repo = fresh;
+  link.repos = [fresh];
   await settle();
   expect([...cindy.projects.values()]).toEqual([fresh.url]);
-  expect(cindy.saved).toMatchObject({ home: { url: fresh.url } });
+  expect(cindy.saved).toMatchObject({ homes: { [REPO.id]: { url: fresh.url } } });
   cindy.projects.clear();
   restart();
-  link.repo = fresh;
+  link.repos = [fresh];
   await settle();
   expect(cindy.cloned).toEqual([REPO.url, fresh.url, fresh.url]);
   expect(link.states.at(-1)).toEqual({ kind: "ready" });
+});
+
+test("几个项目各拉各的，活开在自己的项目里，不再用的移走", async () => {
+  const settle = async (): Promise<void> => {
+    for (let count = 0; count < 3; count += 1) {
+      await steps(1);
+      await breathe();
+    }
+  };
+  cindy.cloneTroubles.push(new CindyError("REFUSED", "拉项目失败：连不上", true));
+  link.repos = [REPO, TOOL];
+  await settle();
+  expect(link.prepares.at(-1)?.[1].kind).toBe("ready");
+  const last = new Map(link.prepares);
+  expect([...last.values()].map(({ kind }) => kind).toSorted()).toEqual(["broken", "ready"]);
+  now += 60_000;
+  await settle();
+  expect([...new Map(link.prepares).values()]).toEqual([{ kind: "ready" }, { kind: "ready" }]);
+  const branch = "a3-118/12";
+  link.coming.push(
+    { run: "r1", text: "做", delivers: true, branch, repo: TOOL.id },
+    { run: "r2", text: "做", delivers: true, branch, repo: REPO.id },
+  );
+  await steps(1);
+  const [tool, game] = [cindy.places.get("s-1")?.project, cindy.places.get("s-2")?.project];
+  expect([tool?.includes("tool-factory"), game?.includes("game-factory")]).toEqual([true, true]);
+  link.repos = [TOOL];
+  await settle();
+  expect([...cindy.projects.values()]).toEqual([TOOL.url]);
+  const home = { url: TOOL.url, project: tool };
+  expect(cindy.saved).toMatchObject({ homes: { [TOOL.id]: home } });
+  expect(JSON.stringify(cindy.saved)).not.toContain(REPO.url);
+});
+
+test("更新插件以后，原来那份项目接着用，不重新拉", async () => {
+  const project = "/projects/game-factory-9";
+  cindy.projects.set(project, REPO.url);
+  cindy.saved = { runs: {}, home: { url: REPO.url, project } };
+  restart();
+  link.repos = [REPO];
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(link.states.at(-1)).toEqual({ kind: "ready" });
+  expect([cindy.cloned, [...cindy.projects.keys()]]).toEqual([[], [project]]);
+  expect(cindy.saved).toEqual({ runs: {}, homes: { [REPO.id]: { url: REPO.url, project } } });
+});
+
+test("项目还没准备好就来的活，等好了再开会话", async () => {
+  cindy.cloneTroubles.push(new CindyError("REFUSED", "拉项目失败：连不上", true));
+  link.repos = [REPO];
+  link.coming.push({ run: "r1", text: "做", delivers: true, branch: "a3-118/12", repo: REPO.id });
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect([cindy.places.size, link.results]).toEqual([0, []]);
+  now += 6_000;
+  await steps(1);
+  await breathe();
+  await steps(1);
+  expect(cindy.places.get("s-1")).toEqual({ project: "/projects/game-factory-1", branch: "a3-118/12" });
 });
 
 test("会话或者协同弹出卡片，就告诉工厂在等人，一直等到有人点", async () => {

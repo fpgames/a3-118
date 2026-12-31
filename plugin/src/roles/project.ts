@@ -1,14 +1,10 @@
 import { z } from "zod";
 import { CindyError, type Cindy } from "../cindy/cindy.ts";
 import type { ProjectState } from "../generated/protocol.ts";
+import type { Wanted } from "../link/link.ts";
 
 export const Home = z.object({ url: z.string(), project: z.string() });
 export type Home = z.infer<typeof Home>;
-
-interface Wanted {
-  readonly url: string;
-  readonly name: string;
-}
 
 type Outcome = { readonly home: Home } | { readonly url: string; readonly reason: string };
 
@@ -93,6 +89,72 @@ export function createProject({ cindy, nowMs }: ProjectNeeds): Project {
       if (told) return {};
       told = true;
       return { tell: { kind: "preparing" } };
+    },
+  };
+}
+
+export type Homes = Readonly<Record<string, Home>>;
+
+export interface Told {
+  readonly id: string;
+  readonly state: ProjectState;
+}
+
+export interface Projects {
+  readonly want: (wanted: readonly Wanted[]) => void;
+  readonly step: (homes: Homes) => Promise<{ readonly save?: Homes; readonly tell: readonly Told[] }>;
+  readonly directory: (id: string | undefined) => string | undefined;
+  readonly busy: () => boolean;
+}
+
+export function createProjects(needs: ProjectNeeds): Projects {
+  const projects = new Map<string, { readonly project: Project; readonly url: string }>();
+  let listed = false;
+
+  const adopt = (homes: Homes): Homes => {
+    const places = [...projects].flatMap(([id, { url }]) => {
+      const home = homes[id] ?? Object.values(homes).find((one) => one.url === url);
+      return home === undefined ? [] : [[id, home] as const];
+    });
+    return Object.fromEntries(places);
+  };
+
+  const clear = async (homes: Homes, kept: Homes): Promise<void> => {
+    const used = new Set(Object.values(kept).map(({ project }) => project));
+    for (const { project } of Object.values(homes)) {
+      if (used.has(project)) continue;
+      await needs.cindy.hideProject(project).catch((error: unknown) => {
+        console.error("用不到的项目没能移走", error);
+      });
+    }
+  };
+
+  return {
+    busy: () => [...projects.values()].some(({ project }) => project.busy()),
+    directory: (id) => {
+      const one = id === undefined ? [...projects.values()].at(0) : projects.get(id);
+      return one?.project.directory();
+    },
+    want: (wanted) => {
+      listed = true;
+      for (const id of [...projects.keys()]) if (!wanted.some((one) => one.id === id)) projects.delete(id);
+      for (const one of wanted) {
+        const project = projects.get(one.id)?.project ?? createProject(needs);
+        project.want(one);
+        projects.set(one.id, { project, url: one.url });
+      }
+    },
+    step: async (homes) => {
+      if (!listed) return { tell: [] };
+      let kept = adopt(homes);
+      const tell: Told[] = [];
+      for (const [id, { project }] of projects) {
+        const { save, tell: state } = project.step(kept[id]);
+        if (save) kept = { ...kept, [id]: save };
+        if (state) tell.push({ id, state });
+      }
+      await clear(homes, kept);
+      return JSON.stringify(kept) === JSON.stringify(homes) ? { tell } : { save: kept, tell };
     },
   };
 }
