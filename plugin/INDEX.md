@@ -30,9 +30,13 @@
 
 工厂开的会话用「自动审批」，不然它写文件时会停下来等人点。真弹出卡片等人，就告诉工厂，点掉了再说一声。有事要下单的人定，会话不弹卡片，用 `ask_orderer` 交给工厂，然后停下。答案来了，插件发回同一个会话。文件由会话直接传到存储，插件只换链接，不碰内容。代码由会话打成包，插件传给 Server，由 Server 推。
 
-## 装到自己的 Cindy
+## 安装和发布
 
-需要 Cindy 0.1.214 或更新。`npm ci && npm run build`，插件在 `plugin/dist`。让 Cindy 安装这个目录，再到插件详情页填工厂的地址，点连接，在工厂的机器页核对短号、点同意。地址只能是带 HTTPS 的域名。
+需要 Cindy 0.1.214 或更新。怎么装、怎么更新见[机器](../docs/factory/machines.md#怎么接上)。工厂的地址只能是带 HTTPS 的域名。
+
+改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后，一台常开的电脑定时运行 `node tools/release/publish.ts`，把主线检查里打好的插件发到 GitHub Release，版本号没变就不发。
+
+试还没合并的改动：`npm ci && npm run build`，让 Cindy 安装 `plugin/dist` 这个目录。
 
 写之前按[技术索引](../docs/tech/INDEX.md)读完有关的几篇，改完运行 `npm run check:web`。
 
