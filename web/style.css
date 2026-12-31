@@ -298,6 +298,7 @@ a {
 }
 dialog .options {
   position: static;
+  width: 100%;
   max-height: 44vh;
   margin-top: 6px;
   box-shadow: none;

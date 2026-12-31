@@ -1,6 +1,7 @@
 import type { Engine, Fast, Favorite, Group, Model, Permission, Prompt } from "../generated/protocol.ts";
 
 export interface Entry {
+  readonly permissions?: readonly Permission[];
   readonly id: string;
   readonly name: string;
   readonly engine: Engine;

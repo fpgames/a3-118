@@ -968,3 +968,17 @@ test("没指明项目时不在默认目录开完全访问会话", async () => {
   expect(cindy.sessions.size).toBe(0);
   expect(link.results.at(-1)).toMatchObject(["r1", { kind: "failed" }]);
 });
+
+test("实际接单的机器不支持所选模型的权限时，不开会话或改用别的权限", async () => {
+  cindy.shelves.set(undefined, open([entry({ permissions: ["ask"] })]));
+  link.coming.push({
+    run: "r1",
+    text: "核对",
+    model: model(),
+    permission: "bypassPermissions",
+    review: true,
+  });
+  await steps(1);
+  expect(link.results).toEqual([["r1", { kind: "unfit", reason: "当前引擎和这台机器无法使用所选会话权限" }]]);
+  expect(cindy.sessions.size).toBe(0);
+});

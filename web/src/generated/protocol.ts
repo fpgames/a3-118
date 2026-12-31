@@ -607,6 +607,7 @@ export const EffortView = z.object({ id: z.string(), name: z.string() });
 export type EffortView = z.infer<typeof EffortView>;
 
 export const ListedModel = z.object({
+  permissions: z.array(Permission).nullable().optional(),
   id: z.string(),
   name: z.string(),
   engine: Engine,

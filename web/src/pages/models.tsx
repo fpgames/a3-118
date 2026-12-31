@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
-import type { Catalog, Favorite, MachineView, Model } from "../generated/protocol.ts";
+import type { Catalog, Favorite, ListedModel, MachineView, Model } from "../generated/protocol.ts";
 import { effortName } from "../model/factory.ts";
 import {
   ALL,
@@ -29,7 +29,7 @@ interface ModelsProps {
   readonly machine: string;
   readonly chosen: Model | null | undefined;
   readonly without: string;
-  readonly choose: (model: Model | undefined) => Promise<string | undefined>;
+  readonly choose: (model: Model | undefined, version?: ListedModel) => Promise<string | undefined>;
   readonly close: () => void;
 }
 
@@ -118,7 +118,7 @@ function Shelf({ catalog, chosen, without, choose, close }: ShelfProps) {
   };
   const finish = async (model: Model | undefined): Promise<void> => {
     setBusy(true);
-    const refused = await choose(model);
+    const refused = await choose(model, model && choice ? versionOf(choice) : undefined);
     setBusy(false);
     if (refused === undefined) close();
     else setProblem(refused);

@@ -133,6 +133,8 @@ pub struct EffortView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ListedModel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Vec<Permission>>,
     pub id: String,
     pub name: String,
     pub engine: Engine,

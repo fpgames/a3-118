@@ -48,6 +48,7 @@ fn listed(provider: (&str, &str), engines: &[(&str, &str)], names: &[(&str, &str
             models.push(json!({
                 "id": id, "name": name, "about": about, "engine": engine, "engine_name": engine_name,
                 "provider": provider, "provider_name": provider_name, "efforts": efforts,
+                "permissions": ["ask", "auto", "bypassPermissions"],
                 "usual_effort": "medium", "speeds": ["on"], "shown": !name.contains("旧"),
             }));
         }

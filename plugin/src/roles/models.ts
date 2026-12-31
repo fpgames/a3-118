@@ -6,6 +6,7 @@ import type {
   Favorite,
   ListedModel,
   Model,
+  Permission,
   Place,
 } from "../generated/protocol.ts";
 
@@ -34,6 +35,7 @@ function listed(entry: Entry): ListedModel {
     name,
     engine,
     engine_name: entry.engineName ?? ENGINE_NAMES[engine],
+    ...(entry.permissions ? { permissions: [...entry.permissions] } : {}),
     provider,
     provider_name: providerName,
     ...(about === "" ? {} : { about }),
@@ -79,7 +81,11 @@ export async function collect(cindy: Shelf): Promise<Catalog> {
   });
 }
 
-export async function lacking(cindy: Shelf, model: Model): Promise<string | undefined> {
+export async function lacking(
+  cindy: Shelf,
+  model: Model,
+  permission?: Permission | null,
+): Promise<string | undefined> {
   const { device, group, source } = model;
   const found: Listing = await cindy.models(device ?? undefined);
   if (found.kind === "closed") return `看不到「${source}」：${found.reason}`;
@@ -87,6 +93,8 @@ export async function lacking(cindy: Shelf, model: Model): Promise<string | unde
     return found.groups.some(({ id }) => id === group) ? undefined : "没有这条智能路由";
   const entry = found.entries.find((one) => same(one, model));
   if (!entry) return `「${source}」里没有这个模型`;
+  if (permission && entry.permissions && !entry.permissions.includes(permission))
+    return "当前引擎和这台机器无法使用所选会话权限";
   const { effort, fast } = model;
   if (effort !== "" && entry.efforts.length > 0 && !entry.efforts.includes(effort))
     return `它不支持「${effort}」这一档`;

@@ -312,7 +312,14 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       return;
     }
     try {
-      const lack = note || model === undefined ? undefined : await models.lacking(cindy, model);
+      const lack =
+        note || model === undefined
+          ? undefined
+          : await models.lacking(
+              cindy,
+              model,
+              work.review === true || !work.session ? work.permission : undefined,
+            );
       if (lack !== undefined) {
         await unfit(run, lack);
         return;
