@@ -6,6 +6,7 @@ import {
   MachineView,
   Me,
   OrderView,
+  ProjectView,
   Proposal,
   ResultReply,
   Shop,
@@ -26,6 +27,7 @@ export type Answer<T> =
   | { readonly kind: "failed"; readonly reason: string };
 
 export interface Api {
+  readonly projects: () => Promise<Answer<ProjectView[]>>;
   readonly me: () => Promise<Answer<Me>>;
   readonly shop: () => Promise<Answer<Shop>>;
   readonly orders: () => Promise<Answer<OrderView[]>>;
@@ -66,7 +68,8 @@ export function freshKey(prefix: "order" | "cmd"): string {
   return `${prefix}-${[...bytes].map((byte) => LETTERS[byte % LETTERS.length] ?? "a").join("")}`;
 }
 
-export function createApi(send: typeof fetch): Api {
+export function createApi(send: typeof fetch, project?: string): Api {
+  const here = project === undefined ? "/v1" : `/v1/projects/${project}`;
   const ask = async <T extends z.ZodType>(
     shape: T,
     path: string,
@@ -98,31 +101,32 @@ export function createApi(send: typeof fetch): Api {
   };
   const machine = (name: string): string => `/v1/machines/${encodeURIComponent(name)}`;
   const knock = (number: string): string => `/v1/knocks/${encodeURIComponent(number)}`;
-  const proposal = (number: number): string => `/v1/workshop/proposals/${number}`;
+  const proposal = (number: number): string => `${here}/workshop/proposals/${number}`;
   return {
-    machines: () => ask(z.array(MachineView), "/v1/machines"),
+    projects: () => ask(z.array(ProjectView), "/v1/projects"),
+    machines: () => ask(z.array(MachineView), `${here}/machines`),
     knocks: () => ask(z.array(KnockView), "/v1/knocks"),
     admit: (number, name) => ask(ResultReply, knock(number), { machine: name } satisfies JoinMachine),
     turnAway: (number) => ask(ResultReply, knock(number), {}, "DELETE"),
-    tune: (name, tuning) => ask(ResultReply, machine(name), tuning, "PUT"),
+    tune: (name, tuning) => ask(ResultReply, `${here}/machines/${encodeURIComponent(name)}`, tuning, "PUT"),
     remove: (name) => ask(ResultReply, machine(name), {}, "DELETE"),
     models: (name) => ask(Catalog, `${machine(name)}/models`),
-    workshop: () => ask(Workshop, "/v1/workshop"),
-    choose: (chosen) => ask(ResultReply, "/v1/workshop/models", chosen, "PUT"),
-    save: (pipeline) => ask(Proposal, "/v1/workshop/pipelines", pipeline),
-    drop: (id) => ask(Proposal, `/v1/workshop/pipelines/${encodeURIComponent(id)}`, {}, "DELETE"),
+    workshop: () => ask(Workshop, `${here}/workshop`),
+    choose: (chosen) => ask(ResultReply, `${here}/workshop/models`, chosen, "PUT"),
+    save: (pipeline) => ask(Proposal, `${here}/workshop/pipelines`, pipeline),
+    drop: (id) => ask(Proposal, `${here}/workshop/pipelines/${encodeURIComponent(id)}`, {}, "DELETE"),
     accept: (number) => ask(ResultReply, proposal(number), {}),
     withdraw: (number) => ask(ResultReply, proposal(number), {}, "DELETE"),
-    skills: () => ask(z.array(z.string()), "/v1/workshop/skills"),
-    skill: (name) => ask(SkillText, `/v1/workshop/skills/${encodeURIComponent(name)}`),
-    me: () => ask(Me, "/v1/me"),
-    shop: () => ask(Shop, "/v1/shop"),
-    orders: () => ask(z.array(OrderView), "/v1/orders"),
-    order: (number) => ask(OrderView, `/v1/orders/${number}`),
-    events: (number) => ask(z.array(EventView), `/v1/orders/${number}/events`),
-    place: (order) => ask(OrderView, "/v1/orders", order),
+    skills: () => ask(z.array(z.string()), `${here}/workshop/skills`),
+    skill: (name) => ask(SkillText, `${here}/workshop/skills/${encodeURIComponent(name)}`),
+    me: () => ask(Me, `${here}/me`),
+    shop: () => ask(Shop, `${here}/shop`),
+    orders: () => ask(z.array(OrderView), `${here}/orders`),
+    order: (number) => ask(OrderView, `${here}/orders/${number}`),
+    events: (number) => ask(z.array(EventView), `${here}/orders/${number}/events`),
+    place: (order) => ask(OrderView, `${here}/orders`, order),
     command: (number, key, command) =>
-      ask(OrderView, `/v1/orders/${number}/commands`, { key, command } satisfies CommandOrder),
+      ask(OrderView, `${here}/orders/${number}/commands`, { key, command } satisfies CommandOrder),
     leave: async () => {
       await send("/logout", { method: "POST" });
     },

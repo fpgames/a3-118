@@ -1,5 +1,9 @@
 use std::fmt;
 
+use a3_core::RepoId;
+
+use crate::Screen;
+
 const SHORTEST_KEY: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,7 +35,7 @@ pub struct Settings {
 
 #[derive(Clone)]
 pub struct Config {
-    pub(crate) repo: String,
+    pub(crate) repo: RepoId,
     pub(crate) token: String,
     pub(crate) sign_key: String,
     pub(crate) api: String,
@@ -49,14 +53,7 @@ impl fmt::Debug for Config {
 impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
         let Settings { repo, token, sign_key, api, web, machines, mut secrets } = settings;
-        let part = |text: &str| {
-            !text.is_empty()
-                && !text.starts_with('.')
-                && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-        };
-        if !repo.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name)) {
-            return Err(ConfigError::Repo);
-        }
+        let repo = RepoId::parse(&repo).map_err(|_| ConfigError::Repo)?;
         let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
         if !visible(&token) {
             return Err(ConfigError::Token);
@@ -81,6 +78,19 @@ impl Config {
         secrets.extend([token.clone(), sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
         Ok(Self { repo, token, sign_key, api, web, machines, secrets })
+    }
+
+    pub fn repo(&self) -> &RepoId {
+        &self.repo
+    }
+
+    #[must_use]
+    pub fn at(&self, repo: RepoId) -> Self {
+        Self { repo, ..self.clone() }
+    }
+
+    pub fn screen(&self) -> Screen {
+        Screen::new(&self.machines, self.secrets.clone())
     }
 }
 

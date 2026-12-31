@@ -156,45 +156,47 @@ export function createLive({ api, listen, after }: LiveNeeds): Live {
   };
 }
 
-export function eventSource(hearing: Hearing): Line {
-  let source: EventSource | undefined;
-  let again: ReturnType<typeof setTimeout> | undefined;
-  const open = (): void => {
-    const opened = new EventSource("/v1/events");
-    source = opened;
-    opened.addEventListener("news", ({ data }: MessageEvent<string>) => {
-      hearing.news(data);
-    });
-    opened.addEventListener("reset", hearing.reset);
-    opened.onopen = () => {
-      hearing.state(true);
+export const eventSource =
+  (project?: string) =>
+  (hearing: Hearing): Line => {
+    let source: EventSource | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const open = (): void => {
+      const opened = new EventSource(project === undefined ? "/v1/events" : `/v1/projects/${project}/events`);
+      source = opened;
+      opened.addEventListener("news", ({ data }: MessageEvent<string>) => {
+        hearing.news(data);
+      });
+      opened.addEventListener("reset", hearing.reset);
+      opened.onopen = () => {
+        hearing.state(true);
+      };
+      opened.onerror = () => {
+        hearing.state(false);
+        if (opened.readyState !== EventSource.CLOSED) return;
+        again = setTimeout(() => {
+          open();
+          hearing.reset();
+        }, RETRY_MS);
+      };
     };
-    opened.onerror = () => {
-      hearing.state(false);
-      if (opened.readyState !== EventSource.CLOSED) return;
-      again = setTimeout(() => {
-        open();
-        hearing.reset();
-      }, RETRY_MS);
+    const hush = (): void => {
+      clearTimeout(again);
+      source?.close();
     };
-  };
-  const hush = (): void => {
-    clearTimeout(again);
-    source?.close();
-  };
-  const resume = ({ persisted }: PageTransitionEvent): void => {
-    if (!persisted) return;
+    const resume = ({ persisted }: PageTransitionEvent): void => {
+      if (!persisted) return;
+      open();
+      hearing.reset();
+    };
     open();
-    hearing.reset();
+    addEventListener("pagehide", hush);
+    addEventListener("pageshow", resume);
+    return {
+      close: () => {
+        hush();
+        removeEventListener("pagehide", hush);
+        removeEventListener("pageshow", resume);
+      },
+    };
   };
-  open();
-  addEventListener("pagehide", hush);
-  addEventListener("pageshow", resume);
-  return {
-    close: () => {
-      hush();
-      removeEventListener("pagehide", hush);
-      removeEventListener("pageshow", resume);
-    },
-  };
-}

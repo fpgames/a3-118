@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT body FROM (\n               SELECT body, asked_at_ms FROM runs ORDER BY open DESC, asked_at_ms DESC LIMIT $1\n             ) AS recent ORDER BY asked_at_ms",
+  "query": "SELECT body FROM (\n               SELECT body, asked_at_ms FROM runs WHERE repo = $2 ORDER BY open DESC, asked_at_ms DESC LIMIT $1\n             ) AS recent ORDER BY asked_at_ms",
   "describe": {
     "columns": [
       {
@@ -17,12 +17,13 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "e34ba8b79d5a408ef7f4638ef965d5519ed8744639d73b6e4fc3075b6cb0e216"
+  "hash": "8d2e4d5dd2b97579f50f62366bee719a14ac484cd61cb15176d13be4b03eb54f"
 }

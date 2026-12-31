@@ -4,10 +4,14 @@ import { createApi } from "./api/api.ts";
 import { createLive, eventSource } from "./api/live.ts";
 import { App } from "./pages/app.tsx";
 
-const api = createApi((input, init) => fetch(input, init));
+const send: typeof fetch = (input, init) => fetch(input, init);
+const projects = await createApi(send).projects();
+const several = projects.kind === "ok" && projects.value.length > 1 ? projects.value : [];
+const project = several.at(0)?.repo;
+const api = createApi(send, project);
 const live = createLive({
   api,
-  listen: eventSource,
+  listen: eventSource(project),
   after: (ms, work) => {
     const timer = setTimeout(work, ms);
     return () => {

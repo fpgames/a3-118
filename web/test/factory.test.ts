@@ -43,6 +43,7 @@ const machine = (more: Partial<MachineView> = {}): MachineView => ({
   online: true,
   tuning: { enabled: true, slots: 3 },
   doing: [],
+  projects: [],
   ...more,
 });
 const model = (more: Partial<Model> = {}): Model => ({

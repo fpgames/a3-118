@@ -30,12 +30,18 @@ export type LinkState =
 export type Delivery =
   { readonly kind: "taken" | "later" } | { readonly kind: "refused" | "incomplete"; readonly reason: string };
 
+export interface Wanted {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+}
+
 export interface Heard {
   readonly works: readonly Work[];
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
   readonly open?: readonly string[];
-  readonly repo?: { readonly url: string; readonly name: string };
+  readonly repos?: readonly Wanted[];
 }
 
 export type Answer<T> =
@@ -54,7 +60,7 @@ export interface Link {
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
   readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
-  readonly prepared: (state: ProjectState) => Promise<boolean>;
+  readonly prepared: (id: string, state: ProjectState) => Promise<boolean>;
 }
 
 export interface LinkNeeds {
@@ -158,9 +164,14 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
         answerLimitBytes = hello.answer_limit_bytes;
         failures = 0;
         become({ kind: "online", server, machine: hello.machine });
-        const { open, repo } = hello;
-        if (!repo) return { ...NOTHING, open };
-        return { ...NOTHING, open, repo: { url: `https://${server}${repo.path}`, name: repo.name } };
+        const { open } = hello;
+        const links = hello.repos ?? (hello.repo ? [hello.repo] : undefined);
+        const repos = links?.map(({ name, path, repo }) => ({
+          id: repo ?? name,
+          name,
+          url: `https://${server}${path}`,
+        }));
+        return { ...NOTHING, open, ...(repos === undefined ? {} : { repos }) };
       }
       case "work":
         return { ...NOTHING, works: [read(Work, data)] };
@@ -189,7 +200,7 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
       dropped: parts.flatMap((part) => part.dropped),
       looks: parts.flatMap((part) => part.looks),
       ...(hello?.open === undefined ? {} : { open: hello.open }),
-      ...(hello?.repo === undefined ? {} : { repo: hello.repo }),
+      ...(hello?.repos === undefined ? {} : { repos: hello.repos }),
     };
   };
 
@@ -287,7 +298,8 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
       const body = prompt === undefined ? {} : { prompt };
       return (await ask(`runs/${encodeURIComponent(run)}/prompt`, body, ResultReply)).ok;
     },
-    prepared: async (project) => (await ask("project", project, ResultReply)).ok,
+    prepared: async (id, project) =>
+      (await ask(`project?repo=${encodeURIComponent(id)}`, project, ResultReply)).ok,
     show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,
   };
 }

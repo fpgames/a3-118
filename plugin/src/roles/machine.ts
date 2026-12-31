@@ -5,7 +5,7 @@ import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
 import { briefing, handing, lacking, nudge, resume } from "./hand-in.ts";
 import * as models from "./models.ts";
-import { Home, createProject } from "./project.ts";
+import { Home, createProjects, type Homes } from "./project.ts";
 
 const Note = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opened"), session: z.string(), revision: z.number() }),
@@ -23,7 +23,11 @@ const Note = z.discriminatedUnion("kind", [
 ]);
 type Note = z.infer<typeof Note>;
 type Asked = Extract<Note, { kind: "asked" }>;
-const Notebook = z.object({ runs: z.record(z.string(), Note), home: Home.optional().catch(undefined) });
+const Notebook = z.object({
+  runs: z.record(z.string(), Note),
+  home: Home.optional().catch(undefined),
+  homes: z.record(z.string(), Home).optional().catch(undefined),
+});
 
 interface Waiting {
   readonly work: Work;
@@ -109,14 +113,15 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const seen = new Map<string, Seen>();
   const refused = new Set<string>();
   const sheets = new Map<string, string>();
-  const project = createProject({ cindy, nowMs });
+  const projects = createProjects({ cindy, nowMs });
   let notes: ReadonlyMap<string, Note> | undefined;
-  let home: Home | undefined;
+  let homes: Homes = {};
 
-  const remember = async (next: ReadonlyMap<string, Note>, place = home): Promise<void> => {
-    await cindy.save({ runs: Object.fromEntries(next), ...(place ? { home: place } : {}) });
+  const remember = async (next: ReadonlyMap<string, Note>, places = homes): Promise<void> => {
+    const known = Object.keys(places).length > 0 ? { homes: places } : {};
+    await cindy.save({ runs: Object.fromEntries(next), ...known });
     notes = next;
-    home = place;
+    homes = places;
   };
 
   const recall = async (): Promise<ReadonlyMap<string, Note>> => {
@@ -124,7 +129,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const saved = await cindy.load();
     const book = Notebook.safeParse(saved);
     notes = new Map(book.success ? Object.entries(book.data.runs) : []);
-    home = book.data?.home;
+    const old = book.data?.home;
+    homes = book.data?.homes ?? (old ? { [old.url]: old } : {});
     return notes;
   };
 
@@ -180,13 +186,14 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
 
   const prepare = async (): Promise<void> => {
     await recall();
-    const { save, tell } = project.step(home);
+    const { save, tell } = await projects.step(homes);
     if (save) await remember(await recall(), save);
-    if (tell) await link.prepared(tell);
+    for (const { id, state } of tell) await link.prepared(id, state);
   };
 
-  const fresh = async ({ run, branch }: Work, model: Model | undefined): Promise<Session> => {
-    const directory = project.directory();
+  const fresh = async ({ run, branch, repo }: Work, model: Model | undefined): Promise<Session> => {
+    const directory = projects.directory(repo ?? undefined);
+    if (branch && !directory) throw new CindyError("NOT_READY", "这台电脑上的项目还没准备好", true);
     const place = directory && branch ? { project: directory, branch } : undefined;
     const title = branch ? `工厂 #${branch.split("/").at(-1) ?? ""}` : `工厂 ${run}`;
     return open(run, await cindy.createSession(`${run}-open`, title, model, place));
@@ -416,9 +423,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     step: async () => {
       await catchUp();
       const busy = waiting.size > 0 || (await recall()).size > 0;
-      const heard = await link.next(busy || project.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
-      const { works, dropped, looks, open, repo } = heard;
-      if (repo) project.want(repo);
+      const heard = await link.next(busy || projects.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
+      const { works, dropped, looks, open, repos } = heard;
+      if (repos) projects.want(repos);
       for (const look of looks) void show(look);
       const known = [...waiting.keys(), ...(await recall()).keys()];
       const gone = open === undefined ? [] : known.filter((run) => !open.includes(run));

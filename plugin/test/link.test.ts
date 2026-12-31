@@ -268,14 +268,25 @@ test("工厂要看模型时，用它给的编号交回去", async () => {
   expect(await link.show("l1", { places: [] })).toBe(false);
 });
 
-test("报到时告诉项目从哪里拉，拉好了说一声", async () => {
-  const hello = HELLO.replace('"open":["r1"]', '"open":[],"repo":{"name":"game","path":"/git/k/game.git"}');
-  coming.push(hello);
-  expect(await link.next(0)).toMatchObject({
-    repo: { url: `https://${SERVER}/git/k/game.git`, name: "game" },
-  });
-  expect(await link.prepared({ kind: "ready" })).toBe(true);
-  expect(calls.at(-1)).toContain(`https://${SERVER}/v1/project`);
+test("报到时告诉有哪几个项目、从哪里拉，拉好了说一声", async () => {
+  const link1 = '{"name":"game","path":"/git/k/game.git","repo":"someone/game"}';
+  const link2 = '{"name":"tool","path":"/git/k/tool.git","repo":"someone/tool"}';
+  const rest = `"open":[],"repo":${link1},"repos":[${link1},${link2}]`;
+  coming.push(HELLO.replace('"open":["r1"]', rest));
+  const at = (name: string) => ({ id: `someone/${name}`, name, url: `https://${SERVER}/git/k/${name}.git` });
+  expect((await link.next(0)).repos).toEqual([at("game"), at("tool")]);
+  expect(await link.prepared("someone/tool", { kind: "ready" })).toBe(true);
+  expect(calls.at(-1)).toContain(`https://${SERVER}/v1/project?repo=someone%2Ftool`);
+});
+
+test("旧工厂只说一个项目，也接得上；一个都不给就是空的", async () => {
+  coming.push(HELLO.replace('"open":["r1"]', '"open":[],"repo":{"name":"game","path":"/git/k/game.git"}'));
+  const only = { id: "game", name: "game", url: `https://${SERVER}/git/k/game.git` };
+  expect((await link.next(0)).repos).toEqual([only]);
+  coming.push(HELLO.replace('"open":["r1"]', '"open":[],"repos":[]'));
+  expect((await link.next(0)).repos).toEqual([]);
+  coming.push(HELLO);
+  expect((await link.next(0)).repos).toBeUndefined();
 });
 
 test("断线时先替会话等着，连上就接着做，等太久才说连不上", async () => {

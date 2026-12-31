@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
-use a3_core::{MachineId, NameError};
+use a3_core::{MachineId, NameError, Person};
 use axum::http::{HeaderMap, header::AUTHORIZATION};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -85,8 +85,8 @@ impl Keys {
         self.0.read().unwrap_or_else(PoisonError::into_inner).get(machine).cloned()
     }
 
-    pub(crate) fn all(&self) -> Vec<String> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner).values().cloned().collect()
+    pub(crate) fn all(&self) -> BTreeMap<MachineId, String> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn holder(&self, code: &str) -> Option<MachineId> {
@@ -102,6 +102,7 @@ pub struct Access {
     admin: Secret,
     machines: Vec<(MachineId, Secret)>,
     keys: Keys,
+    owners: Vec<Person>,
 }
 
 impl Access {
@@ -124,7 +125,20 @@ impl Access {
         for (name, secret) in &known {
             keys.give(name.clone(), secret.reveal());
         }
-        Ok(Self { admin, machines: known, keys })
+        Ok(Self { admin, machines: known, keys, owners: Vec::new() })
+    }
+
+    pub fn owned_by(self, names: &str) -> Result<Self, AccessError> {
+        let names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
+        Ok(Self { owners: names.map(Person::parse).collect::<Result<_, _>>()?, ..self })
+    }
+
+    pub(crate) fn has_owners(&self) -> bool {
+        !self.owners.is_empty()
+    }
+
+    pub(crate) fn is_owner(&self, person: &Person) -> bool {
+        self.owners.iter().any(|owner| owner.as_str().eq_ignore_ascii_case(person.as_str()))
     }
 
     pub fn keys(&self) -> Keys {

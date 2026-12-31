@@ -6,13 +6,16 @@ mod news;
 mod order;
 mod orders;
 mod pipeline;
+mod works;
 
 pub use factory::{
     Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Run, RunState, StepKey, Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
 pub use machine::{Engine, Fast, Machine, Model, Project, Tuning, Wait};
-pub use name::{CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RunId, SessionId, StepId};
+pub use name::{
+    CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RepoId, RunId, SessionId, StepId,
+};
 pub use news::{Entry, News, NewsKind};
 pub use order::{
     App, Attempt, Check, Checked, Code, Command, CommandKind, Delivery, Draft, Found, Held, MainSession,
@@ -20,6 +23,7 @@ pub use order::{
     closes,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
+pub use works::{Given, Move, Site, Works};
 
 pub const TEXT_LIMIT: usize = 30_000;
 pub const ANSWER_LIMIT: usize = 100_000;

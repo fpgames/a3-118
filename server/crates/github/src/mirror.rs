@@ -23,7 +23,6 @@ pub struct Heading {
 pub struct Mirror {
     http: Client,
     base: String,
-    repo: String,
     pass: String,
 }
 
@@ -32,11 +31,7 @@ impl Mirror {
         let http = Client::builder().connect_timeout(CONNECT_LIMIT).read_timeout(SILENCE_LIMIT).build()?;
         let pass = BASE64_STANDARD.encode(format!("x-access-token:{}", config.token));
         let base = format!("{}/{}.git", config.web, config.repo);
-        Ok(Self { http, base, repo: config.repo.clone(), pass: format!("Basic {pass}") })
-    }
-
-    pub fn name(&self) -> &str {
-        self.repo.rsplit('/').next().unwrap_or_default()
+        Ok(Self { http, base, pass: format!("Basic {pass}") })
     }
 
     pub async fn branches(&self, heading: Heading) -> Result<Response, GitHubError> {

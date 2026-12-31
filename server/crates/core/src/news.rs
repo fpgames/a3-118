@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandKind, OrderId, Person, PromptKind, StepId, Verdict};
+use crate::{CommandKind, OrderId, Person, PromptKind, RepoId, StepId, Verdict};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct News {
@@ -33,5 +33,6 @@ pub enum NewsKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
     pub seq: u64,
+    pub repo: RepoId,
     pub news: News,
 }

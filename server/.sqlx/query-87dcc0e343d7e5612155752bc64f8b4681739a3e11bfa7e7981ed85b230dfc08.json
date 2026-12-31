@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO projects (repo, body) VALUES ($1, $2) ON CONFLICT (repo) DO UPDATE SET body = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "87dcc0e343d7e5612155752bc64f8b4681739a3e11bfa7e7981ed85b230dfc08"
+}

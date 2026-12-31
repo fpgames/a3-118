@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pipeline, step, body FROM models",
+  "query": "SELECT pipeline, step, body FROM models WHERE repo = $1",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false,
@@ -46,5 +48,5 @@
       false
     ]
   },
-  "hash": "de2aee62dbece91a3b828a27933ab35da2dd329d6c16a968347e2ae8436d6d4c"
+  "hash": "9dbaa89d4c7719c009c576dbef8fe46f2dbc7e44f7a448f77c25bcb5e95758e8"
 }

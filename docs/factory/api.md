@@ -9,7 +9,10 @@
 | 想做的事 | 接口 |
 |---|---|
 | 用 GitHub 账号登录、退出 | `GET /login`、`POST /logout` |
-| 我是谁，是不是管理员 | `GET /v1/me` |
+| 我是谁，是不是项目的管理员、工厂的主人 | `GET /v1/me` |
+| 我能看的项目，各自有几张在做、几张等人 | `GET /v1/projects` |
+| 加一个项目、移除一个 | `POST /v1/projects`、`DELETE /v1/projects/{主人}/{仓库}` |
+| 给项目用哪几台机器，各接哪些流水线 | `PUT /v1/projects/{主人}/{仓库}/machines` |
 | 工作仓库和它的流水线，配置写错时错在哪 | `GET /v1/shop` |
 | 看所有订单、看一张 | `GET /v1/orders`、`GET /v1/orders/{id}` |
 | 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
@@ -30,7 +33,9 @@
 | 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |
 | 仓库里有哪些 Skill、看一个的全文 | `GET /v1/workshop/skills`、`GET /v1/workshop/skills/{name}` |
 
-除了看机器和流水线，后面这些只有仓库的管理员能用，别人会收到 `admin_only`。
+**工厂里有几个项目时，路径里要写明是哪个：** 把 `/v1/orders` 写成 `/v1/projects/{主人}/{仓库}/orders`，流水线、事件和机器也一样。没写会收到 `which_project`。只有一个项目时可以不写。
+
+流水线的改动只有这个项目的管理员能用，加项目和管机器只有[工厂的主人](overview.md#身份)能用，别人会收到 `admin_only`。没有权限的项目一律回 `not_allowed`，不说它在不在。
 
 浏览器登录后带着签名的 Cookie。命令行和自己写的程序带上管理口令，写成 `Authorization: Bearer 口令`。
 
@@ -41,7 +46,7 @@
 | 新电脑敲门，回一个短号。带的密钥是自己生成的，`a3k_` 加 64 位十六进制 | `POST /v1/knock` |
 | 等派给自己的活，报上插件的版本 | `GET /v1/work` |
 | 拉项目的代码，地址在报到时给，只能拉 | `/git/…` |
-| 说一声项目准备得怎样 | `POST /v1/project` |
+| 说一声项目准备得怎样 | `POST /v1/project?repo={主人}/{仓库}` |
 | 工厂问有哪些模型，交回去 | `POST /v1/looks/{id}` |
 | 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
 | 会话弹出了卡片在等人，或者有人点掉了 | `POST /v1/runs/{id}/prompt` |

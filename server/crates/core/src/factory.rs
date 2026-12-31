@@ -6,8 +6,8 @@ use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
     ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId, Placing, Project,
-    Prompt, RUN_LIMIT, RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait,
-    Write, order::sheet, orders::Orders,
+    Prompt, RUN_LIMIT, RepoId, RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict,
+    Wait, Write, order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -158,6 +158,14 @@ pub enum Refusal {
     NoCodeHere,
     #[error("没有这台机器：{0}")]
     UnknownMachine(MachineId),
+    #[error("工厂里没有这个项目：{0}")]
+    UnknownRepo(RepoId),
+    #[error("{0} 已经在工厂里了")]
+    RepeatedRepo(RepoId),
+    #[error("{0} 还有 {1} 张订单没做完，先做完或者撤销再移除")]
+    StillOpen(RepoId, usize),
+    #[error("这件事要写明是哪个项目")]
+    WhichRepo,
     #[error("已经有一台叫 {0} 的机器了")]
     RepeatedMachine(MachineId),
     #[error("机器名 {0} 太常见，正常的内容也会被拦下。改成带数字或连字符的，比如 {0}-7")]
@@ -243,6 +251,7 @@ pub struct Factory {
     projects: Option<BTreeMap<MachineId, Project>>,
     online: BTreeSet<MachineId>,
     away_since: BTreeMap<MachineId, u64>,
+    elsewhere: BTreeMap<MachineId, usize>,
     config: Option<Result<Config, String>>,
     commit: Option<String>,
     runs: BTreeMap<RunId, Run>,
@@ -270,6 +279,7 @@ impl Factory {
             projects: None,
             online: BTreeSet::new(),
             away_since: BTreeMap::new(),
+            elsewhere: BTreeMap::new(),
             config: None,
             commit: None,
             runs: BTreeMap::new(),
@@ -307,6 +317,16 @@ impl Factory {
 
     pub fn run(&self, id: &RunId) -> Option<&Run> {
         self.runs.get(id)
+    }
+
+    pub(crate) fn knows(&self, id: &RunId) -> bool {
+        self.runs.contains_key(id)
+            || self.orders().any(|order| order.attempts.iter().any(|attempt| attempt.run == *id))
+    }
+
+    pub(crate) fn on(&self, machine: &MachineId) -> impl Iterator<Item = OrderId> {
+        let theirs = self.runs().filter(move |run| run.machine == *machine && run.state.is_open());
+        theirs.filter_map(|run| run.order)
     }
 
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
@@ -384,11 +404,35 @@ impl Factory {
     }
 
     pub fn apply(&mut self, event: Event, now_ms: u64) -> Change {
+        let (receipt, mut actions) = self.advance(event, now_ms)?;
+        actions.extend(self.ready().into_iter().map(|order| Action::Start { order }));
+        Ok((receipt, actions))
+    }
+
+    pub(crate) fn advance(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.change(event, now_ms)?;
         actions.extend(self.abandon(now_ms));
-        let ready = self.orders.queued().into_iter().filter(|id| self.machine_for(*id).is_some());
-        actions.extend(ready.map(|order| Action::Start { order }));
         Ok((receipt, actions))
+    }
+
+    pub(crate) fn ready(&self) -> Vec<OrderId> {
+        self.orders.queued().into_iter().filter(|id| self.machine_for(*id).is_some()).collect()
+    }
+
+    pub(crate) fn loads(&self) -> BTreeMap<MachineId, usize> {
+        let mut loads = BTreeMap::new();
+        for run in self.runs.values().filter(|run| run.order.is_some() && run.state.is_open()) {
+            *loads.entry(run.machine.clone()).or_default() += 1;
+        }
+        loads
+    }
+
+    pub(crate) fn share(&mut self, elsewhere: BTreeMap<MachineId, usize>) {
+        self.elsewhere = elsewhere;
+    }
+
+    pub(crate) fn busy(&self, machine: &MachineId) -> usize {
+        self.runs.values().filter(|run| run.machine == *machine && run.state.is_open()).count()
     }
 
     fn change(&mut self, event: Event, now_ms: u64) -> Change {
@@ -486,7 +530,7 @@ impl Factory {
         if !self.machines.contains_key(&machine) {
             return Err(Refusal::UnknownMachine(machine));
         }
-        let busy = self.runs.values().filter(|run| run.machine == machine && run.state.is_open()).count();
+        let busy = self.busy(&machine);
         if busy > 0 {
             return Err(Refusal::StillWorking(machine, busy));
         }
@@ -584,7 +628,8 @@ impl Factory {
         let order = self.orders.get(id)?;
         let taken = |machine: &MachineId| {
             let theirs = self.runs.values().filter(|run| run.machine == *machine && run.order.is_some());
-            theirs.filter(|run| run.state.is_open()).count()
+            let here = theirs.filter(|run| run.state.is_open()).count();
+            here + self.elsewhere.get(machine).copied().unwrap_or_default()
         };
         let free = self.machines.values().filter(|machine| {
             let ready = order.main.is_some() || machine.tuning.enabled;

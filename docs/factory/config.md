@@ -4,7 +4,7 @@
 |---|---|---|
 | 工作仓库的 `.a3-118/` | 流水线、Issue 和 PR 的模板 | 项目成员，走 PR。流水线也能在界面里改 |
 | Server 的数据 | 机器、上限和每一步的模型 | 管理员，在界面里改 |
-| 主机的 `.env` | 工作仓库和密钥、登录、数据库、产物存储、Server 自己的口令 | 部署的人 |
+| 主机的 `.env` | 第一个项目和密钥、登录、数据库、产物存储、Server 自己的口令 | 部署的人 |
 
 - 权限和上限只听 Server 的，写在项目里不生效。
 - 订单一直用开工时的那一版配置，中途改了只影响后面的。
@@ -38,17 +38,18 @@
 
 ## 工作仓库和密钥
 
-工作仓库就是工厂要替它干活的那个项目。配好以后，工厂只在这个仓库里干活。写在主机的 `.env` 里，由 Docker 传给 Server，改完重启生效：
+工作仓库就是工厂要替它干活的那个项目。一个工厂可以管多个，第一个写在主机的 `.env` 里，由 Docker 传给 Server，改完重启生效。其他的由[工厂的主人](overview.md#身份)通过接口加，存在 Server 的数据库里：
 
 | 环境变量 | 意思 | 不写时 |
 |---|---|---|
-| `A3_GITHUB_REPO` | 工作仓库，写成 `主人/仓库` | 必填 |
+| `A3_GITHUB_REPO` | 第一个工作仓库，写成 `主人/仓库` | 必填 |
+| `A3_OWNER` | 工厂主人的 GitHub 用户名，多个用逗号隔开 | 第一个工作仓库的管理员 |
 | `A3_GITHUB_TOKEN` | Server 用的 PAT | 必填 |
 | `A3_GITHUB_SIGN_KEY` | 签名用的钥匙，自己随机生成，至少 32 个字符。Server 靠它认出哪些是自己写的 | 必填 |
 | `A3_GITHUB_API` | GitHub 接口的地址，用企业版才要改 | `https://api.github.com` |
 | `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
 
-PAT 用 GitHub 的 fine-grained PAT，只勾选这一个仓库，给 Issues、Pull requests、Contents 的读写权限。只有 Server 用它，机器上不放。
+PAT 用 GitHub 的 fine-grained PAT，勾选要用工厂的仓库，给 Issues、Pull requests、Contents 的读写权限。只有 Server 用它，机器上不放。
 
 - Server 的密钥只在主机的 `.env` 里，不进镜像、仓库和日志，界面和插件都看不到。
 - **签名的钥匙要备份好，不要换。** 换了以后，Server 认不出以前的订单。
@@ -56,7 +57,7 @@ PAT 用 GitHub 的 fine-grained PAT，只勾选这一个仓库，给 Issues、Pu
 - 机器名要带数字或连字符，比如 `mac-7`。写进 GitHub 的内容里有机器名会被拦下，叫 `mac` 的话，正常的内容也会被拦。
 - **主线要开保护，只能通过 PR 合入。** GitHub 的权限只能限到仓库，限不到分支。主线没有保护，这个 PAT 也能直接改它。
 - 快到期时提醒管理员换新的。
-- 现在一个 Server 只管一个工作仓库。
+- 移除过的项目不会因为重启又回来。它的订单还在 GitHub 上，再加进来能接着看。
 
 ## 登录
 

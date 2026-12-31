@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Setup, Tools, World, new_order_key, serve};
+use a3_app::{Client, Setup, Supply, Tools, World, new_order_key, serve};
 use a3_fake::{Database, GitHub, LOGIN, REPO, TOKEN, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config, Depot, Door, LoginSettings, Mirror, Settings, Workspace};
+use a3_github::{Config, Door, LoginSettings, Settings};
 use a3_protocol::{Look, OrderState, OrderView, PlaceOrder, Tickets, Work};
 use a3_store::Store;
 use axum::{
@@ -351,13 +351,10 @@ async fn main() {
     let login =
         LoginSettings { address: URL.to_owned(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
     let door = Some(Door::new(&config, login).unwrap());
-    let mirror = Some(Mirror::new(&config).unwrap());
-    let workspace = Workspace::new(config.clone()).unwrap();
     let code = env::temp_dir().join("a3-118-demo-code");
-    let depot = Some(Depot::new(&config, workspace.screen(), code));
+    let supply = Some(Supply::new(config, code));
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
-    let tools =
-        Tools { storage: Some(storage().await), workspace: Some(workspace), door, store, mirror, depot };
+    let tools = Tools { storage: Some(storage().await), supply, door, store };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };

@@ -13,10 +13,12 @@ use crate::Trouble;
 pub(crate) enum Problem {
     #[error("口令不对，或者登录过期了")]
     Unauthorized,
-    #[error("没有这个仓库的写入权限")]
+    #[error("没有这个项目的写入权限")]
     NotAllowed,
-    #[error("只有仓库的管理员能改")]
+    #[error("只有项目的管理员能改")]
     AdminOnly,
+    #[error("只有工厂的主人能改")]
+    OwnerOnly,
     #[error("从工厂只能拉代码，不能推")]
     ReadOnly,
     #[error("等着接入的电脑太多了，过一会儿再试")]
@@ -46,7 +48,7 @@ impl Problem {
         match self {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::NotAllowed | Self::ReadOnly => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
-            Self::AdminOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
+            Self::AdminOnly | Self::OwnerOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
             Self::Crowded => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Full),
             Self::Gone => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
             Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
@@ -71,11 +73,15 @@ impl Problem {
             Self::Trouble(Trouble::BadPipeline(_)) => (StatusCode::BAD_REQUEST, ErrorCode::BadPipeline),
             Self::Trouble(Trouble::ProposalWaiting(_)) => (StatusCode::CONFLICT, ErrorCode::ProposalWaiting),
             Self::Trouble(Trouble::Stale(_)) => (StatusCode::CONFLICT, ErrorCode::Stale),
+            Self::Trouble(Trouble::NoSuchRepo(_)) => (StatusCode::NOT_FOUND, ErrorCode::UnknownProject),
             Self::Trouble(Trouble::NoLogin) => (StatusCode::NOT_FOUND, ErrorCode::NoLogin),
             Self::Refused(refusal) | Self::Trouble(Trouble::Refused(refusal)) => match refusal {
                 Refusal::UnknownMachine(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
                 Refusal::RepeatedMachine(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedMachine),
-                Refusal::StillWorking(..) => (StatusCode::CONFLICT, ErrorCode::Busy),
+                Refusal::UnknownRepo(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownProject),
+                Refusal::RepeatedRepo(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedProject),
+                Refusal::WhichRepo => (StatusCode::BAD_REQUEST, ErrorCode::WhichProject),
+                Refusal::StillOpen(..) | Refusal::StillWorking(..) => (StatusCode::CONFLICT, ErrorCode::Busy),
                 Refusal::UnknownRun(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownRun),
                 Refusal::RepeatedRun(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedRun),
                 Refusal::NotYours(_) => (StatusCode::FORBIDDEN, ErrorCode::NotYours),
