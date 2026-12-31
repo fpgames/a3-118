@@ -36,6 +36,11 @@ interface Waiting {
   readonly sinceMs: number;
 }
 
+interface Tidying {
+  readonly session: string;
+  readonly afterMs: number;
+}
+
 interface Seen {
   readonly prompt: Prompt | undefined;
   readonly atMs: number;
@@ -60,6 +65,7 @@ export interface MachineNeeds {
     | "send"
     | "getRun"
     | "cancel"
+    | "archive"
     | "readMessage"
     | "load"
     | "save"
@@ -101,6 +107,8 @@ const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const NOTEBOOK_LIMIT_BYTES = 60_000;
 const PAGE_BYTES = 1_000;
 const REMINDER_LIMIT = 2;
+const TIDY_AGAIN_MS = 60_000;
+const GONE = "TASK_NOT_FOUND";
 
 const NO_SHEET = "没有这张任务单，可能已经做完，或者撤销了。不用再做，回报一声就行";
 const NOT_FOR_MAIN = "这张任务单是给协同会话做的，主会话不做。开好协同会话，让它自己来取";
@@ -122,6 +130,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const alive = new Set<string>();
   const asking = new Set<string>();
   const replies = new Map<string, Reply>();
+  const tidies = new Map<string, Tidying>();
   const seen = new Map<string, Seen>();
   const refused = new Set<string>();
   const sheets = new Map<string, string>();
@@ -182,8 +191,23 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     try {
       await cindy.cancel(hostRun, `${run}-cancel`);
     } catch (error) {
-      if (!(error instanceof CindyError) || error.code !== "TASK_NOT_FOUND") throw error;
+      if (!(error instanceof CindyError) || error.code !== GONE) throw error;
     }
+  };
+
+  const tidy = async (run: string, { session, afterMs }: Tidying): Promise<void> => {
+    if (nowMs() < afterMs) return;
+    tidies.set(run, { session, afterMs: nowMs() + TIDY_AGAIN_MS });
+    try {
+      await cindy.archive(session);
+    } catch (error) {
+      if (!(error instanceof CindyError)) throw error;
+      if (error.code !== GONE) {
+        console.error("工作目录还没清掉，过会儿再清", error);
+        return;
+      }
+    }
+    if (await link.tidied(run)) tidies.delete(run);
   };
 
   const deliver = async (run: string, result: RunResult): Promise<string | undefined> => {
@@ -478,6 +502,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const heard = await link.next(busy || projects.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
       const { works, dropped, looks, open, repos } = heard;
       for (const reply of heard.replies) replies.set(reply.run, reply);
+      for (const { run, session } of heard.tidies) tidies.set(run, { session, afterMs: 0 });
       if (repos) projects.want(repos);
       for (const look of looks) void show(look);
       const known = [...waiting.keys(), ...(await recall()).keys()];
@@ -494,6 +519,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       for (const [run, note] of await recall()) {
         if (note.kind === "asked") await collect(run, note);
       }
+      for (const [run, one] of [...tidies]) await tidy(run, one);
     },
   };
 }

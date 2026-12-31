@@ -9,6 +9,7 @@ pub mod event {
     pub const DROPPED: &str = "dropped";
     pub const REPLY: &str = "reply";
     pub const PROBE: &str = "probe";
+    pub const TIDY: &str = "tidy";
     pub const LOOK: &str = "look";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
@@ -229,6 +230,12 @@ pub struct Question {
     pub question: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Pick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Tidy {
+    pub run: String,
+    pub session: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -990,6 +997,7 @@ pub struct Protocol {
     pub prompted: Prompted,
     pub question: Question,
     pub reply: Reply,
+    pub tidy: Tidy,
     pub code: Code,
     pub pushed: Pushed,
     pub inputs: Inputs,

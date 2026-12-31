@@ -52,6 +52,8 @@ pub struct Run {
     pub code: Option<Code>,
     #[serde(default)]
     pub prepares: bool,
+    #[serde(default)]
+    pub tidied: bool,
 }
 
 impl RunState {
@@ -118,6 +120,7 @@ pub enum Event {
     Prompted { run: RunId, machine: MachineId, prompt: Option<Prompt> },
     Questioned { run: RunId, machine: MachineId, question: Question },
     Heard { run: RunId, machine: MachineId, number: u32 },
+    Tidied { run: RunId, machine: MachineId },
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Pushed { run: RunId, machine: MachineId, code: Code },
@@ -148,6 +151,7 @@ pub enum Action {
     Send { machine: MachineId, work: Work },
     Drop { machine: MachineId, run: RunId },
     Reply { machine: MachineId, reply: Reply },
+    Tidy { machine: MachineId, run: RunId, session: SessionId },
     Start { order: OrderId },
     Prepare { machine: MachineId },
     Write(Write),
@@ -288,6 +292,7 @@ pub struct Factory {
     fits: BTreeMap<MachineId, Fit>,
     refitted: bool,
     online: BTreeSet<MachineId>,
+    tidying: BTreeSet<(MachineId, SessionId)>,
     away_since: BTreeMap<MachineId, u64>,
     elsewhere: BTreeMap<MachineId, usize>,
     config: Option<Result<Config, String>>,
@@ -319,6 +324,7 @@ impl Factory {
             fits: BTreeMap::new(),
             refitted: false,
             online: BTreeSet::new(),
+            tidying: BTreeSet::new(),
             away_since: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
             config: None,
@@ -486,6 +492,7 @@ impl Factory {
     pub(crate) fn advance(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.change(event, now_ms)?;
         actions.extend(self.abandon(now_ms));
+        actions.extend(self.tidy());
         Ok((receipt, actions))
     }
 
@@ -515,6 +522,7 @@ impl Factory {
             Event::Connected { machine, version } => self.connect(machine, version),
             Event::Disconnected { machine } => {
                 self.online.remove(&machine);
+                self.tidying.retain(|(known, _)| *known != machine);
                 if let Some(projects) = &mut self.projects {
                     projects.remove(&machine);
                 }
@@ -544,6 +552,7 @@ impl Factory {
                 let heard = order.map(|order| self.orders.heard(order, &id, number));
                 Ok((heard.unwrap_or(Receipt::AlreadyDone), Vec::new()))
             }
+            Event::Tidied { run, machine } => self.tidied(&run, &machine),
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Pushed { run, machine, code } => self.pushed(&run, &machine, code, now_ms),
@@ -637,6 +646,7 @@ impl Factory {
             model: self.machines.get(&machine).and_then(|machine| machine.tuning.model.clone()),
             code: None,
             prepares: true,
+            tidied: false,
         };
         let send = Action::Send { machine: machine.clone(), work: work(&started) };
         self.add(started)?;
@@ -763,6 +773,46 @@ impl Factory {
             },
         });
         replies.collect()
+    }
+
+    fn is_over(&self, run: &Run) -> bool {
+        let Some(id) = run.order else {
+            let mut later = self.runs().skip_while(|known| known.id != run.id);
+            return run.prepares
+                && later.any(|known| {
+                    let checked = matches!(known.state, RunState::Delivered { .. });
+                    known.prepares && known.machine == run.machine && checked
+                });
+        };
+        let stage = self.orders.get(id).map(|order| &order.stage);
+        matches!(stage, Some(Stage::Merged | Stage::Cancelled))
+    }
+
+    fn tidy(&mut self) -> Vec<Action> {
+        let left: Vec<_> = self
+            .runs()
+            .filter(|run| !run.tidied && !run.state.is_open() && self.online.contains(&run.machine))
+            .filter_map(|run| Some((run, run.session.clone()?)))
+            .filter(|(run, session)| !self.tidying.contains(&(run.machine.clone(), session.clone())))
+            .filter(|(run, _)| self.is_over(run))
+            .map(|(run, session)| (run.machine.clone(), run.id.clone(), session))
+            .collect();
+        let fresh = left
+            .into_iter()
+            .filter(|(machine, _, session)| self.tidying.insert((machine.clone(), session.clone())));
+        fresh.map(|(machine, run, session)| Action::Tidy { machine, run, session }).collect()
+    }
+
+    fn tidied(&mut self, id: &RunId, machine: &MachineId) -> Change {
+        let session = self.mine(id, machine)?.session.clone();
+        let theirs = |run: &&mut Run| run.machine == *machine && run.session == session && !run.tidied;
+        let mut receipt = Receipt::AlreadyDone;
+        for run in self.runs.values_mut().filter(theirs) {
+            run.tidied = true;
+            self.touched.insert(run.id.clone());
+            receipt = Receipt::Applied;
+        }
+        Ok((receipt, Vec::new()))
     }
 
     fn is_waiting_for_an_answer(&self, order: OrderId) -> bool {
@@ -925,6 +975,7 @@ impl Factory {
             model,
             code: None,
             prepares: false,
+            tidied: false,
         };
         let send = Action::Send { machine, work: work(&started) };
         self.add(started)?;
@@ -973,6 +1024,7 @@ impl Factory {
             model: None,
             code: None,
             prepares: false,
+            tidied: false,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.add(run)?;

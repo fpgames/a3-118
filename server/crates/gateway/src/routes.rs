@@ -118,6 +118,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/runs/{run}/prompt", post(prompted))
         .route("/v1/runs/{run}/question", post(questioned))
         .route("/v1/runs/{run}/replies/{number}", post(heard))
+        .route("/v1/runs/{run}/tidied", post(tidied))
         .route("/v1/runs/{run}/code", post(push).layer(DefaultBodyLimit::max(CODE_LIMIT)))
         .route("/v1/runs/{run}/inputs", post(inputs))
         .route("/v1/runs/{run}/result", post(finish))
@@ -408,6 +409,10 @@ async fn listen(
         }
         Call::Reply(reply) => Event::default().event(wire::event::REPLY).json_data(convert::reply(reply)),
         Call::Probe(token) => Event::default().event(wire::event::PROBE).json_data(token),
+        Call::Tidy { run, session } => {
+            let tidy = wire::Tidy { run: run.to_string(), session: session.to_string() };
+            Event::default().event(wire::event::TIDY).json_data(tidy)
+        }
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
     let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
@@ -714,6 +719,16 @@ async fn heard(
 ) -> Result<Json<wire::ResultReply>, Problem> {
     let run = RunId::parse(&run)?;
     let receipt = gate.ask(|reply| Request::Heard { run, machine, number, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn tidied(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let run = RunId::parse(&run)?;
+    let receipt = gate.ask(|reply| Request::Tidied { run, machine, reply }).await??;
     Ok(Json(convert::receipt(receipt)))
 }
 

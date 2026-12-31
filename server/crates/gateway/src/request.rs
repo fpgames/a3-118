@@ -28,6 +28,7 @@ pub enum Call {
     Do(Box<Parcel>),
     Drop(RunId),
     Reply(Reply),
+    Tidy { run: RunId, session: SessionId },
     Look(String),
     Probe(String),
 }
@@ -37,6 +38,7 @@ pub struct Listening {
     pub repos: Vec<Checkout>,
     backlog: Vec<Parcel>,
     replies: Vec<Reply>,
+    tidies: Vec<(RunId, SessionId)>,
     coming: mpsc::Receiver<Call>,
     expired: oneshot::Receiver<()>,
 }
@@ -46,10 +48,11 @@ impl Listening {
         repos: Vec<Checkout>,
         backlog: Vec<Parcel>,
         replies: Vec<Reply>,
+        tidies: Vec<(RunId, SessionId)>,
         coming: mpsc::Receiver<Call>,
         expired: oneshot::Receiver<()>,
     ) -> Self {
-        Self { repos, backlog, replies, coming, expired }
+        Self { repos, backlog, replies, tidies, coming, expired }
     }
 
     pub fn open(&self) -> impl Iterator<Item = &RunId> {
@@ -59,6 +62,7 @@ impl Listening {
     pub fn calls(self) -> impl Stream<Item = Call> {
         stream::iter(self.backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
             .chain(stream::iter(self.replies.into_iter().map(Call::Reply)))
+            .chain(stream::iter(self.tidies.into_iter().map(|(run, session)| Call::Tidy { run, session })))
             .chain(ReceiverStream::new(self.coming))
             .take_until(self.expired)
     }
@@ -427,6 +431,11 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         number: u32,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Tidied {
+        run: RunId,
+        machine: MachineId,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     MayPush {

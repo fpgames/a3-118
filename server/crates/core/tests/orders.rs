@@ -99,6 +99,7 @@ struct Shop {
     news: Vec<NewsKind>,
     dropped: Vec<RunId>,
     replies: Vec<Reply>,
+    tidied: Vec<(RunId, SessionId)>,
     saved: Disk,
 }
 
@@ -122,6 +123,7 @@ impl Shop {
             news: vec![],
             dropped: vec![],
             replies: vec![],
+            tidied: vec![],
             saved: Disk::default(),
         };
         shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
@@ -147,6 +149,7 @@ impl Shop {
                 }
                 Action::Write(write) => self.writes.push(write),
                 Action::Drop { run, .. } => self.dropped.push(run),
+                Action::Tidy { run, session, .. } => self.tidied.push((run, session)),
                 Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Prepare { .. } => {}
             }
@@ -734,6 +737,56 @@ fn what_is_on_github_decides_where_to_go_on() {
 }
 
 #[test]
+fn a_session_is_tidied_only_after_its_order_is_merged_or_cancelled() {
+    for ending in [PullState::Merged, PullState::Closed] {
+        let mut shop = Shop::new("strict");
+        shop.passes("main");
+        shop.passes("main");
+        shop.does(Event::Readied { order: OrderId(12) });
+        shop.does(Event::Ticked);
+        assert_eq!(shop.tidied, [], "等你合并的不动，退回来还要接着改");
+
+        shop.does(Event::Disconnected { machine: mac() });
+        let over = |shop: &Shop| {
+            let Order { id, key, spec, by, pipeline, commit, attempts, .. } = shop.order().clone();
+            let (pipeline, answers, pull) = (Ok(pipeline), vec![], Some(Pull { number: 13, state: ending }));
+            let (closed, at_ms) = (true, 1);
+            let found = Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, answers, at_ms };
+            Event::Found { orders: vec![found] }
+        };
+        let ended = over(&shop);
+        shop.does(ended);
+        assert_eq!(shop.tidied, [], "机器关着，等它回来");
+        for times in 1..=2 {
+            shop.does(Event::Connected { machine: mac(), version: None });
+            shop.does(Event::Ticked);
+            assert_eq!(shop.tidied, vec![(run(1), session("main")); times], "没说清好了，连上就再说一次");
+            shop.does(Event::Disconnected { machine: mac() });
+        }
+        assert_eq!(shop.tries(Event::Tidied { run: run(1), machine: win() }), Err(Refusal::NotYours(run(1))));
+        shop.does(Event::Tidied { run: run(1), machine: mac() });
+        assert_eq!(shop.tries(Event::Tidied { run: run(2), machine: mac() }), Ok(Receipt::AlreadyDone));
+        shop.does(Event::Connected { machine: mac(), version: None });
+        assert_eq!(shop.tidied.len(), 2, "清好了就不再说");
+    }
+}
+
+#[test]
+fn every_session_an_order_ever_used_is_tidied() {
+    let mut shop = Shop::new("strict");
+    shop.delivers(Outcome::Failed { session: Some(session("main")), reason: "断了".to_owned() }).unwrap();
+    shop.writes_down();
+    shop.does(Event::Left { machine: win() });
+    shop.command(1, Command::Retry { note: String::new() }).unwrap();
+    let fresh = Event::Attached { run: run(2), machine: mac(), session: session("fresh") };
+    shop.does(fresh);
+    shop.command(2, Command::Cancel).unwrap();
+    shop.does(Event::Cancelled { order: OrderId(12) });
+    let sessions: Vec<_> = shop.tidied.iter().map(|(_, session)| session.as_str()).collect();
+    assert_eq!(sessions, ["main", "fresh"], "中途换过的会话也清");
+}
+
+#[test]
 fn closing_or_merging_on_github_counts_and_reopening_goes_on() {
     let mut shop = Shop::new("review");
     shop.does(Event::Found { orders: vec![found(true, Some(PullState::Draft), vec![])] });
@@ -932,7 +985,7 @@ impl Trial {
                 Action::Write(write) => self.waiting.push(write),
                 Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
                 Action::Reply { reply, .. } => self.replies.push(reply),
-                Action::Prepare { .. } => {}
+                Action::Prepare { .. } | Action::Tidy { .. } => {}
                 Action::Send { work, .. } => {
                     let main = work.session.clone().unwrap_or_else(|| session("main"));
                     self.sent.retain(|sent| sent.run != work.run);

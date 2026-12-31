@@ -308,6 +308,9 @@ export const Reply = z.object({
 });
 export type Reply = z.infer<typeof Reply>;
 
+export const Tidy = z.object({ run: z.string(), session: z.string() });
+export type Tidy = z.infer<typeof Tidy>;
+
 export const Code = z.object({
   commit: z.string(),
   commits: z.int().nonnegative(),

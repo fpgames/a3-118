@@ -11,6 +11,7 @@ import {
   Pushed,
   Reply as Told,
   ResultReply,
+  Tidy,
   Tickets,
   Work,
 } from "../generated/protocol.ts";
@@ -47,7 +48,7 @@ const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
 const Complaint = z.object({ code: z.string(), message: z.string() });
 const INCOMPLETE = "missing_files";
-const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [] };
+const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [], tidies: [] };
 
 class LinkDown extends Error {}
 
@@ -134,6 +135,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
         return { ...NOTHING, dropped: [read(Dropped, data).run] };
       case "reply":
         return { ...NOTHING, replies: [read(Told, data)] };
+      case "tidy":
+        return { ...NOTHING, tidies: [read(Tidy, data)] };
       case "probe": {
         const token = json(data);
         if (state.kind === "online" && typeof token === "string" && /^[a-z0-9]{1,128}$/.test(token))
@@ -162,6 +165,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
       works: parts.flatMap((part) => part.works),
       dropped: parts.flatMap((part) => part.dropped),
       replies: parts.flatMap((part) => part.replies),
+      tidies: parts.flatMap((part) => part.tidies),
       looks: parts.flatMap((part) => part.looks),
       ...(hello?.open === undefined ? {} : { open: hello.open }),
       ...(hello?.repos === undefined ? {} : { repos: hello.repos }),
@@ -273,6 +277,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     question: (run, question) => ask(`runs/${encodeURIComponent(run)}/question`, question, ResultReply),
     heard: async (run, number) =>
       (await ask(`runs/${encodeURIComponent(run)}/replies/${number}`, {}, ResultReply)).ok,
+    tidied: async (run) => (await ask(`runs/${encodeURIComponent(run)}/tidied`, {}, ResultReply)).ok,
     prepared: async (id, project) =>
       (await ask(`project?repo=${encodeURIComponent(id)}`, project, ResultReply)).ok,
     show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,

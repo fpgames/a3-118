@@ -106,6 +106,7 @@ export interface Cindy {
   readonly isBusy: (session: string) => Promise<boolean>;
   readonly prompt: (session: string) => Promise<Prompt | undefined>;
   readonly getSession: (id: string) => Promise<Session>;
+  readonly archive: (session: string) => Promise<void>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;
   readonly getRun: (hostRun: string) => Promise<HostRun>;
   readonly cancel: (hostRun: string, requestKey: string) => Promise<void>;

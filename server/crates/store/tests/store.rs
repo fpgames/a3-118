@@ -67,6 +67,7 @@ fn run(number: u64, state: RunState) -> Run {
         model: None,
         code: None,
         prepares: false,
+        tidied: false,
     }
 }
 
