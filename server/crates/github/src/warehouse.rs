@@ -4,7 +4,7 @@ use a3_core::{Person, RepoId};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{
     Client, StatusCode, Url,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use crate::{CodeError, Config, GitHubError, Wallet, api::Api, keyring::Keyring};
 const KIND: &str = "application/vnd.git-lfs+json";
 const TIMEOUT: Duration = Duration::from_secs(60);
 const AT_ONCE: usize = 1000;
+const NAME: &str = "git-lfs/a3-118";
 const LOCAL: &str = "127.0.0.1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +98,7 @@ impl Warehouse {
     pub fn new(config: &Config, wallet: Option<Wallet>) -> Result<Self, GitHubError> {
         let (keyring, repo) = (config.keyring.clone(), config.repo.clone());
         Ok(Self {
-            http: Client::builder().timeout(TIMEOUT).build()?,
+            http: Client::builder().timeout(TIMEOUT).user_agent(NAME).build()?,
             api: Api::repo(config.api.clone(), keyring.clone(), repo.clone())?,
             usual: format!("{}/{repo}.git/info/lfs", config.web),
             hosts: config.lfs_hosts.clone(),
@@ -162,10 +163,17 @@ impl Warehouse {
             request = request.header(name, value);
         }
         let reply = request.body(json!(big).to_string()).send().await.map_err(|problem| lost(&problem))?;
-        if reply.status().is_server_error() {
-            return Err(CodeError::Down(format!("大文件存储出错了，状态 {}", reply.status().as_u16())));
+        match reply.status() {
+            status if status.is_success() => Ok(true),
+            StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => Ok(false),
+            status if status.is_server_error() => {
+                Err(CodeError::Down(format!("大文件存储出错了，状态 {}", status.as_u16())))
+            }
+            status => Err(refused(format!(
+                "大文件存储不让工厂核对，状态 {}。这不是没传，重传没用",
+                status.as_u16()
+            ))),
         }
-        Ok(reply.status().is_success())
     }
 
     async fn visit(&self, way: Way, person: Option<&Person>) -> Result<Visit, CodeError> {
@@ -211,8 +219,7 @@ impl Warehouse {
         let body = json!({ "operation": way, "transfers": ["basic"], "objects": objects });
         let request = self.http.post(place).header(ACCEPT, KIND).header(CONTENT_TYPE, KIND);
         let request = request.header(AUTHORIZATION, format!("Basic {}", visit.pass));
-        let request = request.header(USER_AGENT, "git-lfs/a3-118").body(body.to_string());
-        let reply = request.send().await.map_err(|problem| lost(&problem))?;
+        let reply = request.body(body.to_string()).send().await.map_err(|problem| lost(&problem))?;
         let status = reply.status();
         if status.is_success() {
             let answer: Answer = reply.json().await.map_err(|_| refused("大文件存储的回复看不懂"))?;

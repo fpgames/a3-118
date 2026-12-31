@@ -7,7 +7,10 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{
+        HeaderMap, StatusCode,
+        header::{AUTHORIZATION, USER_AGENT},
+    },
     response::{IntoResponse, Response},
     routing::{post, put},
 };
@@ -73,6 +76,9 @@ async fn settle(State(Bigs(store)): State<Bigs>, Path(oid): Path<String>, header
     let mut store = store.lock().unwrap();
     if !headers.contains_key(AUTHORIZATION) {
         return StatusCode::UNAUTHORIZED;
+    }
+    if !headers.contains_key(USER_AGENT) {
+        return StatusCode::FORBIDDEN;
     }
     if !store.kept.contains_key(&oid) {
         return StatusCode::NOT_FOUND;
