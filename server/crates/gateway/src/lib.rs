@@ -11,7 +11,8 @@ pub use access::{Access, AccessError, Keys, Secret, fingerprint};
 pub use code::{CodeCall, CodeSource};
 pub use login::Surroundings;
 pub use request::{
-    Arrange, Bench, Call, Checkout, Directory, Doing, Following, HandedIn, InputLink, Lent, Link, Listening,
-    Local, Request, Requests, Shopfront, Shown, Standing, Station, Summary, Ticket, Told, Trouble, Upload,
+    Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand, Following, HandedIn, InputLink, Lent,
+    Link, Listening, Local, Parcel, Request, Requests, Shopfront, Shown, Standing, Station, Summary, Ticket,
+    Told, Trouble, Upload,
 };
 pub use routes::router;

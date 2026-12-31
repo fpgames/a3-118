@@ -9,6 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+aws-lc-rs = "1"
 a3-core = { path = "crates/core" }
 a3-fake = { path = "crates/fake" }
 a3-files = { path = "crates/files" }

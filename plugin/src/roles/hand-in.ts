@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  type Author,
   Check,
   Offer,
   Verdict,
@@ -71,8 +72,11 @@ const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_N
 
 const FOLDER = "里面先放一个 .gitignore，内容是一个 *，这样 git 不会管它";
 
-const committing = (run: string): string => `
-1. 在当前目录里改。只改这件活要改的，照项目自己的规矩跑过检查，再用 git commit 提交。git config user.email 是空的，就先在这个仓库里配上：git config user.name A3-118，git config user.email a3-118@users.noreply.github.com。
+const signing = (author: Author | null | undefined): string =>
+  author ? `每次提交都带上 --author="${author.name} <${author.email}>"，作者写成下单的人。` : "";
+
+const committing = (run: string, author?: Author | null): string => `
+1. 在当前目录里改。只改这件活要改的，照项目自己的规矩跑过检查，再用 git commit 提交。git config user.email 是空的，就先在这个仓库里配上：git config user.name A3-118，git config user.email a3-118@users.noreply.github.com。${signing(author)}
 2. 不要 git push，你没有权限，由工厂来推。
 3. 建一个 out 文件夹，${FOLDER}。
 4. 打包：git bundle create out/code.bundle HEAD --not --remotes
@@ -107,10 +111,10 @@ const delivering = (run: string): string => `
 
 工作目录里没跟踪的 in、out 和 .claude 文件夹是工厂和 Cindy 放的，不算改了仓库，不用清理。`;
 
-export function briefing({ run, expects, delivers }: Work): string {
+export function briefing({ run, expects, delivers, author }: Work): string {
   const parts: string[] = [];
   const files = (expects ?? []).filter((kind) => kind !== "code");
-  if (expects?.includes("code") === true) parts.push(`## 怎么交代码\n${committing(run)}`);
+  if (expects?.includes("code") === true) parts.push(`## 怎么交代码\n${committing(run, author)}`);
   if (files.length > 0)
     parts.push(`这件活必须交：${names(files)}。每样至少一个，做完后这样交：\n${uploading(run)}`);
   if (delivers) parts.push(`## 怎么交结论\n${delivering(run)}`);

@@ -1,14 +1,16 @@
 use a3_core::{
     App, Ask, Attempt, Check, Checked, Code, Command, CommandKind, Config, Delivery, Draft, Engine, Entry,
     Fast, File, FileKind, FileName, Given, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId,
-    Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, RepoId, Run, RunId,
-    RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
+    Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState,
+    SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
-use crate::{Bench, HandedIn, InputLink, Lent, Link, Shopfront, Shown, Station, Summary, Ticket};
+use crate::{
+    Author, Bench, HandedIn, InputLink, Lent, Link, Parcel, Shopfront, Shown, Station, Summary, Ticket,
+};
 
-pub(crate) fn work(repo: Option<RepoId>, work: Work) -> wire::Work {
+pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
     wire::Work {
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
@@ -20,6 +22,7 @@ pub(crate) fn work(repo: Option<RepoId>, work: Work) -> wire::Work {
         model: work.model.map(model),
         branch: work.order.map(|OrderId(order)| format!("a3-118/{order}")),
         repo: repo.map(|repo| repo.to_string()),
+        author: author.map(|Author { name, email }| wire::Author { name, email }),
     }
 }
 

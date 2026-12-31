@@ -5,11 +5,11 @@ use std::{
     time::Duration,
 };
 
-use a3_core::{Code, OrderId};
+use a3_core::{Code, OrderId, RepoId};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use tokio::{fs, process::Command, sync::Mutex, time::timeout};
 
-use crate::{Config, Screen};
+use crate::{Author, Config, Screen, keyring::Keyring};
 
 const GIT_LIMIT: Duration = Duration::from_secs(240);
 const PATCH_LIMIT: usize = 30_000_000;
@@ -40,7 +40,7 @@ pub enum CodeError {
 pub struct Depot {
     home: PathBuf,
     remote: String,
-    pass: Option<String>,
+    keyring: Option<(Keyring, RepoId)>,
     screen: Screen,
     door: Arc<Mutex<()>>,
 }
@@ -61,26 +61,30 @@ pub(crate) fn branch(OrderId(order): OrderId) -> String {
 
 impl Depot {
     pub fn new(config: &Config, screen: Screen, home: PathBuf) -> Self {
-        let pass = BASE64_STANDARD.encode(format!("x-access-token:{}", config.token));
         let remote = format!("{}/{}.git", config.web, config.repo);
-        let pass = Some(format!("Authorization: Basic {pass}"));
-        Self { home, remote, pass, screen, door: Arc::default() }
+        let keyring = Some((config.keyring.clone(), config.repo.clone()));
+        Self { home, remote, keyring, screen, door: Arc::default() }
     }
 
     pub fn local(remote: String, screen: Screen, home: PathBuf) -> Self {
-        Self { home, remote, pass: None, screen, door: Arc::default() }
+        Self { home, remote, keyring: None, screen, door: Arc::default() }
     }
 
     pub fn page(&self) -> &str {
         self.remote.strip_suffix(".git").unwrap_or(&self.remote)
     }
 
-    pub async fn push(&self, order: OrderId, bundle: &[u8]) -> Result<Code, CodeError> {
+    pub async fn push(
+        &self,
+        order: OrderId,
+        author: Option<&Author>,
+        bundle: &[u8],
+    ) -> Result<Code, CodeError> {
         let turn = self.door.lock().await;
         let name = branch(order);
         let (tip, coming) = (format!("refs/{name}/tip"), format!("refs/{name}/coming"));
         self.catch_up(&name, &tip).await?;
-        let pushed = self.take(&name, &tip, &coming, bundle).await;
+        let pushed = self.take((&name, &tip, &coming), author, bundle).await;
         for old in [&tip, &coming] {
             self.git(&["update-ref", "-d", old]).await?;
         }
@@ -96,7 +100,12 @@ impl Depot {
         self.must(&fetch, CodeError::Down).await.map(drop)
     }
 
-    async fn take(&self, name: &str, tip: &str, coming: &str, bundle: &[u8]) -> Result<Code, CodeError> {
+    async fn take(
+        &self,
+        (name, tip, coming): (&str, &str, &str),
+        author: Option<&Author>,
+        bundle: &[u8],
+    ) -> Result<Code, CodeError> {
         let file = self.home.join(format!("{}.bundle", name.replace('/', "-")));
         fs::write(&file, bundle).await.map_err(|problem| CodeError::Broken(problem.to_string()))?;
         let opened = self.open(&file, coming).await;
@@ -109,7 +118,7 @@ impl Depot {
         }
         let code = self.measure(tip, coming).await?;
         self.look_at_places(coming).await?;
-        self.look_at_authors(tip, coming).await?;
+        self.look_at_authors(tip, coming, author).await?;
         self.look_at_messages(tip, coming).await?;
         self.look_at_lines(tip, coming).await?;
         let to = format!("{coming}:refs/heads/{name}");
@@ -193,7 +202,12 @@ impl Depot {
         Ok(())
     }
 
-    async fn look_at_authors(&self, tip: &str, coming: &str) -> Result<(), CodeError> {
+    async fn look_at_authors(
+        &self,
+        tip: &str,
+        coming: &str,
+        author: Option<&Author>,
+    ) -> Result<(), CodeError> {
         let (old, main) = (format!("^{tip}"), format!("^{MAIN}"));
         let emails = self.text(&["log", "--format=%ae%n%ce", coming, &old, &main]).await?;
         let made_up = |email: &&str| {
@@ -202,6 +216,14 @@ impl Depot {
         };
         if emails.lines().any(|email| made_up(&email)) {
             return Err(refused(NAMELESS));
+        }
+        let Some(Author { name, email }) = author else { return Ok(()) };
+        let written = self.text(&["log", "--no-merges", "--format=%ae", coming, &old, &main]).await?;
+        if written.lines().any(|line| !line.eq_ignore_ascii_case(email)) {
+            let who = format!("--author=\"{name} <{email}>\"");
+            return Err(refused(format!(
+                "提交的作者要写成下单的人。最后一个提交用 git commit --amend --no-edit {who} 改，前面的也要改，再重新打包"
+            )));
         }
         Ok(())
     }
@@ -259,7 +281,15 @@ impl Depot {
         command.env("GIT_DIR", ".").env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
         command.env("GIT_CONFIG_NOSYSTEM", "1").env("HOME", &self.home).env("XDG_CONFIG_HOME", &self.home);
         let quiet = [("gc.auto", "0"), ("core.quotePath", "false")];
-        let pass = self.pass.as_deref().map(|pass| ("http.extraHeader", pass));
+        let token = match &self.keyring {
+            Some((keyring, repo)) => {
+                Some(keyring.token(repo).await.map_err(|problem| CodeError::Down(problem.to_string()))?)
+            }
+            None => None,
+        };
+        let pass = token.map(|token| BASE64_STANDARD.encode(format!("x-access-token:{token}")));
+        let pass = pass.map(|pass| format!("Authorization: Basic {pass}"));
+        let pass = pass.as_deref().map(|pass| ("http.extraHeader", pass));
         let mut count = 0;
         for (name, value) in quiet.into_iter().chain(pass) {
             command.env(format!("GIT_CONFIG_KEY_{count}"), name);

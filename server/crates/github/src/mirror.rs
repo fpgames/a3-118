@@ -1,12 +1,13 @@
 use std::time::Duration;
 
+use a3_core::RepoId;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{
     Body, Client, Response, Url,
     header::{ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, USER_AGENT},
 };
 
-use crate::{Config, GitHubError};
+use crate::{Config, GitHubError, keyring::Keyring};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 const SILENCE_LIMIT: Duration = Duration::from_secs(120);
@@ -23,15 +24,15 @@ pub struct Heading {
 pub struct Mirror {
     http: Client,
     base: String,
-    pass: String,
+    keyring: Keyring,
+    repo: RepoId,
 }
 
 impl Mirror {
     pub fn new(config: &Config) -> Result<Self, GitHubError> {
         let http = Client::builder().connect_timeout(CONNECT_LIMIT).read_timeout(SILENCE_LIMIT).build()?;
-        let pass = BASE64_STANDARD.encode(format!("x-access-token:{}", config.token));
         let base = format!("{}/{}.git", config.web, config.repo);
-        Ok(Self { http, base, pass: format!("Basic {pass}") })
+        Ok(Self { http, base, keyring: config.keyring.clone(), repo: config.repo.clone() })
     }
 
     pub async fn branches(&self, heading: Heading) -> Result<Response, GitHubError> {
@@ -53,7 +54,9 @@ impl Mirror {
         request: reqwest::RequestBuilder,
         Heading { protocol, encoding }: Heading,
     ) -> Result<Response, GitHubError> {
-        let mut request = request.header(AUTHORIZATION, &self.pass).header(USER_AGENT, "git/a3-118");
+        let token = self.keyring.token(&self.repo).await?;
+        let pass = format!("Basic {}", BASE64_STANDARD.encode(format!("x-access-token:{token}")));
+        let mut request = request.header(AUTHORIZATION, pass).header(USER_AGENT, "git/a3-118");
         if let Some(protocol) = protocol {
             request = request.header(PROTOCOL, protocol);
         }
@@ -66,7 +69,10 @@ impl Mirror {
             return Ok(reply);
         }
         Err(match status.as_u16() {
-            401 => GitHubError::Unauthorized,
+            401 => {
+                self.keyring.renew(&self.repo, &token).await;
+                GitHubError::Unauthorized
+            }
             code @ 500.. => GitHubError::Down(code),
             status => GitHubError::Refused { status, message: "代码拉不下来".to_owned() },
         })

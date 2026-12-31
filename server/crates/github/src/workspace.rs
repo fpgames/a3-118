@@ -7,11 +7,12 @@ use a3_core::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::try_join_all;
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
+use tracing::warn;
 
 use crate::{
-    Config, GitHubError,
+    Config, GitHubError, Wallet,
     api::Api,
     depot::branch,
     page,
@@ -42,7 +43,6 @@ pub(crate) struct Home {
     pub path: String,
     pub owner: String,
     pub branch: String,
-    login: String,
 }
 
 struct Known {
@@ -59,6 +59,7 @@ struct Known {
 }
 
 pub struct Workspace {
+    wallet: Option<Wallet>,
     pub(crate) api: Api,
     web: String,
     repo: String,
@@ -76,11 +77,6 @@ struct Repo {
     id: u64,
     full_name: String,
     default_branch: String,
-}
-
-#[derive(Deserialize)]
-struct User {
-    login: String,
 }
 
 #[derive(Deserialize)]
@@ -157,10 +153,11 @@ impl Workspace {
     }
 
     pub fn behind(config: Config, screen: Screen) -> Result<Self, GitHubError> {
-        let Config { repo, token, sign_key, api, web, machines: _, secrets: _ } = config;
+        let Config { repo, keyring, sign_key, api, web, machines: _, secrets: _ } = config;
         Ok(Self {
             web,
-            api: Api::new(api, token)?,
+            api: Api::repo(api, keyring, repo.clone())?,
+            wallet: None,
             repo: repo.to_string(),
             seal: Seal::new(&sign_key),
             screen,
@@ -170,6 +167,36 @@ impl Workspace {
             configured: None,
             configs: BTreeMap::new(),
         })
+    }
+
+    #[must_use]
+    pub fn speaking_for(self, wallet: Option<Wallet>) -> Self {
+        Self { wallet, ..self }
+    }
+
+    pub(crate) async fn voice(&self, person: Option<&Person>) -> Result<Api, GitHubError> {
+        let Some((wallet, person)) = self.wallet.as_ref().zip(person) else { return Ok(self.api.clone()) };
+        Ok(wallet.voice(person).await?.unwrap_or_else(|| self.api.clone()))
+    }
+
+    pub(crate) async fn say<T: DeserializeOwned>(
+        &self,
+        person: Option<&Person>,
+        path: &str,
+        body: &Value,
+    ) -> Result<T, GitHubError> {
+        match self.voice(person).await?.send(Method::POST, path, body).await {
+            Err(GitHubError::Unauthorized | GitHubError::Refused { status: 403 | 404, .. })
+                if self.wallet.is_some() && person.is_some() =>
+            {
+                if let Some((wallet, person)) = self.wallet.as_ref().zip(person) {
+                    warn!(%person, "GitHub 不让以他的名义写，改用工厂的名义");
+                    wallet.forget(person).await;
+                }
+                self.api.send(Method::POST, path, body).await
+            }
+            told => told,
+        }
     }
 
     pub fn url(&self) -> String {
@@ -319,14 +346,12 @@ impl Workspace {
             message: "没有这个仓库，或者密钥看不到它".into(),
         };
         let repo: Repo = self.api.get(&format!("/repos/{}", self.repo)).await?.ok_or_else(missing)?;
-        let user: User = self.api.get("/user").await?.ok_or(GitHubError::Unauthorized)?;
         let owner = repo.full_name.split('/').next().unwrap_or_default().to_owned();
         let home = Home {
             id: repo.id,
             path: format!("/repos/{}", repo.full_name),
             owner,
             branch: repo.default_branch,
-            login: user.login,
         };
         self.home = Some(home.clone());
         Ok(home)
@@ -336,10 +361,9 @@ impl Workspace {
         let home = self.home().await?;
         let since = self.read_at_ms.map(|at_ms| page::moment(at_ms.saturating_sub(OVERLAP_MS)));
         let since = since.map(|since| format!("&since={since}")).unwrap_or_default();
-        let Home { path, login, .. } = &home;
+        let Home { path, .. } = &home;
         let sorted = "state=all&sort=created&direction=asc&per_page=100";
-        let mut entries: Vec<Entry> =
-            self.api.list(&format!("{path}/issues?creator={login}&{sorted}{since}")).await?;
+        let mut entries: Vec<Entry> = self.api.list(&format!("{path}/issues?{sorted}{since}")).await?;
         entries.extend(self.newest(&home, now_ms).await?);
         let (pulls, issues): (Vec<_>, Vec<_>) =
             entries.into_iter().partition(|entry| entry.pull_request.is_some());
@@ -472,7 +496,7 @@ impl Workspace {
         let record = Record::Order(OrderRecord::new(placing));
         let body = self.screen.pass(filled)?.sealed(&self.seal.close(home.id, &record));
         let body = json!({ "title": title.as_str(), "body": body.as_str() });
-        let made: Entry = self.api.send(Method::POST, &format!("{}/issues", home.path), &body).await?;
+        let made: Entry = self.say(Some(by), &format!("{}/issues", home.path), &body).await?;
         let id = OrderId(made.number);
         let known = Known {
             key: key.clone(),
@@ -501,7 +525,8 @@ impl Workspace {
             existing.pull()
         } else {
             let title = self.screen.pass(title)?;
-            self.open_branch(&home, &branch, number).await?;
+            let by = self.known.get(&id).map(|known| known.by.clone());
+            self.open_branch(&home, &branch, number, by.as_ref()).await?;
             let seal = self.seal.close(home.id, &Record::Pull { order: number });
             let body = self.screen.pass(page::unfinished(id))?.sealed(&seal);
             let body = json!({
@@ -511,7 +536,7 @@ impl Workspace {
                 "base": base,
                 "draft": true,
             });
-            let made: PullEntry = self.api.send(Method::POST, &format!("{path}/pulls"), &body).await?;
+            let made: PullEntry = self.say(by.as_ref(), &format!("{path}/pulls"), &body).await?;
             made.pull()
         };
         if let Some(known) = self.known.get_mut(&id) {
@@ -520,7 +545,13 @@ impl Workspace {
         Ok(pull)
     }
 
-    async fn open_branch(&self, home: &Home, branch: &str, number: u64) -> Result<(), GitHubError> {
+    async fn open_branch(
+        &self,
+        home: &Home,
+        branch: &str,
+        number: u64,
+        by: Option<&Person>,
+    ) -> Result<(), GitHubError> {
         if self.tip(home, branch).await?.is_some() {
             return Ok(());
         }
@@ -529,20 +560,19 @@ impl Workspace {
         let commit: Option<Commit> = self.api.get(&format!("{}/git/commits/{base}", home.path)).await?;
         let tree = commit.ok_or(GitHubError::Unreadable("找不到主线的提交"))?.tree.sha;
         let message = format!("开始做 {number} 号订单");
-        self.start_branch(home, branch, &message, &tree, &[base]).await
+        self.start_branch(home, branch, (&message, by), &tree, &[base]).await
     }
 
     async fn start_branch(
         &self,
         home: &Home,
         branch: &str,
-        message: &str,
+        (message, by): (&str, Option<&Person>),
         tree: &str,
         parents: &[String],
     ) -> Result<(), GitHubError> {
         let body = json!({ "message": message, "tree": tree, "parents": parents });
-        let commit: Target =
-            self.api.send(Method::POST, &format!("{}/git/commits", home.path), &body).await?;
+        let commit: Target = self.say(by, &format!("{}/git/commits", home.path), &body).await?;
         let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": commit.sha });
         let made = self.api.send::<Value>(Method::POST, &format!("{}/git/refs", home.path), &body).await;
         match made {
@@ -613,7 +643,8 @@ impl Workspace {
         }
         let seal = self.seal.close(home.id, &Record::Step(AttemptRecord::new(id, attempt)));
         let body: Public = self.screen.pass(text)?.sealed(&seal);
-        self.api.send::<Value>(Method::POST, &path, &json!({ "body": body.as_str() })).await?;
+        let body = json!({ "body": body.as_str() });
+        self.say::<Value>(attempt.by.as_ref(), &path, &body).await?;
         if let Some(known) = self.known.get_mut(&id) {
             known.attempts.push(attempt.clone());
         }
@@ -656,7 +687,7 @@ impl Workspace {
         let file = json!({ "path": "README.md", "mode": "100644", "type": "blob", "content": readme });
         let path = format!("{}/git/trees", home.path);
         let tree: Target = self.api.send(Method::POST, &path, &json!({ "tree": [file] })).await?;
-        self.start_branch(home, LOG_BRANCH, "开始记录", &tree.sha, &[]).await
+        self.start_branch(home, LOG_BRANCH, ("开始记录", None), &tree.sha, &[]).await
     }
 
     async fn turn(

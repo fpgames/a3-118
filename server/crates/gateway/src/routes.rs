@@ -377,16 +377,16 @@ async fn listen(
         protocol: wire::PROTOCOL,
         machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
-        open: backlog.iter().map(|(_, work)| work.run.to_string()).collect(),
+        open: backlog.iter().map(|parcel| parcel.work.run.to_string()).collect(),
         repo: repos.as_ref().and_then(|repos| repos.first().cloned()),
         repos,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
-    let calls = stream::iter(backlog.into_iter().map(|(repo, work)| Call::Do(repo, Box::new(work))))
+    let calls = stream::iter(backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
         .chain(ReceiverStream::new(coming));
     let calls = calls.map(|call| match call {
-        Call::Do(repo, work) => {
-            let work = convert::work(repo, *work);
+        Call::Do(parcel) => {
+            let work = convert::work(*parcel);
             Event::default().event(wire::event::WORK).id(work.run.clone()).json_data(work)
         }
         Call::Drop(run) => {
@@ -672,14 +672,15 @@ async fn push(
     let (Some(session), Some(bundle)) = (session, bundle) else {
         return Err(Trouble::BadCode("没有收到代码包".to_owned()).into());
     };
-    let (repo, order) = {
+    let errand = {
         let (run, machine) = (run.clone(), machine.clone());
         gate.ask(|reply| Request::MayPush { run, machine, session, reply }).await??
     };
-    let pushed = (code.take)(repo.clone(), order, bundle).await?;
+    let page = (code.page)(&errand.repo);
+    let pushed = (code.take)(errand, bundle).await?;
     let told = pushed.clone();
     gate.ask(|reply| Request::Pushed { run, machine, code: told, reply }).await??;
-    Ok(Json(convert::pushed(pushed, &(code.page)(&repo))))
+    Ok(Json(convert::pushed(pushed, &page)))
 }
 
 async fn inputs(

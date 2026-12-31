@@ -8,7 +8,7 @@ use std::{
 };
 
 use a3_core::{Code, OrderId};
-use a3_github::{CodeError, Config, Depot, Settings, Workspace};
+use a3_github::{Author, CodeError, Config, Depot, Settings, Workspace};
 
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -47,6 +47,8 @@ impl Yard {
         let settings = Settings {
             repo: "someone/game".to_owned(),
             token: "code-token-123456".to_owned(),
+            app_id: String::new(),
+            app_key: String::new(),
             sign_key: "k".repeat(40),
             api: "http://127.0.0.1:1".to_owned(),
             web: "http://127.0.0.1:1".to_owned(),
@@ -86,7 +88,7 @@ impl Yard {
     }
 
     async fn push(&self) -> Result<Code, CodeError> {
-        self.depot.push(OrderId(12), &self.bundle(&["HEAD", "--not", "--remotes=origin"])).await
+        self.depot.push(OrderId(12), None, &self.bundle(&["HEAD", "--not", "--remotes=origin"])).await
     }
 
     async fn refused(&self) -> String {
@@ -122,9 +124,9 @@ async fn commits_reach_only_the_branch_of_the_order() {
     yard.write("src/灯.rs", "fn lamp() {}\n");
     yard.commit("不要开关");
     let bundle = yard.bundle(&["HEAD", "--not", "origin/main"]);
-    let code = yard.depot.push(OrderId(12), &bundle).await.unwrap();
+    let code = yard.depot.push(OrderId(12), None, &bundle).await.unwrap();
     assert_eq!((code.commits, code.files, code.added, code.removed), (3, 2, 2, 1));
-    let again = yard.depot.push(OrderId(12), &bundle).await.unwrap();
+    let again = yard.depot.push(OrderId(12), None, &bundle).await.unwrap();
     assert_eq!(again, code, "同一个包再推一次，结果一样");
 }
 
@@ -271,7 +273,7 @@ async fn things_that_are_not_the_work_are_sent_back() {
     yard.start_over();
     yard.git(&["commit", "-q", "--allow-empty", "-m", "什么都没改"]);
     assert!(yard.refused().await.contains("没有改动"));
-    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), b"not a bundle").await else {
+    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, b"not a bundle").await else {
         panic!("乱写的包不该收")
     };
     assert!(reason.contains("包打不开"), "{reason}");
@@ -281,7 +283,7 @@ async fn things_that_are_not_the_work_are_sent_back() {
     yard.write("a.txt", "二\n");
     yard.commit("二");
     let partial = yard.bundle(&["HEAD~1..HEAD"]);
-    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), &partial).await else {
+    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, &partial).await else {
         panic!("缺提交的包不该收")
     };
     assert!(reason.contains("缺前面的提交"), "{reason}");
@@ -293,7 +295,7 @@ async fn an_order_without_a_branch_gets_nothing() {
     yard.write("a.txt", "一\n");
     yard.commit("一");
     let bundle = yard.bundle(&["HEAD", "--not", "--remotes=origin"]);
-    assert!(matches!(yard.depot.push(OrderId(13), &bundle).await, Err(CodeError::Down(_))));
+    assert!(matches!(yard.depot.push(OrderId(13), None, &bundle).await, Err(CodeError::Down(_))));
     let told = Command::new("git").current_dir(yard.root.join("remote")).args(["branch", "--list"]).output();
     assert!(!String::from_utf8_lossy(&told.unwrap().stdout).contains("a3-118/13"));
 }
@@ -357,4 +359,30 @@ async fn names_of_files_and_authors_are_looked_at_too() {
     yard.git(&["-c", "user.name=mac-7", "commit", "-q", "-m", "一"]);
     let reason = yard.refused().await;
     assert!(reason.contains("作者名里有机器名"), "{reason}");
+}
+
+#[tokio::test]
+async fn commits_are_written_by_whoever_placed_the_order() {
+    let yard = Yard::new();
+    let email = "6+writer@users.noreply.github.com".to_owned();
+    let writer = Author { name: "writer".to_owned(), email };
+    let pushed = async || {
+        let bundle = yard.bundle(&["HEAD", "--not", "--remotes=origin"]);
+        yard.depot.push(OrderId(12), Some(&writer), &bundle).await
+    };
+    yard.write("灯.txt", "亮\n");
+    yard.commit("加一盏灯");
+    let Err(CodeError::Refused(reason)) = pushed().await else { panic!("应该不收") };
+    let who = "--author=\"writer <6+writer@users.noreply.github.com>\"";
+    assert!(reason.contains(who) && reason.contains("git commit --amend --no-edit"), "{reason}");
+    yard.git(&[
+        "commit",
+        "-q",
+        "--amend",
+        "--no-edit",
+        "--author=writer <6+writer@users.noreply.github.com>",
+    ]);
+    assert_eq!(pushed().await.unwrap().commits, 1);
+    let last = yard.there("a3-118/12");
+    assert_eq!(yard.git(&["log", "-1", "--format=%an %cn", &last]), "writer someone");
 }

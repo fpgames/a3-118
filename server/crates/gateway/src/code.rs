@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use a3_core::{Code, OrderId, RepoId};
+use a3_core::{Code, RepoId};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, header::CONTENT_ENCODING},
@@ -8,7 +8,7 @@ use axum::{
 };
 use futures_util::future::BoxFuture;
 
-use crate::Trouble;
+use crate::{Errand, Trouble};
 
 pub(crate) const READ: &str = "git-upload-pack";
 const PROTOCOL: &str = "git-protocol";
@@ -21,7 +21,7 @@ pub struct CodeCall {
     pub wanted: Option<Body>,
 }
 
-type Take = dyn Fn(RepoId, OrderId, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
+type Take = dyn Fn(Errand, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
 type Page = dyn Fn(&RepoId) -> String + Send + Sync;
 type Fetch = dyn Fn(RepoId, CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> + Send + Sync;
 

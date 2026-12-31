@@ -7,11 +7,11 @@ use a3_core::{
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
-    Access, Arrange, Bench, Call, Checkout, Directory, Doing, Following, HandedIn, InputLink, Keys, Lent,
-    Link, Listening, Local, Request, Shopfront, Shown, Standing, Station, Summary, Ticket, Trouble, Upload,
-    fingerprint,
+    Access, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following, HandedIn,
+    InputLink, Keys, Lent, Link, Listening, Local, Parcel, Request, Shopfront, Shown, Standing, Station,
+    Summary, Ticket, Trouble, Upload, fingerprint,
 };
-use a3_github::{Door, GitHubError, Role};
+use a3_github::{Door, GitHubError, Role, Stamped};
 use a3_protocol::Catalog;
 use a3_store::{Batch, Part, Saved, Store, StoreError};
 use tokio::{
@@ -56,6 +56,7 @@ pub struct Tools {
     pub storage: Option<Storage>,
     pub supply: Option<Supply>,
     pub door: Option<Door>,
+    pub people: Option<mpsc::UnboundedReceiver<Stamped>>,
     pub store: Option<Store>,
 }
 
@@ -74,6 +75,7 @@ pub struct Engine {
     telling: Telling,
     news: mpsc::Receiver<(RepoId, Heard)>,
     door: Option<Door>,
+    people: Option<mpsc::UnboundedReceiver<Stamped>>,
     store: Option<Store>,
     feed: Feed,
     keys: Keys,
@@ -88,7 +90,7 @@ pub struct Engine {
 
 impl Engine {
     pub async fn open(access: &Access, world: World, tools: Tools) -> Result<Self, StoreError> {
-        let Tools { storage, supply, door, mut store } = tools;
+        let Tools { storage, supply, door, people, mut store } = tools;
         let (mut saved, mut recent, mut fresh) = (Saved::default(), Vec::new(), Vec::new());
         let keys = access.keys();
         let mut works = Works::new(access.machines().filter(|_| store.is_none()).cloned());
@@ -99,6 +101,9 @@ impl Engine {
             }
             saved = store.load().await?;
             recent = store.recent(Feed::LOADED).await?;
+            if let Some(door) = &door {
+                door.wallet().recall(store.people().await?).await;
+            }
             let (orders, runs) =
                 (saved.sites.iter().map(|(_, kept)| kept.orders.len()).sum::<usize>(), saved.yard.runs.len());
             info!(projects = saved.sites.len(), orders, runs, "从数据库读回来了");
@@ -118,6 +123,7 @@ impl Engine {
             telling,
             news,
             door,
+            people,
             store,
             feed: Feed::new(recent, saved.last_seq),
             keys,
@@ -145,7 +151,9 @@ impl Engine {
     async fn open_shop(&mut self, site: Site, kept: Kept) -> Result<(), Trouble> {
         let repo = site.repo.clone();
         let supply = self.supply.as_ref().ok_or(Trouble::NoWorkspace)?;
-        let workspace = supply.workspace(&repo).map_err(|problem| Trouble::GitHub(problem.to_string()))?;
+        let workspace = supply
+            .workspace(&repo, self.door.as_ref().map(Door::wallet))
+            .map_err(|problem| Trouble::GitHub(problem.to_string()))?;
         let moves = self.works.open(site, kept, (self.world.now_ms)())?;
         let url = workspace.url();
         let (pace, now_ms) = (self.world.pace, self.world.now_ms.clone());
@@ -184,6 +192,13 @@ impl Engine {
                         self.close(&machine).await;
                     }
                 }
+                Some((person, sealed)) = stamped(&mut self.people) => {
+                    if let Some(store) = &mut self.store
+                        && let Err(problem) = store.keep_person(&person, sealed.as_deref()).await
+                    {
+                        error!(%person, "登录凭据没存下来，重启后要重新登录。{problem}");
+                    }
+                }
                 Some((repo, news)) = self.news.recv() => match news {
                     Heard::Event(event) => self.hear(&repo, *event).await,
                     Heard::Proposal(proposal) => {
@@ -217,7 +232,7 @@ impl Engine {
                 answer(reply, self.apply(None, Event::Prompted { run, machine, prompt }).await);
             }
             Request::MayPush { run, machine, session, reply } => {
-                answer(reply, self.may_push(&run, &machine, &session));
+                answer(reply, self.may_push(&run, &machine, &session).await);
             }
             Request::Pushed { run, machine, code, reply } => {
                 info!(%run, commits = code.commits, files = code.files, "推了代码");
@@ -441,14 +456,23 @@ impl Engine {
         checkouts.collect()
     }
 
-    fn may_push(
-        &self,
+    async fn may_push(
+        &mut self,
         run: &RunId,
         machine: &MachineId,
         session: &a3_core::SessionId,
-    ) -> Result<(RepoId, OrderId), Refusal> {
+    ) -> Result<Push, Refusal> {
         let order = self.works.home(run).may_push(run, machine, session)?;
-        Ok((self.works.home_of(run).cloned().ok_or(Refusal::NoCodeHere)?, order))
+        let repo = self.works.home_of(run).cloned().ok_or(Refusal::NoCodeHere)?;
+        let author = self.author(Some(&repo), Some(order)).await;
+        Ok(Push { repo, order, author })
+    }
+
+    async fn author(&mut self, repo: Option<&RepoId>, order: Option<OrderId>) -> Option<Author> {
+        let by = self.works.at(repo?).ok()?.order(order?)?.by.clone();
+        let wallet = self.door.as_ref()?.wallet();
+        let a3_github::Author { name, email } = wallet.author(&by).await?;
+        Some(Author { name, email })
     }
 
     fn entrust<T>(
@@ -842,10 +866,10 @@ impl Engine {
         let event = Event::Connected { machine: machine.clone(), version };
         let (_, moves) = self.works.apply(None, event, (self.world.now_ms)())?;
         self.keep().await;
-        let (mut backlog, mut others): (Vec<(Option<RepoId>, Work)>, Vec<Move>) = (Vec::new(), Vec::new());
+        let (mut backlog, mut others): (Vec<Parcel>, Vec<Move>) = (Vec::new(), Vec::new());
         for Move { repo, action } in moves {
             match action {
-                Action::Send { work, .. } => backlog.push((repo, work)),
+                Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
                 action @ (Action::Start { .. } | Action::Write(_) | Action::Drop { .. }) => {
                     others.push(Move { repo, action });
                 }
@@ -867,6 +891,10 @@ impl Engine {
         }
         self.act(others).await;
         Ok(Listening { repos, backlog, coming })
+    }
+
+    async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
+        Parcel { author: self.author(repo.as_ref(), work.order).await, repo, work }
     }
 
     async fn apply(&mut self, repo: Option<&RepoId>, event: Event) -> Result<Receipt, Refusal> {
@@ -918,8 +946,8 @@ impl Engine {
                     }
                 }
                 Action::Send { machine, work } => {
+                    let call = Call::Do(Box::new(self.parcel(repo, work).await));
                     let line = self.lines.get(&machine);
-                    let call = Call::Do(repo, Box::new(work));
                     let sent = line.is_some_and(|line| line.calls.try_send(call).is_ok());
                     if !sent {
                         warn!(%machine, "发不过去，等它重新连上再发");
@@ -978,6 +1006,13 @@ fn part<'a>(works: &'a Works, repo: Option<&'a RepoId>, changes: &'a Changes) ->
         placing: changes.placing.iter().map(|key| (key, factory.placing(key))).collect(),
         runs: changes.runs.iter().filter_map(|id| factory.run(id)).collect(),
         models: changes.models.iter().map(|step| (step, factory.models().get(step))).collect(),
+    }
+}
+
+async fn stamped(people: &mut Option<mpsc::UnboundedReceiver<Stamped>>) -> Option<Stamped> {
+    match people {
+        Some(people) => people.recv().await,
+        None => None,
     }
 }
 

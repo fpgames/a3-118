@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
+mod app;
 mod code;
 mod control;
 mod many;
@@ -25,6 +26,7 @@ use reqwest::{StatusCode, header::LOCATION, header::SET_COOKIE, redirect::Policy
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
+    sync::mpsc,
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -68,6 +70,7 @@ struct Opening<'a> {
     token: &'a str,
     sign_key: String,
     owner: &'a str,
+    app_key: &'a str,
     later_ms: Arc<AtomicU64>,
 }
 
@@ -79,6 +82,7 @@ impl<'a> Opening<'a> {
             token: TOKEN,
             sign_key: sign_key(),
             owner: "",
+            app_key: "",
             later_ms: Arc::default(),
         }
     }
@@ -89,6 +93,8 @@ impl<'a> Opening<'a> {
         let settings = Settings {
             repo: REPO.to_owned(),
             token: self.token.to_owned(),
+            app_id: if self.app_key.is_empty() { String::new() } else { "app-id".to_owned() },
+            app_key: self.app_key.to_owned(),
             sign_key: self.sign_key,
             api: self.github.url.clone(),
             web: self.github.url.clone(),
@@ -100,7 +106,8 @@ impl<'a> Opening<'a> {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let login =
             LoginSettings { address: url.clone(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
-        let door = Some(Door::new(&config, login).unwrap());
+        let (keeping, people) = mpsc::unbounded_channel();
+        let door = Some(Door::new(&config, login, keeping).unwrap());
         let code = env::temp_dir().join(format!("a3-118-code-{}", new_order_key()));
         let supply = Some(Supply::new(config, code));
         let store = match self.database {
@@ -118,7 +125,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, supply, door, store };
+        let tools = Tools { storage: None, supply, door, people: Some(people), store };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {

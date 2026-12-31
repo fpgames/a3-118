@@ -10,14 +10,14 @@ use std::{
 use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings};
+use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Stamped};
 use a3_protocol::{
     AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
     PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
 };
 use a3_store::Store;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use tokio::{net::TcpListener, signal};
+use tokio::{net::TcpListener, signal, sync::mpsc};
 use tracing::{error, info};
 
 type Failure = Box<dyn std::error::Error>;
@@ -229,6 +229,16 @@ struct GitHub {
     repo: String,
     #[arg(long = "github-token", env = "A3_GITHUB_TOKEN", default_value = "", hide_env_values = true)]
     token: String,
+    #[arg(long = "github-app-id", env = "A3_GITHUB_APP_ID", default_value = "")]
+    app_id: String,
+    #[arg(
+        long = "github-app-key",
+        env = "A3_GITHUB_APP_KEY",
+        default_value = "",
+        hide_env_values = true,
+        help = "GitHub App 的私钥，整个文件转成一行 base64"
+    )]
+    app_key: String,
     #[arg(long = "github-sign-key", env = "A3_GITHUB_SIGN_KEY", default_value = "", hide_env_values = true)]
     sign_key: String,
     #[arg(long = "github-api", env = "A3_GITHUB_API", default_value = "https://api.github.com")]
@@ -244,13 +254,23 @@ struct GitHub {
 
 impl GitHub {
     fn config(self, access: &Access, secrets: [String; 2]) -> Result<Option<GitHubConfig>, Failure> {
-        let Self { repo, token, sign_key, api, web } = self;
-        if [&repo, &token, &sign_key].iter().all(|setting| setting.is_empty()) {
+        let Self { repo, token, app_id, app_key, sign_key, api, web } = self;
+        if [&repo, &token, &app_key, &sign_key].iter().all(|setting| setting.is_empty()) {
             return Ok(None);
         }
         let machines = access.machines().map(ToString::to_string).collect();
         let secrets = access.secrets().map(ToOwned::to_owned).chain(secrets).collect();
-        Ok(Some(GitHubConfig::parse(GitHubSettings { repo, token, sign_key, api, web, machines, secrets })?))
+        Ok(Some(GitHubConfig::parse(GitHubSettings {
+            repo,
+            token,
+            app_id,
+            app_key,
+            sign_key,
+            api,
+            web,
+            machines,
+            secrets,
+        })?))
     }
 }
 
@@ -265,10 +285,14 @@ struct Login {
 }
 
 impl Login {
-    fn door(self, github: Option<&GitHubConfig>) -> Result<Option<Door>, Failure> {
+    fn door(
+        self,
+        github: Option<&GitHubConfig>,
+        keeping: mpsc::UnboundedSender<Stamped>,
+    ) -> Result<Option<Door>, Failure> {
         let Self { address, id, secret } = self;
         let Some(github) = github.filter(|_| !(id.is_empty() && secret.is_empty())) else { return Ok(None) };
-        Ok(Some(Door::new(github, LoginSettings { address, id, secret })?))
+        Ok(Some(Door::new(github, LoginSettings { address, id, secret }, keeping)?))
     }
 }
 
@@ -322,7 +346,8 @@ async fn start(command: Command) -> Result<(), Failure> {
             } = *settings;
             let access = Access::parse(&admin_token, &machines)?.owned_by(&owner)?;
             let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
-            let door = login.door(github.as_ref())?;
+            let (keeping, people) = mpsc::unbounded_channel();
+            let door = login.door(github.as_ref(), keeping)?;
             let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
             let supply = github.map(|config| Supply::new(config, code_dir));
             let storage = files.storage()?;
@@ -337,7 +362,7 @@ async fn start(command: Command) -> Result<(), Failure> {
                 database = store.is_some(),
                 "Server 启动了"
             );
-            let tools = Tools { storage, supply, door, store };
+            let tools = Tools { storage, supply, door, people: Some(people), store };
             serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
             info!("Server 停下了");
             Ok(())

@@ -1,13 +1,15 @@
 use std::{error::Error, time::Duration};
 
 use reqwest::{
-    Method, RequestBuilder, Response, StatusCode,
+    Method, Response, StatusCode,
     header::{ACCEPT, HeaderMap, LINK, RETRY_AFTER, USER_AGENT},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{Leak, TemplateError};
+use a3_core::RepoId;
+
+use crate::{Leak, TemplateError, keyring::Keyring};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const JSON: &str = "application/vnd.github+json";
@@ -77,19 +79,33 @@ struct Complaint {
 }
 
 #[derive(Clone)]
+enum Pass {
+    Person(String),
+    Repo(Keyring, RepoId),
+}
+
+#[derive(Clone)]
 pub(crate) struct Api {
     http: reqwest::Client,
     base: String,
-    token: String,
+    pass: Pass,
 }
 
 impl Api {
-    pub fn new(base: String, token: String) -> Result<Self, GitHubError> {
-        Ok(Self { http: reqwest::Client::builder().timeout(TIMEOUT).build()?, base, token })
+    pub fn person(base: String, token: String) -> Result<Self, GitHubError> {
+        Self::new(base, Pass::Person(token))
+    }
+
+    pub fn repo(base: String, keyring: Keyring, repo: RepoId) -> Result<Self, GitHubError> {
+        Self::new(base, Pass::Repo(keyring, repo))
+    }
+
+    fn new(base: String, pass: Pass) -> Result<Self, GitHubError> {
+        Ok(Self { http: reqwest::Client::builder().timeout(TIMEOUT).build()?, base, pass })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, GitHubError> {
-        let reply = self.request(Method::GET, &self.at(path)).send().await?;
+        let reply = self.call(JSON, Method::GET, &self.at(path), None).await?;
         if reply.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -97,7 +113,7 @@ impl Api {
     }
 
     pub async fn text(&self, path: &str) -> Result<Option<String>, GitHubError> {
-        let reply = self.request_as(RAW, Method::GET, &self.at(path)).send().await?;
+        let reply = self.call(RAW, Method::GET, &self.at(path), None).await?;
         if reply.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -109,7 +125,7 @@ impl Api {
         let mut next = Some(self.at(path));
         for _ in 0..PAGE_LIMIT {
             let Some(page) = next.take() else { return Ok(items) };
-            let reply = accepted(self.request(Method::GET, &page).send().await?).await?;
+            let reply = accepted(self.call(JSON, Method::GET, &page, None).await?).await?;
             next = next_page(reply.headers()).filter(|page| page.starts_with(&self.base));
             items.extend(read::<Vec<T>>(reply).await?);
         }
@@ -122,18 +138,20 @@ impl Api {
         path: &str,
         body: &Value,
     ) -> Result<T, GitHubError> {
-        read(accepted(self.request(method, &self.at(path)).json(body).send().await?).await?).await
+        read(accepted(self.call(JSON, method, &self.at(path), Some(body)).await?).await?).await
     }
 
     pub async fn remove(&self, path: &str) -> Result<(), GitHubError> {
-        accepted(self.request(Method::DELETE, &self.at(path)).send().await?).await.map(|_| ())
+        accepted(self.call(JSON, Method::DELETE, &self.at(path), None).await?).await.map(|_| ())
     }
 
     pub async fn mutate(&self, query: &str, variables: Value) -> Result<Value, GitHubError> {
         let root = self.base.strip_suffix("/v3").unwrap_or(&self.base);
-        let request = self.request(Method::POST, &format!("{root}/graphql"));
         let body = json!({ "query": query, "variables": variables });
-        let reply: Value = read(accepted(request.json(&body).send().await?).await?).await?;
+        let reply: Value = read(
+            accepted(self.call(JSON, Method::POST, &format!("{root}/graphql"), Some(&body)).await?).await?,
+        )
+        .await?;
         let problem = reply.pointer("/errors/0");
         let part = |name: &str| problem.and_then(|problem| problem.get(name)).and_then(Value::as_str);
         match (problem, part("type")) {
@@ -150,14 +168,33 @@ impl Api {
         format!("{}{path}", self.base)
     }
 
-    fn request(&self, method: Method, url: &str) -> RequestBuilder {
-        self.request_as(JSON, method, url)
-    }
-
-    fn request_as(&self, accept: &str, method: Method, url: &str) -> RequestBuilder {
-        let (name, value) = VERSION;
-        let request = self.http.request(method, url).bearer_auth(&self.token);
-        request.header(USER_AGENT, "a3-118").header(ACCEPT, accept).header(name, value)
+    async fn call(
+        &self,
+        accept: &str,
+        method: Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, GitHubError> {
+        let mut again = true;
+        loop {
+            let token = match &self.pass {
+                Pass::Person(token) => token.clone(),
+                Pass::Repo(keyring, repo) => Box::pin(keyring.token(repo)).await?,
+            };
+            let (name, value) = VERSION;
+            let request = self.http.request(method.clone(), url).bearer_auth(&token);
+            let request = request.header(USER_AGENT, "a3-118").header(ACCEPT, accept).header(name, value);
+            let reply = if let Some(body) = body { request.json(body) } else { request }.send().await?;
+            if again
+                && reply.status() == StatusCode::UNAUTHORIZED
+                && let Pass::Repo(keyring, repo) = &self.pass
+                && keyring.renew(repo, &token).await
+            {
+                again = false;
+                continue;
+            }
+            return Ok(reply);
+        }
     }
 }
 
