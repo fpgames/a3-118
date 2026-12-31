@@ -2254,6 +2254,20 @@ dialog.wide {
   }
 }
 
+.formal > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.formal details {
+  margin-top: 12px;
+}
+.formal summary {
+  cursor: pointer;
+}
+.formal details p {
+  white-space: pre-wrap;
+}
+
 .topology {
   padding-bottom: 32px;
 }

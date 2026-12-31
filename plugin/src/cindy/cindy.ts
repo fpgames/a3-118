@@ -43,6 +43,7 @@ export interface Worker {
 }
 
 export interface Place {
+  readonly review?: boolean;
   readonly project: string;
   readonly branch: string;
 }

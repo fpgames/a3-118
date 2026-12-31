@@ -81,12 +81,13 @@ impl Orders {
     }
 
     pub fn opened(&mut self, key: &OrderKey, id: OrderId, now_ms: u64) -> Change {
-        let Some(Placing { key, spec, by, pipeline, commit }) = self.placing.remove(key) else {
+        let Some(Placing { key, spec, by, pipeline, commit, review }) = self.placing.remove(key) else {
             return ignored();
         };
         self.placed.insert(key.clone());
         self.tell(id, now_ms, NewsKind::Placed { by: by.clone() });
         let order = Order {
+            review: review.map(crate::Review::new).map(Box::new),
             id,
             key,
             spec,
@@ -141,7 +142,9 @@ impl Orders {
     }
 
     pub fn queued(&self) -> Vec<OrderId> {
-        let waits = |order: &&Order| matches!(order.stage, Stage::Queued { .. }) && !order.paused;
+        let waits = |order: &&Order| {
+            (matches!(order.stage, Stage::Queued { .. }) || order.review_queue().is_some()) && !order.paused
+        };
         self.all().filter(waits).map(|order| order.id).collect()
     }
 
@@ -154,6 +157,10 @@ impl Orders {
 
     pub fn overdue(&mut self, id: OrderId, reason: &str, now_ms: u64) {
         let Ok(order) = self.find(id) else { return };
+        if order.reviewer().is_some() {
+            self.review_step(id, crate::Phase::Stopped(format!("评审机器故障，请重试。{reason}")), now_ms);
+            return;
+        }
         let Stage::Working { step, .. } = &order.stage else { return };
         let resume = Box::new(Stage::Queued { step: step.clone(), note: None });
         order.stage = Stage::Stopped { resume, reason: reason.to_owned() };
@@ -194,6 +201,9 @@ impl Orders {
 
     pub fn attached(&mut self, id: OrderId, main: MainSession) {
         let Ok(order) = self.find(id) else { return };
+        if let Some(review) = &mut order.review {
+            review.participants.insert(main.session.clone());
+        }
         if order.main.as_ref() != Some(&main) {
             order.main = Some(main);
             self.touched.insert(id);
@@ -334,6 +344,9 @@ impl Orders {
             return Vec::new();
         }
         let step = step.clone();
+        if let Some(review) = &mut order.review {
+            review.participants.insert(delivery.session.clone());
+        }
         let Delivery { verdict, note, checks, title, description, used, .. } = delivery;
         let back = order
             .pipeline
@@ -408,6 +421,9 @@ impl Orders {
             return Ok(ignored());
         }
         order.stage = Stage::Ready;
+        if let Some(review) = &mut order.review {
+            review.restart();
+        }
         self.tell(id, now_ms, NewsKind::Finished);
         Ok(self.follow(id))
     }
@@ -512,13 +528,7 @@ impl Orders {
             Command::Approve { .. } => Some(human(order, Verdict::Passed, None)),
             Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to))),
             Command::Retry { .. } => {
-                if let Stage::Stopped { resume, .. } = &order.stage {
-                    let mut stage = resume.as_ref().clone();
-                    if let Stage::Queued { note: added, .. } = &mut stage {
-                        *added = Some(note.clone()).filter(|note| !note.is_empty());
-                    }
-                    order.stage = stage;
-                }
+                order.retry(&note);
                 None
             }
             Command::Answer { .. } => {
@@ -556,11 +566,13 @@ impl Orders {
     pub fn found(&mut self, found: Vec<Found>, now_ms: u64) -> Change {
         let mut actions = Vec::new();
         for one in found {
-            if self.placing.remove(&one.key).is_some() {
+            let placing = self.placing.remove(&one.key);
+            if placing.is_some() {
                 self.placed.insert(one.key.clone());
             }
             let (id, news) = (one.id, history(&one));
-            let order = rebuild(one);
+            let mut order = rebuild(one);
+            order.review = placing.and_then(|item| item.review).map(crate::Review::new).map(Box::new);
             let ended = [(Stage::Merged, NewsKind::Merged), (Stage::Cancelled, NewsKind::Cancelled)];
             let ended = ended.into_iter().find(|(stage, _)| *stage == order.stage).map(|(_, news)| news);
             let known = self.known.get_mut(&id);
@@ -744,6 +756,7 @@ fn rebuild(found: Found) -> Order {
     };
     let described = attempts.iter().any(|attempt| attempt.by.is_none() && attempt.verdict == Verdict::Passed);
     Order {
+        review: None,
         id,
         key,
         spec,
@@ -765,5 +778,116 @@ fn rebuild(found: Found) -> Order {
         questions: answers.iter().map(|answer| answer.number).max().unwrap_or_default(),
         answers,
         placed_at_ms: at_ms,
+    }
+}
+
+impl Orders {
+    pub fn revoke_merges(&mut self, now_ms: u64) {
+        for placing in self.placing.values_mut() {
+            if let Some(policy) = &mut placing.review {
+                policy.auto_merge = false;
+                self.placed.insert(placing.key.clone());
+            }
+        }
+        for order in self.known.values_mut() {
+            if let Some(review) = &mut order.review
+                && review.policy.auto_merge
+                && !matches!(order.stage, Stage::Merged | Stage::Cancelled)
+            {
+                review.policy.auto_merge = false;
+                review.generation += 1;
+                self.touched.insert(order.id);
+                self.news.push(News {
+                    order: order.id,
+                    at_ms: now_ms,
+                    kind: NewsKind::Review { status: "已取消自动合并授权".into() },
+                });
+            }
+        }
+    }
+
+    pub fn review_step(&mut self, id: OrderId, phase: crate::Phase, now_ms: u64) {
+        let Ok(order) = self.find(id) else { return };
+        let Some(review) = &mut order.review else { return };
+        review.phase = phase;
+        review.generation += 1;
+        let status = review.status().to_owned();
+        self.touched.insert(id);
+        self.tell(id, now_ms, NewsKind::Review { status });
+    }
+
+    pub fn observed(
+        &mut self,
+        id: OrderId,
+        generation: u64,
+        observation: crate::Observation,
+        now_ms: u64,
+    ) -> Result<Change, Refusal> {
+        use crate::{Finding, Observation, Phase};
+        let order = self.find(id)?;
+        if order.formal().is_none_or(|review| review.generation != generation) {
+            return Ok(ignored());
+        }
+        let review = order.review.as_mut().expect("正在审这张单");
+        let before = review.clone();
+        match observation {
+            Observation::Merged => {
+                order.stage = Stage::Merged;
+                self.tell(id, now_ms, NewsKind::Merged);
+                return Ok(self.follow(id));
+            }
+            Observation::Unavailable(reason) => {
+                review.block = reason;
+            }
+            Observation::Snapshot { version, brief, ci, block, published } => {
+                review.ci = ci;
+                review.block = block;
+                if review.version.as_ref() != Some(&version) {
+                    review.phase = Phase::Queued(brief);
+                    review.version = Some(version);
+                } else if published && let Phase::Posting(report) = &review.phase {
+                    let report = report.clone();
+                    review.previous.clone_from(&report.text);
+                    review.phase = Phase::Posted(report.clone());
+                    if report.finding == Finding::Revise {
+                        let code=order.pipeline.steps.iter().rev().find(|step|{
+                            matches!(&step.kind, StepKind::Session {output,..} if output.contains(&crate::FileKind::Code))
+                        });
+                        if let Some(code) = code {
+                            review.generation += 1;
+                            let step = code.id.clone();
+                            let number = order.next_number(&step);
+                            let note = format!(
+                                "独立评审要求修改，完整报告见 PR。\n{}",
+                                report.text.chars().take(650).collect::<String>()
+                            );
+                            let attempt = Attempt {
+                                step: step.clone(),
+                                number,
+                                run: report.run,
+                                verdict: Verdict::Rejected,
+                                back: Some(step),
+                                by: None,
+                                note,
+                                checks: Vec::new(),
+                                files: Vec::new(),
+                                at_ms: now_ms,
+                                used: None,
+                                code: None,
+                            };
+                            return Ok((Receipt::Applied, self.attempted(id, attempt)));
+                        }
+                        review.block = "没有交代码的节点，请手动选择退回位置".into();
+                    }
+                }
+            }
+        }
+        if *review == before {
+            return Ok(ignored());
+        }
+        review.generation += 1;
+        let status = format!("{}　{}　{}", review.status(), review.ci, review.block);
+        self.tell(id, now_ms, NewsKind::Review { status });
+        Ok(self.follow(id))
     }
 }

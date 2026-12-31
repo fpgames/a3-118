@@ -46,6 +46,15 @@ channel.onmessage = ({ data }: MessageEvent<unknown>) => {
 async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise<void> {
   const context = Context.safeParse(args);
   const session = context.success ? context.data.session_context.session_id : undefined;
+  if (session && !(await machine.permits(session, tool, args))) {
+    await cindy.send({
+      type: "tool-result",
+      callId,
+      ok: false,
+      message: "独立评审只读取本次材料，请直接回复报告",
+    });
+    return;
+  }
   const { inspect, sheet, wait, asking, settled, alive } = machine;
   const save: Save = async (url, ticket, name) => {
     await cindy.send({ type: "tool-progress", callId });

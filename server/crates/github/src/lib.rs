@@ -7,6 +7,7 @@ mod mirror;
 mod page;
 mod public;
 mod record;
+mod review;
 mod seal;
 mod template;
 mod wallet;

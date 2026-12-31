@@ -36,6 +36,8 @@ pub enum RunState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(flatten)]
+    pub kind: RunKind,
     pub id: RunId,
     pub machine: MachineId,
     pub order: Option<OrderId>,
@@ -51,9 +53,42 @@ pub struct Run {
     #[serde(default)]
     pub code: Option<Code>,
     #[serde(default)]
-    pub prepares: bool,
-    #[serde(default)]
     pub tidied: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RunFlags", into = "RunFlags")]
+pub enum RunKind {
+    Work,
+    Prepare,
+    Review,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RunFlags {
+    #[serde(default)]
+    prepares: bool,
+    #[serde(default)]
+    review: bool,
+}
+
+impl TryFrom<RunFlags> for RunKind {
+    type Error = &'static str;
+
+    fn try_from(flags: RunFlags) -> Result<Self, Self::Error> {
+        match (flags.prepares, flags.review) {
+            (false, false) => Ok(Self::Work),
+            (true, false) => Ok(Self::Prepare),
+            (false, true) => Ok(Self::Review),
+            (true, true) => Err("不能同时准备项目和评审 PR"),
+        }
+    }
+}
+
+impl From<RunKind> for RunFlags {
+    fn from(kind: RunKind) -> Self {
+        Self { prepares: kind == RunKind::Prepare, review: kind == RunKind::Review }
+    }
 }
 
 impl RunState {
@@ -81,6 +116,7 @@ impl Run {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Work {
+    pub review: bool,
     pub run: RunId,
     pub session: Option<SessionId>,
     pub text: String,
@@ -143,6 +179,8 @@ pub enum Event {
     Joined { machine: MachineId },
     Tuned { machine: MachineId, tuning: Tuning },
     Left { machine: MachineId },
+    Observed { order: OrderId, generation: u64, observation: Box<crate::Observation> },
+    ReviewChanged { policy: crate::ReviewPolicy },
     Chosen { step: StepKey, model: Option<Model> },
 }
 
@@ -175,6 +213,12 @@ pub struct Changes {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
+    #[error("评审必须来自本次新开的独立会话")]
+    NotIndependent,
+    #[error("正式 PR 评审设置已变，请刷新后再改")]
+    ReviewChanged,
+    #[error("启用评审要选 Skill，关闭评审时不能授权合并")]
+    BadReview,
     #[error("这一步没有写要交代码，不用推")]
     NoCodeHere,
     #[error("没有这台机器：{0}")]
@@ -285,6 +329,7 @@ type Change = Result<(Receipt, Vec<Action>), Refusal>;
 
 #[derive(Debug)]
 pub struct Factory {
+    pub(crate) review: crate::ReviewPolicy,
     machines: BTreeMap<MachineId, Machine>,
     models: BTreeMap<StepKey, Model>,
     projects: Option<BTreeMap<MachineId, Project>>,
@@ -318,6 +363,7 @@ impl Factory {
     pub fn new(machines: impl IntoIterator<Item = MachineId>) -> Self {
         Self {
             machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
+            review: crate::ReviewPolicy::default(),
             models: BTreeMap::new(),
             projects: None,
             prepare: None,
@@ -463,6 +509,10 @@ impl Factory {
         self.machines.get(id)
     }
 
+    pub fn review_policy(&self) -> &crate::ReviewPolicy {
+        &self.review
+    }
+
     pub fn models(&self) -> &BTreeMap<StepKey, Model> {
         &self.models
     }
@@ -513,7 +563,7 @@ impl Factory {
     }
 
     pub(crate) fn busy(&self, machine: &MachineId) -> usize {
-        let theirs = self.runs.values().filter(|run| run.machine == *machine && !run.prepares);
+        let theirs = self.runs.values().filter(|run| run.machine == *machine && run.kind != RunKind::Prepare);
         theirs.filter(|run| run.state.is_open()).count()
     }
 
@@ -603,8 +653,29 @@ impl Factory {
             Event::Joined { machine } => self.join(machine, now_ms),
             Event::Tuned { machine, tuning } => self.tune(machine, tuning),
             Event::Left { machine } => self.leave(machine),
+            Event::Observed { order, generation, observation } => {
+                self.orders.observed(order, generation, *observation, now_ms)
+            }
+            Event::ReviewChanged { policy } => self.change_review(policy, now_ms),
             Event::Chosen { step, model } => self.choose(step, model),
         }
+    }
+
+    fn change_review(&mut self, mut policy: crate::ReviewPolicy, now_ms: u64) -> Change {
+        if policy.revision != self.review.revision {
+            return Err(Refusal::ReviewChanged);
+        }
+        if policy.by.is_none()
+            || (policy.enabled && policy.skill.is_none())
+            || (!policy.enabled && policy.auto_merge)
+        {
+            return Err(Refusal::BadReview);
+        }
+        policy.revision += 1;
+        self.orders.revoke_merges(now_ms);
+        self.review = policy;
+        self.refitted = true;
+        Ok(done())
     }
 
     fn question(&mut self, id: &RunId, machine: &MachineId, question: Question, now_ms: u64) -> Change {
@@ -645,7 +716,7 @@ impl Factory {
             state: RunState::Sent,
             model: self.machines.get(&machine).and_then(|machine| machine.tuning.model.clone()),
             code: None,
-            prepares: true,
+            kind: RunKind::Prepare,
             tidied: false,
         };
         let send = Action::Send { machine: machine.clone(), work: work(&started) };
@@ -745,6 +816,9 @@ impl Factory {
         for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && run.state.is_open() {
+                if run.kind == RunKind::Review && !known.supports_review() {
+                    continue;
+                }
                 if run.state == RunState::Waiting {
                     run.state = RunState::Sent;
                     self.touched.insert(id.clone());
@@ -778,10 +852,10 @@ impl Factory {
     fn is_over(&self, run: &Run) -> bool {
         let Some(id) = run.order else {
             let mut later = self.runs().skip_while(|known| known.id != run.id);
-            return run.prepares
+            return run.kind == RunKind::Prepare
                 && later.any(|known| {
                     let checked = matches!(known.state, RunState::Delivered { .. });
-                    known.prepares && known.machine == run.machine && checked
+                    known.kind == RunKind::Prepare && known.machine == run.machine && checked
                 });
         };
         let stage = self.orders.get(id).map(|order| &order.stage);
@@ -842,6 +916,16 @@ impl Factory {
         for order in stuck {
             self.orders.overdue(order, AWAY, now_ms);
         }
+        let late: Vec<_> = self
+            .orders()
+            .filter_map(|order| {
+                let crate::Phase::Working { since_ms, .. } = order.formal()?.phase else { return None };
+                (now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS).then_some(order.id)
+            })
+            .collect();
+        for id in late {
+            self.orders.overdue(id, TOO_LONG, now_ms);
+        }
         let too_long: Vec<_> = self
             .orders()
             .filter(|order| matches!(order.stage, Stage::Working { since_ms, held: None, asked: None, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
@@ -855,14 +939,15 @@ impl Factory {
     fn abandon(&mut self, now_ms: u64) -> Vec<Action> {
         let mut dropped = Vec::new();
         for run in self.runs.values_mut().filter(|run| run.state.is_open()) {
-            let still = if run.prepares {
+            let still = if run.kind == RunKind::Prepare {
                 let fit = self.fits.get(&run.machine);
                 fit.is_some_and(
                     |fit| matches!(&fit.state, FitState::Checking { run: current, .. } if *current == run.id),
                 )
             } else {
                 let Some(order) = run.order.and_then(|id| self.orders.get(id)) else { continue };
-                matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id)
+                order.reviewer() == Some(&run.id)
+                    || matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id)
             };
             if !still {
                 run.state = RunState::Failed { at_ms: now_ms, reason: ABANDONED.to_owned() };
@@ -881,7 +966,7 @@ impl Factory {
             here + self.elsewhere.get(machine).copied().unwrap_or_default()
         };
         let free = self.machines.values().filter(|machine| {
-            let ready = order.main.is_some() || machine.tuning.enabled;
+            let ready = (order.main.is_some() && order.review_queue().is_none()) || machine.tuning.enabled;
             ready
                 && suits(machine, order)
                 && self.online.contains(&machine.id)
@@ -942,7 +1027,14 @@ impl Factory {
         };
         let found = config.find(pipeline).ok_or_else(|| Refusal::UnknownPipeline(pipeline.clone()))?;
         let (pipeline, commit) = (found.clone(), self.commit.clone());
-        self.orders.place(Placing { key, spec, by, pipeline, commit })
+        self.orders.place(Placing {
+            key,
+            spec,
+            by,
+            pipeline,
+            commit,
+            review: self.review.enabled.then(|| self.review.clone()),
+        })
     }
 
     fn start(&mut self, id: OrderId, run: RunId, now_ms: u64) -> Change {
@@ -950,6 +1042,29 @@ impl Factory {
             return Err(Refusal::RepeatedRun(run));
         }
         let order = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?;
+        if let Some(brief) = order.review_queue() {
+            let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
+            let started = Run {
+                id: run.clone(),
+                machine: machine.clone(),
+                order: Some(id),
+                team: false,
+                text: brief.to_owned(),
+                session: None,
+                expects: BTreeSet::new(),
+                files: Vec::new(),
+                asked_at_ms: now_ms,
+                state: RunState::Sent,
+                model: self.machine(&machine).and_then(|m| m.tuning.model.clone()),
+                code: None,
+                kind: RunKind::Review,
+                tidied: false,
+            };
+            let send = Action::Send { machine, work: work(&started) };
+            self.add(started)?;
+            self.orders.review_step(id, crate::Phase::Working { run, since_ms: now_ms }, now_ms);
+            return Ok((Receipt::Applied, vec![send]));
+        }
         let (main, pipeline) = (order.main.clone(), order.pipeline.id.clone());
         let Stage::Queued { step, .. } = &order.stage else { return Ok((Receipt::AlreadyDone, Vec::new())) };
         let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
@@ -974,7 +1089,7 @@ impl Factory {
             state: RunState::Sent,
             model,
             code: None,
-            prepares: false,
+            kind: RunKind::Work,
             tidied: false,
         };
         let send = Action::Send { machine, work: work(&started) };
@@ -1023,7 +1138,7 @@ impl Factory {
             state,
             model: None,
             code: None,
-            prepares: false,
+            kind: RunKind::Work,
             tidied: false,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
@@ -1055,6 +1170,26 @@ impl Factory {
         if !run.state.is_open() || run.session.as_ref() == Some(&session) {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
+        if run.kind == RunKind::Review {
+            let order = run.order.expect("评审有订单");
+            if run.session.is_some()
+                || self
+                    .orders
+                    .get(order)
+                    .and_then(|order| order.formal())
+                    .is_none_or(|review| review.participants.contains(&session))
+                || self.runs.values().any(|other| {
+                    other.id != *id
+                        && (other.session.as_ref() == Some(&session)
+                            || matches!(&other.state,RunState::Delivered{by,..} if *by==session))
+                })
+            {
+                return Err(Refusal::NotIndependent);
+            }
+            self.mine(id, machine)?.session = Some(session);
+            self.touched.insert(id.clone());
+            return Ok(done());
+        }
         run.session = Some(session.clone());
         let order = run.order;
         self.touched.insert(id.clone());
@@ -1066,6 +1201,9 @@ impl Factory {
 
     fn offer(&mut self, id: &RunId, machine: &MachineId, offers: Vec<Offer>) -> Change {
         let run = self.open_run(id, machine)?;
+        if run.kind == RunKind::Review {
+            return Err(Refusal::NothingToDeliver);
+        }
         let mut names = BTreeSet::new();
         for offer in &offers {
             if !offer.is_sized() {
@@ -1118,6 +1256,9 @@ impl Factory {
 
     fn pushed(&mut self, id: &RunId, machine: &MachineId, code: Code, now_ms: u64) -> Change {
         let run = self.open_run(id, machine)?;
+        if run.kind == RunKind::Review {
+            return Err(Refusal::NoCodeHere);
+        }
         if run.code.as_ref() == Some(&code) {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
@@ -1131,20 +1272,56 @@ impl Factory {
         Ok(done())
     }
 
+    fn finish_review(&mut self, id: &RunId, machine: &MachineId, outcome: Outcome, now_ms: u64) -> Change {
+        let run = self.mine(id, machine)?;
+
+        let order = run.order.expect("评审有订单");
+        let attached = run.session.clone();
+        let Some(current) = self.orders.get(order).filter(|o| o.reviewer() == Some(id)) else {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        };
+        let (state, phase) = match outcome {
+            Outcome::Answered { session, answer } => {
+                if attached.as_ref() != Some(&session) {
+                    return Err(Refusal::NotIndependent);
+                }
+                let version = current.formal().and_then(|r| r.version.as_ref()).expect("评审已取版本");
+                let phase = crate::Report::read(id.clone(), version, answer).map_or_else(
+                    |error| crate::Phase::Stopped(format!("{error}，请重评")),
+                    crate::Phase::Posting,
+                );
+                (RunState::Delivered { at_ms: now_ms, by: session }, phase)
+            }
+            Outcome::Failed { reason, .. } | Outcome::Unfit { reason } => {
+                let reason = clip(&reason, NOTE_LIMIT);
+                let phase = crate::Phase::Stopped(format!("评审机器故障，请重试。{reason}"));
+                (RunState::Failed { at_ms: now_ms, reason }, phase)
+            }
+            Outcome::Delivered(_) => return Err(Refusal::NothingToDeliver),
+        };
+        self.mine(id, machine)?.state = state;
+        self.touched.insert(id.clone());
+        self.orders.review_step(order, phase, now_ms);
+        Ok(done())
+    }
+
     fn finish(&mut self, id: &RunId, machine: &MachineId, outcome: Outcome, now_ms: u64) -> Change {
         let run = self.mine(id, machine)?;
         if !run.state.is_open() {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
+        if run.kind == RunKind::Review {
+            return self.finish_review(id, machine, outcome, now_ms);
+        }
         if let Outcome::Unfit { reason } = outcome {
             let reason = clip(&reason, NOTE_LIMIT);
-            if run.prepares {
+            if run.kind == RunKind::Prepare {
                 let failed = Outcome::Failed { session: None, reason };
                 return self.finish(id, machine, failed, now_ms);
             }
             return self.unfit(id, machine, &reason, now_ms);
         }
-        let prepares = run.prepares;
+        let prepares = run.kind == RunKind::Prepare;
         let (order, missing, code) = (run.order, run.missing(), run.code.clone());
         let stored: Vec<_> = run.latest().filter(|file| file.stored).cloned().collect();
         let (state, session, delivery) = match outcome {
@@ -1209,6 +1386,9 @@ impl Factory {
 }
 
 fn suits(machine: &Machine, order: &Order) -> bool {
+    if order.review_queue().is_some() {
+        return machine.takes(&order.pipeline.id) && machine.supports_review();
+    }
     let fits = match &order.main {
         Some(main) => main.machine == machine.id,
         None => machine.takes(&order.pipeline.id),
@@ -1254,7 +1434,8 @@ fn work(run: &Run) -> Work {
         text: run.text.clone(),
         sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
-        delivers: run.order.is_some() || run.prepares,
+        review: run.kind == RunKind::Review,
+        delivers: run.kind != RunKind::Review && (run.order.is_some() || run.kind == RunKind::Prepare),
         team: run.team,
         model: run.model.clone(),
         order: run.order,

@@ -25,7 +25,7 @@ impl Server {
         (reply.status(), reply.json().await.unwrap_or_default())
     }
 
-    async fn done(&self, method: Method, path: &str, body: Value) -> Value {
+    pub(super) async fn done(&self, method: Method, path: &str, body: Value) -> Value {
         let (status, reply) = self.call(method, path, body).await;
         assert!(status.is_success(), "{path} 回了 {status}：{reply}");
         reply
@@ -702,6 +702,37 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     assert_eq!(knock(&made("c")).await.0, StatusCode::UNAUTHORIZED);
     server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
     assert_eq!(knock(&made("b")).await.0, StatusCode::UNAUTHORIZED, "移除的机器不会自己冒出来");
+}
+
+#[tokio::test]
+async fn only_a_project_admin_can_authorize_reviews_and_only_on_the_version_seen() {
+    let (github, database) = (workshop().await, Database::new().await);
+    github.allow("boss", "admin");
+    github.allow("writer", "write");
+    let server = Server::with(&github, &database).await;
+    let (_, boss) = server.enter(&github, "boss").await;
+    let (_, writer) = server.enter(&github, "writer").await;
+    let path = "/v1/workshop/review";
+    let policy = json!({"revision":0,"skill":"review","enabled":true,"auto_merge":true,"by":"wrong"});
+    let first = server.done(Method::GET, "/v1/workshop", Value::Null).await;
+    assert_eq!(first["review"]["enabled"], false);
+    assert_eq!(first["review"]["auto_merge"], false);
+    assert_eq!(server.call_as("", &writer, Method::PUT, path, policy.clone()).await.0, StatusCode::FORBIDDEN);
+    let mut invalid = policy.clone();
+    invalid["enabled"] = json!(false);
+    assert_eq!(server.call(Method::PUT, path, invalid).await.0, StatusCode::BAD_REQUEST);
+    let mut missing = policy.clone();
+    missing["skill"] = json!("absent");
+    assert!(!server.call(Method::PUT, path, missing).await.0.is_success());
+    assert_eq!(server.call_as("", &boss, Method::PUT, path, policy.clone()).await.0, StatusCode::OK);
+    assert_eq!(server.call(Method::PUT, path, policy).await.0, StatusCode::CONFLICT);
+    drop(server);
+    let server = Server::with(&github, &database).await;
+    let stored = server.done(Method::GET, "/v1/workshop", Value::Null).await;
+    assert_eq!(
+        stored["review"],
+        json!({"revision":1,"skill":"review","enabled":true,"auto_merge":true,"by":"boss"})
+    );
 }
 
 #[tokio::test]

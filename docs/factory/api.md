@@ -32,10 +32,13 @@
 | 再查一次机器缺不缺这个项目要的东西 | `POST /v1/machines/{name}/check` |
 | 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
 | 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
+| 项目管理员设置正式 PR 评审和自动合并授权 | `PUT /v1/workshop/review` |
 | 给一步选模型 | `PUT /v1/workshop/models` |
 | 存一条流水线、删一条，都是开一个 PR | `POST /v1/workshop/pipelines`、`DELETE /v1/workshop/pipelines/{id}` |
 | 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |
 | 仓库里有哪些 Skill、看一个的全文 | `GET /v1/workshop/skills`、`GET /v1/workshop/skills/{name}` |
+
+项目管理员先从 `GET /v1/workshop` 读取 `review`，保存时带上看到的 `revision`、`enabled`、`skill` 和 `auto_merge`。操作者由 Server 认定。设置已被别人改过时返回冲突，刷新后再保存。订单转正后看 `review` 中的状态、检查、下一步、版本和报告。评审任务带 `review: true`，只接受绑定的新会话交回 `answered`。详见[正式 PR 评审](review.md)。
 
 **工厂里有几个项目时，路径里要写明是哪个：** 把 `/v1/orders` 写成 `/v1/projects/{主人}/{仓库}/orders`，流水线、事件和机器也一样。没写会收到 `which_project`。只有一个项目时可以不写。
 
@@ -93,6 +96,7 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 | `asking` `stopped` | 等人看，停下来等人处理 |
 | `questioned` | 会话有事想问 |
 | `commanded` | 有人操作了 |
+| `review` | 正式 PR 评审、CI 和合并条件变化 |
 | `finished` `merged` `cancelled` | 做完、合并、撤销 |
 
 - 重连时带上最后一个编号，写在 `Last-Event-ID` 或 `?after=` 里，漏掉的会补发。

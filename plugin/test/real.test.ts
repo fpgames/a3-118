@@ -331,6 +331,21 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
       route: { model: "coast-3" },
     },
   ]);
+  await cindy.createSession("review", "独立评审", model(), { ...place, branch: "HEAD", review: true });
+  expect(asked.at(-1)).toMatchObject({ baseRef: "origin/HEAD", permissionMode: "ask", useWorktree: true });
+  const stale = realCindy(
+    {
+      ...raw({ get }),
+      targets: {
+        ...targets,
+        send: () => Promise.resolve({ taskId: "old", worktreeBaseStaleReason: "not-on-remote" }),
+      },
+    },
+    unused,
+  );
+  await expect(
+    stale.createSession("other", "独立评审", model(), { ...place, branch: "HEAD", review: true }),
+  ).rejects.toMatchObject({ code: "STALE_REVIEW" });
   expect(await cindy.hasProject("/projects/game")).toBe(false);
 });
 

@@ -910,3 +910,27 @@ test("旧的 Server 没有单独给任务单，就照原来的整份交给主会
   await steps(1);
   expect(JSON.stringify([...cindy.sent.values()])).toContain("画一盏灯");
 });
+
+test("独立评审新开主线会话，重连只能取自己的材料，直接答复报告", async () => {
+  link.repos = [REPO];
+  await steps(1);
+  await breathe();
+  await steps(1);
+  link.coming.push({ run: "r1", text: "开发", branch: "a3-118/12", repo: REPO.id });
+  await steps(1);
+  cindy.finish("r1", "做好");
+  await steps(1);
+  link.coming.push({ run: "r2", text: "核对", session: "s-1", review: true, branch: "HEAD", repo: REPO.id });
+  await steps(1);
+  expect(cindy.places.get("s-2")).toMatchObject({ branch: "HEAD", review: true });
+  expect(cindy.titles.get("s-2")).toBe("工厂独立评审 game");
+  expect(cindy.sent.get("host-r2")?.text).toContain("直接回复完整报告");
+  restart();
+  expect(await machine.permits("s-2", "deliver", { run: "r2" })).toBe(false);
+  expect(await machine.permits("s-2", "push_code", { run: "r1" })).toBe(false);
+  expect(await machine.permits("s-2", "get_files", { run: "r1" })).toBe(false);
+  expect(await machine.permits("s-2", "get_files", { run: "r2" })).toBe(true);
+  cindy.finish("r2", "结论：待核实");
+  await steps(1);
+  expect(link.results.at(-1)).toEqual(["r2", { kind: "answered", session: "s-2", answer: "结论：待核实" }]);
+});

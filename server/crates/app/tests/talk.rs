@@ -149,6 +149,7 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
             branch: None,
             repo: None,
             author: None,
+            review: None,
         }
     );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;

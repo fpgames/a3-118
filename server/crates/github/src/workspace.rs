@@ -40,7 +40,7 @@ const DRAFT: &str = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequ
 
 #[derive(Clone)]
 pub(crate) struct Home {
-    id: u64,
+    pub(crate) id: u64,
     pub path: String,
     pub owner: String,
     pub branch: String,
@@ -65,7 +65,7 @@ pub struct Workspace {
     pub(crate) api: Api,
     web: String,
     repo: String,
-    seal: Seal,
+    pub(crate) seal: Seal,
     pub(crate) screen: Screen,
     home: Option<Home>,
     known: BTreeMap<OrderId, Known>,
@@ -307,7 +307,9 @@ impl Workspace {
                 if title.is_some() || description.is_some() {
                     self.describe(*order, *pull, title.as_deref(), description.as_deref()).await?;
                 }
-                if attempt.verdict == Verdict::Rejected && attempt.by.is_some() {
+                if attempt.verdict == Verdict::Rejected
+                    && (attempt.by.is_some() || attempt.back.as_ref() == Some(&attempt.step))
+                {
                     self.turn(*order, *pull, PullState::Ready, DRAFT, PullState::Draft).await?;
                 }
                 self.comment(*order, attempt, page::attempt(attempt, step, back.as_deref())).await?;
@@ -500,7 +502,7 @@ impl Workspace {
     }
 
     async fn open_issue(&mut self, placing: &Placing, now_ms: u64) -> Result<OrderId, GitHubError> {
-        let Placing { key, spec, by, pipeline, commit } = placing;
+        let Placing { key, spec, by, pipeline, commit, .. } = placing;
         self.catch_up(now_ms).await?;
         if let Some(id) = self.numbered(key) {
             return Ok(id);

@@ -46,7 +46,14 @@ interface AskProps {
 }
 
 export function Ask({ api, order, question, put, close }: AskProps) {
-  const words = WORDS[question];
+  const words: Words =
+    question === "retry" && order.review
+      ? {
+          title: "重新评审正式 PR",
+          about: "如需补充材料，请先放到 PR 讨论里。工厂会新开独立会话，按当前版本重新评审。",
+          yes: "重新评审",
+        }
+      : WORDS[question];
   const key = useRef(freshKey("cmd"));
   const steps = order.pipeline.steps;
   const at = steps.findIndex((step) => step.id === order.step);

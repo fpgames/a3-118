@@ -26,6 +26,7 @@ pub enum NewsKind {
     Pushed { step: StepId, commits: u32, files: u32 },
     Stopped { reason: String },
     Commanded { by: Person, command: CommandKind, step: Option<StepId>, note: String },
+    Review { status: String },
     Finished,
     Merged,
     Cancelled,

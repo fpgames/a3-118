@@ -36,6 +36,7 @@ import { Count, Field, Segments } from "../parts/field.tsx";
 import { useHere } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
 import { Select } from "../parts/menu.tsx";
+import { ReviewSettings } from "./review.tsx";
 import { Models } from "./models.tsx";
 
 const KINDS: readonly (readonly [FileKind, string])[] = [
@@ -90,9 +91,10 @@ export function Pipelines(props: PipelinesProps) {
     <main>
       <div class="head">
         <h1>流水线</h1>
-        <p>改动存在工作仓库里，生效后只管新下的订单。</p>
+        <p>流水线保存在项目仓库，评审设置保存在工厂。新订单按生效后的设置执行。</p>
         {admin && (
           <div class="doings">
+            {workshop.review && <ReviewSettings api={api} saved={workshop.review} refresh={refresh} />}
             <Small
               onClick={() => {
                 start(blank());

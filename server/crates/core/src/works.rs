@@ -14,6 +14,8 @@ pub struct Site {
     pub repo: RepoId,
     pub given: Given,
     #[serde(default)]
+    pub review: crate::ReviewPolicy,
+    #[serde(default)]
     pub fits: BTreeMap<MachineId, Fit>,
 }
 
@@ -48,7 +50,7 @@ impl Works {
     }
 
     pub fn open(&mut self, site: Site, kept: Kept, now_ms: u64) -> Result<Vec<Move>, Refusal> {
-        let Site { repo, given, fits } = site;
+        let Site { repo, given, fits, review } = site;
         if let Some(known) = self.shops.keys().find(|known| known.is_same(&repo)) {
             return Err(Refusal::RepeatedRepo(known.clone()));
         }
@@ -57,6 +59,7 @@ impl Works {
         factory.needs_the_project();
         let machines = given.iter().filter_map(|(id, only)| self.lent(id, only.clone())).collect();
         factory.recall_fits(fits);
+        factory.review = review;
         let actions = factory.restore(Kept { machines, ..kept }, now_ms);
         for id in given.keys().filter(|id| self.is_online(id)) {
             let version = self.yard.machine(id).and_then(|machine| machine.version.clone());
@@ -149,6 +152,8 @@ impl Works {
             | Event::Prepared { .. }
             | Event::Preparing { .. }
             | Event::Rechecked { .. }
+            | Event::Observed { .. }
+            | Event::ReviewChanged { .. }
             | Event::Chosen { .. } => {
                 let repo = repo.ok_or(Refusal::WhichRepo)?;
                 tagged(Some(repo), self.at_mut(Some(repo))?.advance(event, now_ms)?)
@@ -245,6 +250,7 @@ impl Works {
             repo: repo.clone(),
             given: shop.given.clone(),
             fits: shop.factory.fits().clone(),
+            review: shop.factory.review.clone(),
         })
     }
 
