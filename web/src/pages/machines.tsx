@@ -18,6 +18,7 @@ interface MachinesProps {
 }
 
 const LOOK_AGAIN_MS = 3_000;
+const PLUGIN = "https://github.com/fpgames/a3-118";
 
 function lamp({ online, tuning, projects }: MachineView): string {
   if (!online) return "off";
@@ -159,27 +160,16 @@ interface GuideProps {
 }
 
 function Guide({ close }: GuideProps) {
-  const [copied, setCopied] = useState(false);
   return (
     <Dialog title="加一台机器" onClose={close}>
       <ol class="guide">
-        <li>那台电脑先装好 Git，再在 Cindy 里装上 A3-118 插件，打开它的设置。</li>
-        <li>填下面这个地址，点「连接」。它会显示一个短号。</li>
+        <li>那台电脑先装好 Git，再装 Cindy，登录要用的模型。</li>
+        <li>在 Cindy 的插件页点「添加插件」，选「从 GitHub Release 安装」，粘贴插件的地址。</li>
+        <li>打开插件的设置，填工厂的地址，点「连接」。它会显示一个短号。</li>
         <li>回到这一页，核对短号一样，点「同意」。</li>
       </ol>
-      <div class="copy">
-        <small>工厂的地址</small>
-        <code>{location.host}</code>
-        <Small
-          onClick={() =>
-            void navigator.clipboard.writeText(location.host).then(() => {
-              setCopied(true);
-            })
-          }
-        >
-          {copied ? "复制好了" : "复制"}
-        </Small>
-      </div>
+      <Copy label="插件的地址" text={PLUGIN} />
+      <Copy label="工厂的地址" text={location.host} />
       <div class="dialog-foot">
         <p />
         <Big tone="secondary" onClick={close}>
@@ -187,6 +177,30 @@ function Guide({ close }: GuideProps) {
         </Big>
       </div>
     </Dialog>
+  );
+}
+
+interface CopyProps {
+  readonly label: string;
+  readonly text: string;
+}
+
+function Copy({ label, text }: CopyProps) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div class="copy">
+      <small>{label}</small>
+      <code>{text}</code>
+      <Small
+        onClick={() =>
+          void navigator.clipboard.writeText(text).then(() => {
+            setCopied(true);
+          })
+        }
+      >
+        {copied ? "复制好了" : "复制"}
+      </Small>
+    </div>
   );
 }
 

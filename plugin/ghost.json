@@ -10,6 +10,7 @@
   "entry": "main.js",
   "launch": "resident",
   "settingsHtml": "settings.html",
+  "githubRelease": "fpgames/a3-118",
   "showTaskPreferences": false,
   "agent": {
     "tasks": true,

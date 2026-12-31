@@ -1568,13 +1568,35 @@ fn full_access_needs_an_opted_in_machine_and_a_supported_plugin() {
     shop.does(pull_opened(12));
     assert_eq!(shop.factory.wait(shop.order()), Some(Wait::NeedsPermission));
     shop.does(Event::Tuned { machine: mac(), tuning: Tuning { full_access: true, ..Tuning::default() } });
-    for version in ["0.13.9", "0.14.0-alpha", "0.14.0.extra", "wrong"] {
+    for version in ["0.13.9", "0.14.0-alpha", "0.14.0.extra", "0.+14.0", "wrong"] {
         shop.does(Event::Connected { machine: mac(), version: Some(version.into()) });
         assert!(shop.sent.is_empty());
     }
     shop.does(Event::Connected { machine: mac(), version: Some("0.14.0".into()) });
     assert_eq!(shop.sent.len(), 1);
     assert_eq!(shop.sent[0].permission, Some(Permission::BypassPermissions));
+}
+
+#[test]
+fn formal_review_checks_plugin_versions_on_dispatch_and_reconnect() {
+    let mut shop = after_acceptance();
+    let connected = |version: &str| Event::Connected { machine: mac(), version: Some(version.into()) };
+    shop.does(connected("0.12.6"));
+    shop.does(seen(&shop, "first", false));
+    assert_eq!(shop.sent.len(), 1);
+    assert!(!shop.sent[0].review && shop.sent[0].permission.is_none());
+    for version in ["0.13.0-alpha", "0.13.0.extra", "0.14", "0.+13.0", "wrong"] {
+        shop.does(connected(version));
+        assert_eq!(shop.sent.len(), 1, "{version}");
+    }
+    shop.does(connected("0.13.0"));
+    assert_eq!(shop.sent.len(), 2);
+    assert!(shop.sent[1].review && shop.sent[1].permission.is_none());
+    shop.does(connected("0.12.6"));
+    assert_eq!(shop.sent.len(), 2);
+    shop.does(connected("0.14.0"));
+    assert_eq!(shop.sent.len(), 3);
+    assert_eq!(shop.sent[1].run, shop.sent[2].run);
 }
 
 fn accept_code(shop: &mut Shop, n: usize) {

@@ -146,6 +146,24 @@ impl Machine {
     pub fn takes(&self, pipeline: &PipelineId) -> bool {
         self.tuning.pipelines.as_ref().is_none_or(|only| only.contains(pipeline))
     }
+
+    pub(crate) fn supports_review(&self) -> bool {
+        self.plugin_at_least((0, 13, 0))
+    }
+
+    fn plugin_at_least(&self, minimum: (u32, u32, u32)) -> bool {
+        let Some(version) = &self.version else { return false };
+        let mut parts = version.split('.');
+        let mut read = || {
+            let part = parts.next()?;
+            if part.starts_with('+') || part.len() > 1 && part.starts_with('0') {
+                return None;
+            }
+            part.parse::<u32>().ok()
+        };
+        let (Some(major), Some(minor), Some(patch)) = (read(), read(), read()) else { return false };
+        parts.next().is_none() && (major, minor, patch) >= minimum
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,11 +212,6 @@ impl Machine {
         if mode == Permission::BypassPermissions && !self.tuning.full_access {
             return false;
         }
-        let Some(version) = &self.version else { return false };
-        let mut parts = version.split('.');
-        let mut read = || parts.next().and_then(|part| part.parse::<u32>().ok());
-        let numbers = (read(), read(), read());
-        parts.next().is_none()
-            && matches!(numbers, (Some(1..), Some(_), Some(_)) | (Some(0), Some(14..), Some(_)))
+        self.plugin_at_least((0, 14, 0))
     }
 }
