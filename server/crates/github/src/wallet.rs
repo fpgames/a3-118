@@ -118,10 +118,15 @@ impl Wallet {
     }
 
     pub(crate) async fn voice(&self, person: &Person) -> Result<Option<Api>, GitHubError> {
+        let token = self.token(person).await?;
+        token.map(|token| Api::person(self.base.clone(), token)).transpose()
+    }
+
+    pub(crate) async fn token(&self, person: &Person) -> Result<Option<String>, GitHubError> {
         let mut known = self.known.lock().await;
         let Some(pass) = known.get(&place(person)) else { return Ok(None) };
         if pass.until_ms.is_none_or(|until_ms| now_ms() + EARLY_MS < until_ms) {
-            return Api::person(self.base.clone(), pass.access.clone()).map(Some);
+            return Ok(Some(pass.access.clone()));
         }
         let Pass { id, name, refresh, .. } = pass.clone();
         let renewed = match refresh {
@@ -139,7 +144,7 @@ impl Wallet {
         };
         let access = renewed.access.clone();
         known.insert(place(person), renewed);
-        Api::person(self.base.clone(), access).map(Some)
+        Ok(Some(access))
     }
 
     pub(crate) async fn forget(&self, person: &Person) {

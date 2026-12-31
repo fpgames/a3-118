@@ -7,12 +7,12 @@ use a3_core::{
 use a3_protocol as wire;
 use axum::{
     Extension, Json, Router,
-    body::Body as Bytes,
+    body::{Body as Bytes, Bytes as Whole},
     extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, Method, StatusCode,
         header::{
-            CACHE_CONTROL, CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY, SET_COOKIE,
+            CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, REFERRER_POLICY, SET_COOKIE,
             X_CONTENT_TYPE_OPTIONS,
         },
         request::Parts,
@@ -37,7 +37,7 @@ use tower_http::{
 use crate::{
     Access, Arrange, Call, Checkout, Directory, Following, Local, Request, Requests, Standing, Surroundings,
     Told, Trouble,
-    code::{CodeCall, CodeSource, READ},
+    code::{CodeCall, CodeSource, Package, READ},
     convert,
     knocks::{Knock, Knocks, Unheard},
     login::{Passes, forget},
@@ -140,6 +140,8 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/project", post(prepared))
         .route("/git/{key}/{repo}/info/refs", get(branches))
         .route("/git/{key}/{repo}/git-upload-pack", post(objects))
+        .route("/git/{key}/{repo}/info/lfs/objects/batch", post(lend))
+        .route("/git/{key}/{repo}/info/lfs/{run}/{session}/objects/batch", post(borrow))
         .route("/v1/workshop", get(workshop))
         .route("/v1/workshop/models", put(choose))
         .route("/v1/workshop/review", put(review))
@@ -753,11 +755,11 @@ async fn push(
         return Err(Trouble::BadCode("没有收到代码包".to_owned()).into());
     };
     let errand = {
-        let (run, machine) = (run.clone(), machine.clone());
+        let (run, machine, session) = (run.clone(), machine.clone(), session.clone());
         gate.ask(|reply| Request::MayPush { run, machine, session, reply }).await??
     };
     let page = (code.page)(&errand.repo);
-    let pushed = (code.take)(errand, bundle).await?;
+    let pushed = (code.take)(Package { errand, run: run.clone(), session }, bundle).await?;
     let told = pushed.clone();
     gate.ask(|reply| Request::Pushed { run, machine, code: told, reply }).await??;
     Ok(Json(convert::pushed(pushed, &page)))
@@ -1102,14 +1104,14 @@ struct Service {
 }
 
 impl Gate {
-    async fn code_for(&self, key: &str, name: &str) -> Result<(&CodeSource, RepoId), Problem> {
+    async fn code_for(&self, key: &str, name: &str) -> Result<(&CodeSource, RepoId, MachineId), Problem> {
         let mine = |known: &String| bool::from(self.passes.git_key(known).as_bytes().ct_eq(key.as_bytes()));
         let holder = self.access.keys().all().into_iter().find(|(_, known)| mine(known));
         let (code, (machine, _)) = self.code.as_ref().zip(holder).ok_or(Problem::Unauthorized)?;
-        let checkouts = self.ask(|reply| Request::Checkouts { machine, reply }).await?;
+        let checkouts = self.ask(|reply| Request::Checkouts { machine: machine.clone(), reply }).await?;
         let wanted = name.strip_suffix(".git").unwrap_or(name);
         let checkout = checkouts.into_iter().find(|checkout| checkout.name == wanted);
-        Ok((code, checkout.ok_or(Problem::Unauthorized)?.repo))
+        Ok((code, checkout.ok_or(Problem::Unauthorized)?.repo, machine))
     }
 }
 
@@ -1119,7 +1121,7 @@ async fn branches(
     Query(Service { service }): Query<Service>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
-    let (code, repo) = gate.code_for(&key, &name).await?;
+    let (code, repo, _) = gate.code_for(&key, &name).await?;
     if service.as_deref() != Some(READ) {
         return Err(Problem::ReadOnly);
     }
@@ -1132,8 +1134,35 @@ async fn objects(
     headers: HeaderMap,
     wanted: Bytes,
 ) -> Result<Response, Problem> {
-    let (code, repo) = gate.code_for(&key, &name).await?;
+    let (code, repo, _) = gate.code_for(&key, &name).await?;
     Ok((code.fetch)(repo, CodeCall::new(&headers, Some(wanted))).await?)
+}
+
+async fn lend(
+    State(gate): State<Gate>,
+    Path((key, name)): Path<(String, String)>,
+    wanted: Whole,
+) -> Result<Response, Problem> {
+    let (code, repo, _) = gate.code_for(&key, &name).await?;
+    Ok(bigs((code.lend)(repo, None, wanted).await?))
+}
+
+async fn borrow(
+    State(gate): State<Gate>,
+    Path((key, name, run, session)): Path<(String, String, String, String)>,
+    wanted: Whole,
+) -> Result<Response, Problem> {
+    let (code, repo, machine) = gate.code_for(&key, &name).await?;
+    let (run, session) = (RunId::parse(&run)?, SessionId::parse(&session)?);
+    let errand = gate.ask(|reply| Request::MayPush { run, machine, session, reply }).await??;
+    if errand.repo != repo {
+        return Err(Problem::Unauthorized);
+    }
+    Ok(bigs((code.lend)(repo, Some(errand), wanted).await?))
+}
+
+fn bigs(lent: String) -> Response {
+    ([(CONTENT_TYPE, "application/vnd.git-lfs+json")], lent).into_response()
 }
 
 #[cfg(test)]

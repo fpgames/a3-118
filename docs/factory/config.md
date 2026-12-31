@@ -49,6 +49,7 @@
 | `A3_GITHUB_SIGN_KEY` | 签名用的钥匙，自己随机生成，至少 32 个字符。Server 靠它认出哪些是自己写的 | 必填 |
 | `A3_GITHUB_API` | GitHub 接口的地址，用企业版才要改 | `https://api.github.com` |
 | `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
+| `A3_LFS_HOSTS` | 信得过哪些项目自己的 [Git LFS 服务](machines.md#走-git-lfs-的大文件)，写域名，多个用逗号隔开。会把授权带过去，别写不认识的 | 只用 GitHub 自带的 |
 
 开启[正式 PR 评审](review.md)时，工厂还要能读取 Actions、检查、提交状态和主线规则。自动合并另由项目管理员在网页授权。
 

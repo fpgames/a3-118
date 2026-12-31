@@ -2,6 +2,7 @@
 
 mod app;
 mod ask;
+mod big;
 mod code;
 mod control;
 mod formal;
@@ -76,6 +77,7 @@ struct Opening<'a> {
     owner: &'a str,
     app_key: &'a str,
     later_ms: Arc<AtomicU64>,
+    lfs_hosts: Vec<String>,
 }
 
 impl<'a> Opening<'a> {
@@ -89,6 +91,7 @@ impl<'a> Opening<'a> {
             owner: "",
             app_key: "",
             later_ms: Arc::default(),
+            lfs_hosts: Vec::new(),
         }
     }
 
@@ -105,6 +108,7 @@ impl<'a> Opening<'a> {
             web: self.github.url.clone(),
             machines: access.machines().map(ToString::to_string).collect(),
             secrets: access.secrets().map(ToOwned::to_owned).collect(),
+            lfs_hosts: self.lfs_hosts,
         };
         let config = Config::parse(settings).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
