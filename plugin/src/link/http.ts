@@ -134,6 +134,12 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
         return { ...NOTHING, dropped: [read(Dropped, data).run] };
       case "reply":
         return { ...NOTHING, replies: [read(Told, data)] };
+      case "probe": {
+        const token = json(data);
+        if (state.kind === "online" && typeof token === "string" && /^[a-z0-9]{1,128}$/.test(token))
+          void cindy.post(`https://${server}/v1/probes/${token}`, "{}").catch(() => undefined);
+        return NOTHING;
+      }
       case "look":
         return { ...NOTHING, looks: [read(Look, data).look] };
       default:

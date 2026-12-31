@@ -141,6 +141,13 @@ export const RunView = z.object({
 });
 export type RunView = z.infer<typeof RunView>;
 
+export const NetworkView = z.object({
+  reconnects: z.int().nonnegative(),
+  round_trip_ms: z.int().nonnegative().nullable().optional(),
+  disconnected_at_ms: z.int().nonnegative().nullable().optional(),
+});
+export type NetworkView = z.infer<typeof NetworkView>;
+
 export const ProjectState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("preparing") }),
   z.object({ kind: z.literal("ready") }),
@@ -186,6 +193,7 @@ export const Lent = z.object({
 export type Lent = z.infer<typeof Lent>;
 
 export const MachineView = z.object({
+  network: NetworkView.nullable().optional(),
   machine: z.string(),
   online: z.boolean(),
   version: z.string().nullable().optional(),

@@ -108,6 +108,8 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/projects/{owner}/{name}/machines", put(give))
         .route("/v1/shop", get(shop))
         .route("/v1/events", get(events))
+        .route("/v1/topology", get(topology))
+        .route("/v1/probes/{token}", post(probed))
         .route("/v1/work", get(listen))
         .route("/v1/knock", post(knock))
         .route("/v1/knocks", get(knocks))
@@ -405,6 +407,7 @@ async fn listen(
             Event::default().event(wire::event::DROPPED).json_data(dropped)
         }
         Call::Reply(reply) => Event::default().event(wire::event::REPLY).json_data(convert::reply(reply)),
+        Call::Probe(token) => Event::default().event(wire::event::PROBE).json_data(token),
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
     let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
@@ -818,6 +821,20 @@ async fn command(
     Ok(Json(convert::order(order)))
 }
 
+async fn topology(_: Owner, State(gate): State<Gate>) -> Result<Json<Vec<wire::MachineView>>, Problem> {
+    let stations = gate.ask(|reply| Request::Machines { measure: true, reply }).await?;
+    Ok(Json(stations.into_iter().map(convert::machine).collect()))
+}
+
+async fn probed(
+    Machine(machine): Machine,
+    Path(token): Path<String>,
+    State(gate): State<Gate>,
+) -> Result<StatusCode, Problem> {
+    gate.ask(|reply| Request::Probed { machine, token, reply }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn machines(
     visitor: Visitor,
     chosen: Option<Extension<Chosen>>,
@@ -831,7 +848,7 @@ async fn machines(
     if rooms.is_empty() && !owner {
         return Err(Problem::NotAllowed);
     }
-    let mut stations = gate.ask(|reply| Request::Machines { reply }).await?;
+    let mut stations = gate.ask(|reply| Request::Machines { measure: false, reply }).await?;
     if !owner {
         for station in &mut stations {
             station.lent.retain(|lent| rooms.contains(&lent.repo));

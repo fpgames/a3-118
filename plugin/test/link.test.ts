@@ -296,6 +296,17 @@ test("代码包传到这一次执行的地址，回来的读成交了多少", as
   expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: false, reason: "没有改动" });
 });
 
+test("仅在报到后回送有效探测编号，探测失败不打断同批派活", async () => {
+  const probe = 'event: probe\ndata: "roundtrip7"\n\n';
+  reply = { kind: "unreachable", reason: "超时" };
+  coming.push(probe + HELLO + 'event: probe\ndata: "../work"\n\n' + probe + WORK);
+  expect(await link.next(0)).toMatchObject({ works: [GIVEN], looks: [] });
+  expect(calls.filter((call) => call.startsWith("发送"))).toEqual([
+    `发送 https://${SERVER}/v1/probes/roundtrip7 {}`,
+  ]);
+  expect(link.state()).toMatchObject({ kind: "online" });
+});
+
 test("工厂要看模型时，用它给的编号交回去", async () => {
   coming.push(HELLO + 'event: look\ndata: {"look":"l1"}\n\n');
   expect(await link.next(0)).toMatchObject({ looks: ["l1"] });
