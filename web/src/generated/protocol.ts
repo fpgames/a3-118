@@ -150,7 +150,7 @@ export type ProjectState = z.infer<typeof ProjectState>;
 
 export const Tuning = z.object({
   enabled: z.boolean(),
-  slots: z.int().nonnegative(),
+  slots: z.int().nonnegative().nullable().optional(),
   pipelines: z.array(z.string()).nullable().optional(),
   model: Model.nullable().optional(),
 });

@@ -541,8 +541,10 @@ fn an_order_stays_on_the_machine_that_has_its_session() {
 }
 
 #[test]
-fn a_machine_does_three_orders_at_once_and_the_rest_wait() {
+fn a_machine_limited_to_three_orders_makes_the_rest_wait() {
     let mut shop = Shop::empty();
+    let tuning = Tuning { slots: Some(3), ..Tuning::default() };
+    shop.does(Event::Tuned { machine: mac(), tuning });
     for number in 1..=5_u64 {
         let place = usize::try_from(number).unwrap();
         shop.does(placed(place, &format!("订单 {number}"), "strict"));
