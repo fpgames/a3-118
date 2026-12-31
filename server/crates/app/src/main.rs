@@ -376,7 +376,8 @@ async fn start(command: Command) -> Result<(), Failure> {
                 "Server 启动了"
             );
             let tools = Tools { storage, supply, door, people: Some(people), store };
-            serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
+            let setup = Setup { access, world: World::real(), tools, web };
+            Box::pin(serve(listener, setup, asked_to_stop())).await?;
             info!("Server 停下了");
             Ok(())
         }
