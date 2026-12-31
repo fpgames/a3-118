@@ -1,14 +1,14 @@
 use a3_core::{
     App, Ask, Attempt, Check, Checked, Code, Command, CommandKind, Config, Delivery, Draft, Engine, Entry,
-    Fast, File, FileKind, FileName, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome,
-    Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState, SessionId,
-    Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
+    Fast, File, FileKind, FileName, Given, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId,
+    Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, RepoId, Run, RunId,
+    RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait, Work,
 };
 use a3_protocol as wire;
 
-use crate::{Bench, HandedIn, InputLink, Link, Shopfront, Shown, Station, Ticket};
+use crate::{Bench, HandedIn, InputLink, Lent, Link, Shopfront, Shown, Station, Summary, Ticket};
 
-pub(crate) fn work(work: Work) -> wire::Work {
+pub(crate) fn work(repo: Option<RepoId>, work: Work) -> wire::Work {
     wire::Work {
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
@@ -19,6 +19,7 @@ pub(crate) fn work(work: Work) -> wire::Work {
         team: work.team,
         model: work.model.map(model),
         branch: work.order.map(|OrderId(order)| format!("a3-118/{order}")),
+        repo: repo.map(|repo| repo.to_string()),
     }
 }
 
@@ -269,7 +270,7 @@ fn verdict(verdict: Verdict) -> wire::Verdict {
     }
 }
 
-pub(crate) fn event(Entry { seq, news }: Entry) -> wire::EventView {
+pub(crate) fn event(Entry { seq, news, .. }: Entry) -> wire::EventView {
     let text = |id: StepId| id.to_string();
     let kind = match news.kind {
         NewsKind::Placed { by } => wire::NewsView::Placed { by: by.to_string() },
@@ -496,20 +497,55 @@ fn project(project: Project) -> wire::ProjectState {
     }
 }
 
-pub(crate) fn machine(Station { machine, online, project: state, doing }: Station) -> wire::MachineView {
-    let Tuning { enabled, slots, pipelines, model: usual } = machine.tuning;
+pub(crate) fn given(machines: Vec<wire::GiveMachine>) -> Result<Given, NameError> {
+    let given = machines.into_iter().map(|wire::GiveMachine { machine, pipelines }| {
+        let only =
+            pipelines.map(|only| only.iter().map(|id| PipelineId::parse(id)).collect::<Result<_, _>>());
+        Ok((MachineId::parse(&machine)?, only.transpose()?))
+    });
+    given.collect()
+}
+
+pub(crate) fn project_view(found: Summary, admin: bool) -> wire::ProjectView {
+    let Summary { repo, shop: front, working, asking, machines } = found;
+    let wire::Shop { repo_url, pipelines, problem } = shop(front);
+    wire::ProjectView {
+        repo: repo.to_string(),
+        repo_url,
+        admin,
+        working,
+        asking,
+        machines: machines.iter().map(ToString::to_string).collect(),
+        pipelines: pipelines.into_iter().map(|pipeline| pipeline.name).collect(),
+        problem,
+    }
+}
+
+fn lent(Lent { repo, project: state, pipelines }: Lent) -> wire::Lent {
     let pipelines = pipelines.map(|only| only.iter().map(ToString::to_string).collect());
+    wire::Lent { repo: repo.to_string(), project: state.map(project), pipelines }
+}
+
+pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station) -> wire::MachineView {
+    let Tuning { enabled, slots, model: usual, .. } = machine.tuning;
+    let projects: Vec<_> = theirs.into_iter().map(lent).collect();
+    let (state, pipelines) = match projects.as_slice() {
+        [only] => (only.project.clone(), only.pipelines.clone()),
+        _ => (None, None),
+    };
     let doing = doing.into_iter().map(|doing| {
+        let repo = Some(doing.repo.to_string());
         let (OrderId(order), title, step) = (doing.order, doing.title, doing.step);
-        wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted }
+        wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted, repo }
     });
     wire::MachineView {
         machine: machine.id.to_string(),
         online,
         version: machine.version,
         seen_at_ms: machine.seen_at_ms,
-        project: state.map(project),
+        project: state,
         tuning: wire::Tuning { enabled, slots, pipelines, model: usual.map(model) },
         doing: doing.collect(),
+        projects,
     }
 }

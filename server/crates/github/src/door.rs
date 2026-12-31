@@ -1,6 +1,6 @@
 use std::fmt;
 
-use a3_core::Person;
+use a3_core::{Person, RepoId};
 use reqwest::{Client, header::ACCEPT};
 use serde::Deserialize;
 use serde_json::json;
@@ -37,7 +37,6 @@ pub struct Door {
     address: String,
     id: String,
     secret: String,
-    repo: String,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +49,18 @@ struct Who {
     login: String,
 }
 
+#[derive(Default, Deserialize)]
+struct Allowed {
+    push: bool,
+}
+
+#[derive(Deserialize)]
+struct Known {
+    full_name: String,
+    #[serde(default)]
+    permissions: Allowed,
+}
+
 #[derive(Deserialize)]
 struct Permission {
     permission: String,
@@ -57,7 +68,7 @@ struct Permission {
 
 impl fmt::Debug for Door {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} {}", self.address, self.repo)
+        formatter.write_str(&self.address)
     }
 }
 
@@ -75,8 +86,8 @@ impl Door {
         let web = config.web.clone();
         let api =
             Api::new(config.api.clone(), config.token.clone()).map_err(|_| LoginConfigError::Address)?;
-        let (http, base, repo) = (Client::new(), config.api.clone(), config.repo.clone());
-        Ok(Self { http, api, base, web, address, id, secret, repo })
+        let (http, base) = (Client::new(), config.api.clone());
+        Ok(Self { http, api, base, web, address, id, secret })
     }
 
     pub fn address(&self) -> &str {
@@ -101,8 +112,17 @@ impl Door {
         Person::parse(&who.login).map_err(|_| GitHubError::Unreadable("用户名"))
     }
 
-    pub async fn role(&self, person: &Person) -> Result<Option<Role>, GitHubError> {
-        let path = format!("/repos/{}/collaborators/{person}/permission", self.repo);
+    pub async fn find(&self, repo: &RepoId) -> Result<Option<RepoId>, GitHubError> {
+        let found: Option<Known> = self.api.get(&format!("/repos/{repo}")).await?;
+        let found = found.filter(|found| found.permissions.push);
+        found
+            .map(|found| RepoId::parse(&found.full_name))
+            .transpose()
+            .map_err(|_| GitHubError::Unreadable("项目名"))
+    }
+
+    pub async fn role(&self, repo: &RepoId, person: &Person) -> Result<Option<Role>, GitHubError> {
+        let path = format!("/repos/{repo}/collaborators/{person}/permission");
         let found: Option<Permission> = self.api.get(&path).await?;
         Ok(match found.as_ref().map(|found| found.permission.as_str()) {
             Some("admin") => Some(Role::Admin),

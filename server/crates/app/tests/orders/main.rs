@@ -2,6 +2,7 @@
 
 mod code;
 mod control;
+mod many;
 
 use std::{
     collections::BTreeSet,
@@ -13,10 +14,10 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Pace, Setup, Tools, World, new_command_key, new_order_key, serve};
+use a3_app::{Client, Pace, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
 use a3_fake::{Database, Fault, GitHub, LOGIN, Machine, REPO, Script, TOKEN, delivered};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config, Depot, Door, LoginSettings, Mirror, Settings, Workspace};
+use a3_github::{Config, Door, LoginSettings, Settings};
 use a3_protocol::{Command, CommandKind, CommandOrder, NewsView, OrderState, OrderView, PlaceOrder};
 use a3_store::Store;
 use futures_util::StreamExt;
@@ -66,16 +67,25 @@ struct Opening<'a> {
     database: Option<&'a Database>,
     token: &'a str,
     sign_key: String,
+    owner: &'a str,
     later_ms: Arc<AtomicU64>,
 }
 
 impl<'a> Opening<'a> {
     fn new(github: &'a GitHub) -> Self {
-        Self { github, database: None, token: TOKEN, sign_key: sign_key(), later_ms: Arc::default() }
+        Self {
+            github,
+            database: None,
+            token: TOKEN,
+            sign_key: sign_key(),
+            owner: "",
+            later_ms: Arc::default(),
+        }
     }
 
     async fn open(self) -> Server {
         let access = Access::parse(&admin_token(), &format!("mac-7={}", machine_token())).unwrap();
+        let access = access.owned_by(self.owner).unwrap();
         let settings = Settings {
             repo: REPO.to_owned(),
             token: self.token.to_owned(),
@@ -91,11 +101,8 @@ impl<'a> Opening<'a> {
         let login =
             LoginSettings { address: url.clone(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
         let door = Some(Door::new(&config, login).unwrap());
-        let mirror = Some(Mirror::new(&config).unwrap());
-        let workspace = Workspace::new(config.clone()).unwrap();
         let code = env::temp_dir().join(format!("a3-118-code-{}", new_order_key()));
-        let depot = Some(Depot::new(&config, workspace.screen(), code));
-        let workspace = Some(workspace);
+        let supply = Some(Supply::new(config, code));
         let store = match self.database {
             Some(database) => Some(Store::open(&database.url).await.unwrap()),
             None => None,
@@ -111,7 +118,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, workspace, door, store, mirror, depot };
+        let tools = Tools { storage: None, supply, door, store };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {
@@ -146,6 +153,10 @@ impl Server {
 
     fn client(&self) -> Client {
         Client::new(&self.url, Secret::parse(&admin_token()).unwrap()).unwrap()
+    }
+
+    fn on(&self, repo: &str) -> Client {
+        self.client().on(Some(repo.to_owned()))
     }
 
     fn machine(&self) -> Machine {
@@ -672,7 +683,7 @@ async fn only_people_who_can_write_to_the_repository_get_in() {
     let (to, writer) = enter("writer-1").await;
     assert_eq!(to, "/");
     let me: Value = get("/v1/me", &writer).await.json().await.unwrap();
-    assert_eq!(me, json!({ "login": "writer-1", "admin": false }));
+    assert_eq!(me, json!({ "login": "writer-1", "admin": false, "owner": false }));
     let boss: Value = get("/v1/me", &enter("boss").await.1).await.json().await.unwrap();
     assert_eq!(boss.get("admin"), Some(&json!(true)));
 

@@ -7,12 +7,10 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Setup, Tools, World, new_command_key, new_order_key, serve};
+use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{
-    Config as GitHubConfig, Depot, Door, LoginSettings, Mirror, Settings as GitHubSettings, Workspace,
-};
+use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings};
 use a3_protocol::{
     AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
     PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
@@ -117,6 +115,13 @@ struct Serve {
         help = "名字=口令，多台用逗号隔开。平时在界面里加机器，不用写"
     )]
     machines: String,
+    #[arg(
+        long,
+        env = "A3_OWNER",
+        default_value = "",
+        help = "工厂主人的 GitHub 用户名，多个用逗号隔开。能加项目、管机器。不写就是第一个项目的管理员"
+    )]
+    owner: String,
     #[command(flatten)]
     files: Files,
     #[command(flatten)]
@@ -273,11 +278,18 @@ struct Server {
     server: String,
     #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
     admin_token: String,
+    #[arg(
+        long,
+        env = "A3_PROJECT",
+        value_name = "主人/仓库",
+        help = "在哪个项目里。工厂里只有一个项目时不用写"
+    )]
+    project: Option<String>,
 }
 
 impl Server {
     fn connect(&self) -> Result<Client, Failure> {
-        Ok(Client::new(&self.server, Secret::parse(&self.admin_token)?)?)
+        Ok(Client::new(&self.server, Secret::parse(&self.admin_token)?)?.on(self.project.clone()))
     }
 }
 
@@ -296,16 +308,23 @@ async fn main() -> ExitCode {
 async fn start(command: Command) -> Result<(), Failure> {
     match command {
         Command::Serve(settings) => {
-            let Serve { listen, admin_token, machines, files, github, login, database_url, code_dir, web } =
-                *settings;
-            let access = Access::parse(&admin_token, &machines)?;
+            let Serve {
+                listen,
+                admin_token,
+                machines,
+                owner,
+                files,
+                github,
+                login,
+                database_url,
+                code_dir,
+                web,
+            } = *settings;
+            let access = Access::parse(&admin_token, &machines)?.owned_by(&owner)?;
             let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
             let door = login.door(github.as_ref())?;
-            let mirror = github.as_ref().map(Mirror::new).transpose()?;
-            let workspace = github.clone().map(Workspace::new).transpose()?;
             let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
-            let depot = github.zip(workspace.as_ref());
-            let depot = depot.map(|(config, workspace)| Depot::new(&config, workspace.screen(), code_dir));
+            let supply = github.map(|config| Supply::new(config, code_dir));
             let storage = files.storage()?;
             let store = if database_url.is_empty() { None } else { Some(Store::open(&database_url).await?) };
             let listener = TcpListener::bind(listen).await?;
@@ -313,12 +332,12 @@ async fn start(command: Command) -> Result<(), Failure> {
                 %listen,
                 version = env!("CARGO_PKG_VERSION"),
                 files = storage.is_some(),
-                github = workspace.is_some(),
+                github = supply.is_some(),
                 login = door.is_some(),
                 database = store.is_some(),
                 "Server 启动了"
             );
-            let tools = Tools { storage, workspace, door, store, mirror, depot };
+            let tools = Tools { storage, supply, door, store };
             serve(listener, Setup { access, world: World::real(), tools, web }, asked_to_stop()).await?;
             info!("Server 停下了");
             Ok(())

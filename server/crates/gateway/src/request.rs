@@ -1,22 +1,31 @@
+use std::collections::BTreeSet;
+
 use a3_core::{
-    Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Machine, MachineId, Model,
-    Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
-    Refusal, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Given, Machine, MachineId,
+    Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
+    Refusal, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[derive(Debug)]
 pub enum Call {
-    Do(Box<Work>),
+    Do(Option<RepoId>, Box<Work>),
     Drop(RunId),
     Look(String),
 }
 
 #[derive(Debug)]
 pub struct Listening {
-    pub backlog: Vec<Work>,
+    pub repos: Vec<Lease>,
+    pub backlog: Vec<(Option<RepoId>, Work)>,
     pub coming: mpsc::Receiver<Call>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lease {
+    pub repo: RepoId,
+    pub name: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +44,8 @@ pub enum Trouble {
     NotPublic(String),
     #[error("{0}")]
     BadCode(String),
+    #[error("GitHub 上找不到 {0}，或者工厂没有它的写入权限")]
+    NoSuchRepo(RepoId),
     #[error("Server 没有配登录")]
     NoLogin,
     #[error("数据库出错了，稍后再试")]
@@ -92,6 +103,21 @@ pub struct InputLink {
     pub url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Directory {
+    pub repos: Vec<RepoId>,
+    pub home: Option<RepoId>,
+}
+
+#[derive(Debug)]
+pub struct Summary {
+    pub repo: RepoId,
+    pub shop: Shopfront,
+    pub working: usize,
+    pub asking: usize,
+    pub machines: Vec<MachineId>,
+}
+
 #[derive(Debug)]
 pub struct Shopfront {
     pub repo_url: String,
@@ -119,6 +145,7 @@ pub struct Shown {
 
 #[derive(Debug)]
 pub struct Doing {
+    pub repo: RepoId,
     pub order: OrderId,
     pub title: String,
     pub step: String,
@@ -127,10 +154,17 @@ pub struct Doing {
 }
 
 #[derive(Debug)]
+pub struct Lent {
+    pub repo: RepoId,
+    pub project: Option<Project>,
+    pub pipelines: Option<BTreeSet<PipelineId>>,
+}
+
+#[derive(Debug)]
 pub struct Station {
     pub machine: Machine,
     pub online: bool,
-    pub project: Option<Project>,
+    pub lent: Vec<Lent>,
     pub doing: Vec<Doing>,
 }
 
@@ -145,48 +179,63 @@ pub struct Bench {
 
 #[derive(Debug)]
 pub enum Arrange {
-    Join { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
-    Rekey { machine: MachineId, reply: oneshot::Sender<Result<String, Trouble>> },
-    Admit { machine: MachineId, key: String, reply: oneshot::Sender<Result<Receipt, Trouble>> },
-    Tune { machine: MachineId, tuning: Tuning, reply: oneshot::Sender<Result<Receipt, Refusal>> },
-    Leave { machine: MachineId, reply: oneshot::Sender<Result<Receipt, Refusal>> },
-    Choose { step: StepKey, model: Option<Model>, reply: oneshot::Sender<Result<Receipt, Refusal>> },
-    Look { machine: MachineId, reply: oneshot::Sender<Result<Catalog, Trouble>> },
-    Prepared { machine: MachineId, project: Project, reply: oneshot::Sender<Result<Receipt, Refusal>> },
-    Looked { machine: MachineId, look: String, catalog: Catalog, reply: oneshot::Sender<Receipt> },
+    Join {
+        machine: MachineId,
+        reply: oneshot::Sender<Result<String, Trouble>>,
+    },
+    Rekey {
+        machine: MachineId,
+        reply: oneshot::Sender<Result<String, Trouble>>,
+    },
+    Admit {
+        machine: MachineId,
+        key: String,
+        reply: oneshot::Sender<Result<Receipt, Trouble>>,
+    },
+    Tune {
+        machine: MachineId,
+        tuning: Tuning,
+        at: Option<RepoId>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Add {
+        repo: RepoId,
+        given: Given,
+        reply: oneshot::Sender<Result<Receipt, Trouble>>,
+    },
+    Shut {
+        repo: RepoId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Give {
+        repo: RepoId,
+        given: Given,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Leave {
+        machine: MachineId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Look {
+        machine: MachineId,
+        reply: oneshot::Sender<Result<Catalog, Trouble>>,
+    },
+    Prepared {
+        machine: MachineId,
+        repo: Option<RepoId>,
+        project: Project,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Looked {
+        machine: MachineId,
+        look: String,
+        catalog: Catalog,
+        reply: oneshot::Sender<Receipt>,
+    },
 }
 
 #[derive(Debug)]
-pub enum Request {
-    Attach {
-        run: RunId,
-        machine: MachineId,
-        session: SessionId,
-        reply: oneshot::Sender<Result<Receipt, Refusal>>,
-    },
-    Prompted {
-        run: RunId,
-        machine: MachineId,
-        prompt: Option<Prompt>,
-        reply: oneshot::Sender<Result<Receipt, Refusal>>,
-    },
-    MayPush {
-        run: RunId,
-        machine: MachineId,
-        session: SessionId,
-        reply: oneshot::Sender<Result<OrderId, Refusal>>,
-    },
-    Pushed {
-        run: RunId,
-        machine: MachineId,
-        code: Code,
-        reply: oneshot::Sender<Result<Receipt, Refusal>>,
-    },
-    Inputs {
-        run: RunId,
-        machine: MachineId,
-        reply: oneshot::Sender<Result<Vec<InputLink>, Trouble>>,
-    },
+pub enum Local {
     Command {
         order: OrderId,
         key: CommandKey,
@@ -205,6 +254,105 @@ pub enum Request {
         order: OrderId,
         reply: oneshot::Sender<Result<Vec<Entry>, Trouble>>,
     },
+    Place {
+        key: OrderKey,
+        spec: Spec,
+        by: Person,
+        pipeline: PipelineId,
+        reply: oneshot::Sender<Result<Shown, Trouble>>,
+    },
+    Orders {
+        reply: oneshot::Sender<Vec<Shown>>,
+    },
+    Order {
+        order: OrderId,
+        reply: oneshot::Sender<Option<Shown>>,
+    },
+    Bench {
+        reply: oneshot::Sender<Bench>,
+    },
+    Edit {
+        edit: Edit,
+        seen: Option<String>,
+        by: Person,
+        reply: oneshot::Sender<Result<Proposal, Trouble>>,
+    },
+    Accept {
+        number: u64,
+        reply: oneshot::Sender<Result<(), Trouble>>,
+    },
+    Withdraw {
+        number: u64,
+        reply: oneshot::Sender<Result<(), Trouble>>,
+    },
+    Skills {
+        reply: oneshot::Sender<Result<Vec<String>, Trouble>>,
+    },
+    Skill {
+        name: StepId,
+        reply: oneshot::Sender<Result<Option<String>, Trouble>>,
+    },
+    Choose {
+        step: StepKey,
+        model: Option<Model>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+}
+
+#[derive(Debug)]
+pub enum Request {
+    At {
+        repo: RepoId,
+        local: Local,
+    },
+    Directory {
+        reply: oneshot::Sender<Directory>,
+    },
+    Projects {
+        repos: Vec<RepoId>,
+        reply: oneshot::Sender<Vec<Summary>>,
+    },
+    Whose {
+        run: RunId,
+        reply: oneshot::Sender<Option<RepoId>>,
+    },
+    Leases {
+        machine: MachineId,
+        reply: oneshot::Sender<Vec<Lease>>,
+    },
+    Find {
+        repo: RepoId,
+        reply: oneshot::Sender<Result<Option<RepoId>, Trouble>>,
+    },
+    Attach {
+        run: RunId,
+        machine: MachineId,
+        session: SessionId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Prompted {
+        run: RunId,
+        machine: MachineId,
+        prompt: Option<Prompt>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    MayPush {
+        run: RunId,
+        machine: MachineId,
+        session: SessionId,
+        reply: oneshot::Sender<Result<(RepoId, OrderId), Refusal>>,
+    },
+    Pushed {
+        run: RunId,
+        machine: MachineId,
+        code: Code,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Inputs {
+        run: RunId,
+        machine: MachineId,
+        reply: oneshot::Sender<Result<Vec<InputLink>, Trouble>>,
+    },
     WayIn {
         state: String,
         reply: oneshot::Sender<Result<String, Trouble>>,
@@ -214,6 +362,7 @@ pub enum Request {
         reply: oneshot::Sender<Result<Person, Trouble>>,
     },
     Standing {
+        repo: RepoId,
         person: Person,
         reply: oneshot::Sender<Result<Standing, Trouble>>,
     },
@@ -252,48 +401,10 @@ pub enum Request {
         run: RunId,
         reply: oneshot::Sender<Option<Run>>,
     },
-    Place {
-        key: OrderKey,
-        spec: Spec,
-        by: Person,
-        pipeline: PipelineId,
-        reply: oneshot::Sender<Result<Shown, Trouble>>,
-    },
-    Orders {
-        reply: oneshot::Sender<Vec<Shown>>,
-    },
-    Order {
-        order: OrderId,
-        reply: oneshot::Sender<Option<Shown>>,
-    },
     Machines {
         reply: oneshot::Sender<Vec<Station>>,
     },
     Arrange(Arrange),
-    Bench {
-        reply: oneshot::Sender<Bench>,
-    },
-    Edit {
-        edit: Edit,
-        seen: Option<String>,
-        by: Person,
-        reply: oneshot::Sender<Result<Proposal, Trouble>>,
-    },
-    Accept {
-        number: u64,
-        reply: oneshot::Sender<Result<(), Trouble>>,
-    },
-    Withdraw {
-        number: u64,
-        reply: oneshot::Sender<Result<(), Trouble>>,
-    },
-    Skills {
-        reply: oneshot::Sender<Result<Vec<String>, Trouble>>,
-    },
-    Skill {
-        name: StepId,
-        reply: oneshot::Sender<Result<Option<String>, Trouble>>,
-    },
 }
 
 pub type Requests = mpsc::Sender<Request>;

@@ -144,8 +144,9 @@ impl Hands {
     }
 
     async fn prepare(&self, http: &reqwest::Client, hello: &Value) {
-        if hello.get("repo").is_some() {
-            let url = format!("{}/v1/project", self.server);
+        for link in hello.get("repos").and_then(Value::as_array).into_iter().flatten() {
+            let repo = link.get("repo").and_then(Value::as_str).unwrap();
+            let url = format!("{}/v1/project?repo={repo}", self.server);
             drop(http.post(url).bearer_auth(&self.token).json(&json!({ "kind": "ready" })).send().await);
         }
     }

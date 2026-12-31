@@ -23,9 +23,9 @@ use tokio::{net::TcpListener, sync::Notify};
 use crate::code;
 
 pub const REPO: &str = "someone/game";
+pub const TOOL: &str = "someone/tool";
 pub const TOKEN: &str = "fake-github-token";
 pub const LOGIN: &str = "someone";
-const REPO_ID: u64 = 77;
 const MAIN: &str = "main";
 const LAG: Duration = Duration::from_millis(400);
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";
@@ -70,6 +70,7 @@ type Files = BTreeMap<String, String>;
 
 #[derive(Default)]
 struct Repo {
+    node: &'static str,
     entries: Vec<Entry>,
     comments: Vec<Comment>,
     branches: BTreeMap<String, Files>,
@@ -87,7 +88,9 @@ struct Repo {
 
 #[derive(Clone, Default)]
 struct Shared {
+    name: &'static str,
     repo: Arc<Mutex<Repo>>,
+    beside: Option<Arc<Self>>,
     hung: Arc<Notify>,
     url: String,
 }
@@ -100,6 +103,43 @@ pub struct GitHub {
 type Reply = Result<Json<Value>, Response>;
 
 impl Shared {
+    fn new(name: &'static str, node: &'static str, url: &str, beside: Option<Arc<Self>>) -> Self {
+        let main = BTreeMap::from([(MAIN.to_owned(), Files::new())]);
+        let repo = Repo { node, branches: main, page: 100, ..Repo::default() };
+        Self { name, repo: Arc::new(Mutex::new(repo)), beside, hung: Arc::default(), url: url.to_owned() }
+    }
+
+    fn routes(&self) -> Router {
+        let (api, code) = (
+            |rest: &str| format!("/repos/{}{rest}", self.name),
+            |rest: &str| format!("/{}.git{rest}", self.name),
+        );
+        Router::new()
+            .route(&code("/info/refs"), get(code_branches))
+            .route(&code("/git-upload-pack"), post(code_fetched))
+            .route(&code("/git-receive-pack"), post(code_pushed))
+            .route(&api("/collaborators/{person}/permission"), get(permission))
+            .route(&api(""), get(about))
+            .route(&api("").replace("someone", "SomeOne"), get(about))
+            .route(&api("/issues"), get(issues).post(open_issue))
+            .route(&api("/issues/comments"), get(all_comments))
+            .route(&api("/issues/{number}"), get(pull).patch(edit))
+            .route(&api("/issues/{number}/comments"), get(comments).post(comment))
+            .route(&api("/pulls"), get(pulls).post(open_pull))
+            .route(&api("/pulls/{number}"), get(pull).patch(edit))
+            .route(&api("/git/ref/heads/{*branch}"), get(branch))
+            .route(&api("/git/refs"), post(open_branch))
+            .route(&api("/git/refs/heads/{*branch}"), patch(move_branch).delete(drop_branch))
+            .route(&api("/pulls/{number}/merge"), put(merge_pull))
+            .route(&api("/git/commits/{sha}"), get(commit))
+            .route(&api("/git/commits"), post(add_commit))
+            .route(&api("/git/trees"), post(add_tree))
+            .route(&api("/contents"), get(root))
+            .route(&api("/contents/{*path}"), get(content).put(save))
+            .layer(middleware::from_fn_with_state(self.clone(), guard))
+            .with_state(self.clone())
+    }
+
     fn repo(&self) -> MutexGuard<'_, Repo> {
         self.repo.lock().unwrap()
     }
@@ -109,38 +149,24 @@ impl GitHub {
     pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let main = BTreeMap::from([(MAIN.to_owned(), Files::new())]);
-        let repo = Repo { branches: main, page: 100, ..Repo::default() };
-        let shared = Shared { repo: Arc::new(Mutex::new(repo)), hung: Arc::default(), url: url.clone() };
-        let routes = Router::new()
-            .route("/someone/game.git/info/refs", get(code_branches))
-            .route("/someone/game.git/git-upload-pack", post(code_fetched))
-            .route("/someone/game.git/git-receive-pack", post(code_pushed))
+        let tool = Shared::new(TOOL, "tool", &url, None);
+        let shared = Shared::new(REPO, "node", &url, Some(Arc::new(tool.clone())));
+        let common = Router::new()
             .route("/user", get(user))
             .route("/login/oauth/authorize", get(authorize))
             .route("/login/oauth/access_token", post(pass))
-            .route("/repos/someone/game/collaborators/{person}/permission", get(permission))
             .route("/graphql", post(ready))
-            .route("/repos/someone/game", get(about))
-            .route("/repos/someone/game/issues", get(issues).post(open_issue))
-            .route("/repos/someone/game/issues/comments", get(all_comments))
-            .route("/repos/someone/game/issues/{number}", get(pull).patch(edit))
-            .route("/repos/someone/game/issues/{number}/comments", get(comments).post(comment))
-            .route("/repos/someone/game/pulls", get(pulls).post(open_pull))
-            .route("/repos/someone/game/pulls/{number}", get(pull).patch(edit))
-            .route("/repos/someone/game/git/ref/heads/{*branch}", get(branch))
-            .route("/repos/someone/game/git/refs", post(open_branch))
-            .route("/repos/someone/game/git/refs/heads/{*branch}", patch(move_branch).delete(drop_branch))
-            .route("/repos/someone/game/pulls/{number}/merge", put(merge_pull))
-            .route("/repos/someone/game/git/commits/{sha}", get(commit))
-            .route("/repos/someone/game/git/commits", post(add_commit))
-            .route("/repos/someone/game/git/trees", post(add_tree))
-            .route("/repos/someone/game/contents", get(root))
-            .route("/repos/someone/game/contents/{*path}", get(content).put(save))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
             .with_state(shared.clone());
+        let routes = common.merge(shared.routes()).merge(tool.routes());
         tokio::spawn(async { axum::serve(listener, routes).await });
         Self { url, shared }
+    }
+
+    #[must_use]
+    pub fn tool(&self) -> Self {
+        let shared = self.shared.beside.as_deref().unwrap().clone();
+        Self { url: self.url.clone(), shared }
     }
 
     pub fn fail(&self, write: usize, fault: Fault) {
@@ -310,7 +336,7 @@ impl Repo {
         (1_u64..).zip(&self.entries).map(|(number, entry)| {
             let mut shown = json!({
                 "number": number,
-                "node_id": format!("node-{number}"),
+                "node_id": format!("{}-{number}", self.node),
                 "title": entry.title,
                 "body": entry.body,
                 "user": { "login": entry.author },
@@ -366,7 +392,7 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
         return next.run(request).await;
     }
     let code = format!("Basic {}", BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}")));
-    let allowed = if request.uri().path().starts_with("/someone/game.git/") {
+    let allowed = if request.uri().path().starts_with(&format!("/{}.git/", shared.name)) {
         bearer == code
     } else {
         bearer == format!("Bearer {TOKEN}")
@@ -377,14 +403,14 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
     let fault = {
         let mut repo = shared.repo();
-        if repo.down {
+        if repo.down && request.uri().path() != "/graphql" {
             return lost();
         }
         if request.method() == Method::GET {
             None
         } else {
             let write = format!("{} {}", request.method(), request.uri().path());
-            repo.writes.push(write.replace("/repos/someone/game", ""));
+            repo.writes.push(write.replace(&format!("/repos/{}", shared.name), ""));
             let count = repo.writes.len();
             repo.faults.remove(&count)
         }
@@ -423,14 +449,16 @@ fn paged(shared: &Shared, path: &str, asked: &BTreeMap<String, String>, all: Vec
     if more {
         let kept = asked.iter().filter(|(name, _)| *name != "page");
         let query = kept.map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("&");
-        let next = format!("<{}/repos/{REPO}{path}?{query}&page={}>; rel=\"next\"", shared.url, page + 1);
+        let (url, name) = (&shared.url, shared.name);
+        let next = format!("<{url}/repos/{name}{path}?{query}&page={}>; rel=\"next\"", page + 1);
         headers.insert("link", next.parse().unwrap());
     }
     (headers, Json(shown)).into_response()
 }
 
-async fn about() -> Json<Value> {
-    Json(json!({ "id": REPO_ID, "full_name": REPO, "default_branch": MAIN }))
+async fn about(State(shared): State<Shared>) -> Json<Value> {
+    let (id, may) = (shared.name.bytes().map(u64::from).sum::<u64>(), json!({ "push": true }));
+    Json(json!({ "id": id, "full_name": shared.name, "default_branch": MAIN, "permissions": may }))
 }
 
 async fn issues(State(shared): State<Shared>, Query(asked): Asked) -> Response {
@@ -548,7 +576,12 @@ async fn permission(State(shared): State<Shared>, Path(person): Path<String>) ->
 
 async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
     let id = body.pointer("/variables/id").and_then(Value::as_str).unwrap_or_default();
-    let number = id.strip_prefix("node-").and_then(|number| number.parse().ok()).ok_or_else(missing)?;
+    let (node, number) = id.split_once('-').ok_or_else(missing)?;
+    let shared = if node == "tool" { shared.beside.as_deref().ok_or_else(missing)? } else { &shared };
+    if shared.repo().down {
+        return Err(refuse(StatusCode::BAD_GATEWAY, "Server Error"));
+    }
+    let number = number.parse().map_err(|_| missing())?;
     let draft = text(&body, "query").contains("convertPullRequestToDraft");
     shared.repo().change(number, |entry| entry.pull.as_mut().unwrap().draft = draft);
     Ok(Json(json!({ "data": { "changed": { "pullRequest": { "isDraft": draft } } } })))

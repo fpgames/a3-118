@@ -152,13 +152,18 @@ impl PullEntry {
 
 impl Workspace {
     pub fn new(config: Config) -> Result<Self, GitHubError> {
-        let Config { repo, token, sign_key, api, web, machines, secrets } = config;
+        let screen = config.screen();
+        Self::behind(config, screen)
+    }
+
+    pub fn behind(config: Config, screen: Screen) -> Result<Self, GitHubError> {
+        let Config { repo, token, sign_key, api, web, machines: _, secrets: _ } = config;
         Ok(Self {
             web,
             api: Api::new(api, token)?,
-            repo,
+            repo: repo.to_string(),
             seal: Seal::new(&sign_key),
-            screen: Screen::new(&machines, secrets),
+            screen,
             home: None,
             known: BTreeMap::new(),
             read_at_ms: None,

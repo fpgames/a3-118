@@ -26,12 +26,18 @@ pub struct Client {
     http: reqwest::Client,
     server: String,
     admin: Secret,
+    project: Option<String>,
 }
 
 impl Client {
     pub fn new(server: &str, admin: Secret) -> Result<Self, ClientError> {
         let http = reqwest::Client::builder().timeout(TIMEOUT).build()?;
-        Ok(Self { http, server: server.trim_end_matches('/').to_owned(), admin })
+        Ok(Self { http, server: server.trim_end_matches('/').to_owned(), admin, project: None })
+    }
+
+    #[must_use]
+    pub fn on(self, project: Option<String>) -> Self {
+        Self { project, ..self }
     }
 
     pub async fn say(&self, say: &Say) -> Result<String, ClientError> {
@@ -40,28 +46,28 @@ impl Client {
     }
 
     pub async fn place(&self, order: &PlaceOrder) -> Result<OrderView, ClientError> {
-        self.call(self.http.post(self.at("/v1/orders")).timeout(PLACE_TIMEOUT), Some(order)).await
+        self.call(self.http.post(self.within("/orders")).timeout(PLACE_TIMEOUT), Some(order)).await
     }
 
     pub async fn command(&self, number: u64, order: &CommandOrder) -> Result<OrderView, ClientError> {
-        let path = self.at(&format!("/v1/orders/{number}/commands"));
+        let path = self.within(&format!("/orders/{number}/commands"));
         self.call(self.http.post(path), Some(order)).await
     }
 
     pub async fn events(&self, number: u64) -> Result<Vec<EventView>, ClientError> {
-        self.call(self.http.get(self.at(&format!("/v1/orders/{number}/events"))), None::<&()>).await
+        self.call(self.http.get(self.within(&format!("/orders/{number}/events"))), None::<&()>).await
     }
 
     pub async fn shop(&self) -> Result<Shop, ClientError> {
-        self.call(self.http.get(self.at("/v1/shop")), None::<&()>).await
+        self.call(self.http.get(self.within("/shop")), None::<&()>).await
     }
 
     pub async fn orders(&self) -> Result<Vec<OrderView>, ClientError> {
-        self.call(self.http.get(self.at("/v1/orders")), None::<&()>).await
+        self.call(self.http.get(self.within("/orders")), None::<&()>).await
     }
 
     pub async fn order(&self, number: u64) -> Result<OrderView, ClientError> {
-        self.call(self.http.get(self.at(&format!("/v1/orders/{number}"))), None::<&()>).await
+        self.call(self.http.get(self.within(&format!("/orders/{number}"))), None::<&()>).await
     }
 
     pub async fn show(&self, run: &str) -> Result<RunView, ClientError> {
@@ -88,6 +94,11 @@ impl Client {
             }
             sleep(POLL).await;
         }
+    }
+
+    fn within(&self, path: &str) -> String {
+        let project = self.project.as_ref().map(|project| format!("/projects/{project}")).unwrap_or_default();
+        self.at(&format!("/v1{project}{path}"))
     }
 
     fn at(&self, path: &str) -> String {

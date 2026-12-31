@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use a3_core::{Code, OrderId};
+use a3_core::{Code, OrderId, RepoId};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, header::CONTENT_ENCODING},
@@ -21,20 +21,20 @@ pub struct CodeCall {
     pub wanted: Option<Body>,
 }
 
-type Take = dyn Fn(OrderId, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
-type Fetch = dyn Fn(CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> + Send + Sync;
+type Take = dyn Fn(RepoId, OrderId, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
+type Page = dyn Fn(&RepoId) -> String + Send + Sync;
+type Fetch = dyn Fn(RepoId, CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> + Send + Sync;
 
 #[derive(Clone)]
 pub struct CodeSource {
-    pub name: String,
-    pub page: String,
+    pub page: Arc<Page>,
     pub fetch: Arc<Fetch>,
     pub take: Arc<Take>,
 }
 
 impl fmt::Debug for CodeSource {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.name)
+        formatter.write_str("CodeSource")
     }
 }
 
@@ -45,11 +45,5 @@ impl CodeCall {
             (value.len() <= HEADER_LIMIT).then(|| value.to_owned())
         };
         Self { protocol: read(PROTOCOL), encoding: read(CONTENT_ENCODING.as_str()), wanted }
-    }
-}
-
-impl CodeSource {
-    pub(crate) fn path(&self, key: &str) -> String {
-        format!("/git/{key}/{}.git", self.name)
     }
 }

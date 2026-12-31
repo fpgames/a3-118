@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use a3_core::Person;
+use a3_core::{Person, RepoId};
 use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -12,7 +12,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{Secret, Standing, code::CodeSource};
 
-type Known = BTreeMap<Person, (Standing, u64)>;
+type Known = BTreeMap<(Person, RepoId), (Standing, u64)>;
 
 const PASS: &str = "a3_pass";
 const STATE: &str = "a3_state";
@@ -60,15 +60,18 @@ impl Passes {
         known.is_some_and(|known| known.as_bytes().ct_eq(state.as_bytes()).into())
     }
 
-    pub fn role(&self, person: &Person, now_ms: u64) -> Option<Standing> {
+    pub fn role(&self, person: &Person, repo: &RepoId, now_ms: u64) -> Option<Standing> {
         let roles = self.roles.lock().unwrap_or_else(PoisonError::into_inner);
-        roles.get(person).filter(|(_, until_ms)| now_ms < *until_ms).map(|(role, _)| *role)
+        roles
+            .get(&(person.clone(), repo.clone()))
+            .filter(|(_, until_ms)| now_ms < *until_ms)
+            .map(|(role, _)| *role)
     }
 
-    pub fn learn(&self, person: &Person, role: Standing, now_ms: u64) {
+    pub fn learn(&self, person: &Person, repo: &RepoId, role: Standing, now_ms: u64) {
         let mut roles = self.roles.lock().unwrap_or_else(PoisonError::into_inner);
         roles.retain(|_, (_, until_ms)| now_ms < *until_ms);
-        roles.insert(person.clone(), (role, now_ms + ROLE_MS));
+        roles.insert((person.clone(), repo.clone()), (role, now_ms + ROLE_MS));
     }
 
     fn close(&self, what: &str, text: &str, until_ms: u64) -> String {
@@ -107,7 +110,7 @@ fn read(headers: &HeaderMap, name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use a3_core::Person;
+    use a3_core::{Person, RepoId};
     use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
 
     use super::{PASS_MS, Passes, ROLE_MS};
@@ -133,8 +136,10 @@ mod tests {
         let state = passes.remember("abc", 1000);
         assert!(passes.expects(&carry(&state), "abc", 1000) && !passes.expects(&carry(&state), "abd", 1000));
         assert!(!passes.expects(&carry(&pass), "some-one", 1000));
-        passes.learn(&someone, Standing::Writer, 1000);
-        assert_eq!(passes.role(&someone, 999 + ROLE_MS), Some(Standing::Writer));
-        assert_eq!(passes.role(&someone, 1000 + ROLE_MS), None);
+        let (game, tool) = (RepoId::parse("a/game").unwrap(), RepoId::parse("a/tool").unwrap());
+        passes.learn(&someone, &game, Standing::Writer, 1000);
+        assert_eq!(passes.role(&someone, &game, 999 + ROLE_MS), Some(Standing::Writer));
+        assert_eq!(passes.role(&someone, &game, 1000 + ROLE_MS), None);
+        assert_eq!(passes.role(&someone, &tool, 1000), None, "一个项目的权限不带到另一个");
     }
 }

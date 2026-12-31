@@ -235,6 +235,11 @@ impl Works {
         self.shops.keys()
     }
 
+    pub fn only(&self) -> Option<&RepoId> {
+        let mut repos = self.shops.keys();
+        repos.next().filter(|_| repos.next().is_none())
+    }
+
     pub fn at(&self, repo: &RepoId) -> Result<&Factory, Refusal> {
         let shop = self.shops.get(repo).ok_or_else(|| Refusal::UnknownRepo(repo.clone()))?;
         Ok(&shop.factory)
