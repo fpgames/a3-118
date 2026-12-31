@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Instant,
+};
 
 use a3_core::{
     Action, Ask, Changes, Command, CommandKey, Event, Factory, File, FileKind, Given, Kept, MachineId, Move,
@@ -25,6 +28,7 @@ use crate::{
     Supply, World,
     clerk::{Desk, Errand, Heard, Telling},
     feed::Feed,
+    network::Network,
     world::{new_code, new_state},
 };
 
@@ -86,6 +90,7 @@ pub struct Engine {
     checks: JoinSet<Checked>,
     visits: JoinSet<()>,
     lines: BTreeMap<MachineId, Line>,
+    networks: BTreeMap<MachineId, Network>,
     gone: JoinSet<(MachineId, u64)>,
     opened: u64,
 }
@@ -135,6 +140,7 @@ impl Engine {
             checks: JoinSet::new(),
             visits: JoinSet::new(),
             lines: BTreeMap::new(),
+            networks: BTreeMap::new(),
             gone: JoinSet::new(),
             opened: 0,
         };
@@ -305,7 +311,13 @@ impl Engine {
                     })
                 });
             }
-            Request::Machines { reply } => answer(reply, self.stations()),
+            Request::Machines { measure, reply } => answer(reply, self.stations(measure)),
+            Request::Probed { machine, token, reply } => {
+                if let Some(network) = self.networks.get_mut(&machine) {
+                    network.receive(&token, Instant::now());
+                }
+                answer(reply, ());
+            }
             Request::Arrange(arrange) => self.arrange(arrange).await,
         }
     }
@@ -381,6 +393,7 @@ impl Engine {
                 if left.is_ok() {
                     info!(%machine, "移除了机器");
                     self.keys.revoke(&machine);
+                    self.networks.remove(&machine);
                     self.hang_up(&machine).await;
                 }
                 answer(reply, left);
@@ -566,8 +579,23 @@ impl Engine {
         Shown { order: order.clone(), wait: factory.and_then(|factory| factory.wait(order)), machine }
     }
 
-    fn stations(&self) -> Vec<Station> {
+    fn stations(&mut self, measure: bool) -> Vec<Station> {
+        let now = Instant::now();
+        if measure {
+            for (machine, line) in &self.lines {
+                if let Some(network) = self.networks.get_mut(machine) {
+                    network.probe(&line.calls, now);
+                }
+            }
+        }
         let stations = self.works.machines().map(|(machine, online)| Station {
+            network: measure.then(|| {
+                self.networks.get(&machine.id).unwrap_or(&Network::default()).view(
+                    online,
+                    machine.seen_at_ms,
+                    now,
+                )
+            }),
             machine: machine.clone(),
             online,
             lent: self.works.given_to(&machine.id).filter_map(|repo| self.lent(repo, &machine.id)).collect(),
@@ -961,6 +989,10 @@ impl Engine {
             (name, number)
         });
         info!(%machine, backlog = backlog.len(), "机器连上了");
+        self.networks
+            .entry(machine.clone())
+            .or_default()
+            .connected(self.lines.contains_key(&machine), (self.world.now_ms)());
         if let Some(old) = self.lines.insert(machine, Line { number, calls, watcher, _live: live }) {
             old.watcher.abort();
         }

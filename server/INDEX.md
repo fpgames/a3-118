@@ -16,7 +16,7 @@
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |
 | `crates/protocol` | `lib.rs`，和插件往来的全部类型。改完运行 `npm run types` |
 | `crates/gateway` | `transport.rs`，通讯接口和默认的 HTTP + SSE 实现。 `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码和推代码的入口。`login.rs`，认出登录的人 |
-| `crates/app` | `serve.rs`，选择通讯实现。`engine.rs`，主循环。`supply.rs`，替每个项目拉代码和推代码。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
+| `crates/app` | `serve.rs`，选择通讯实现。`engine.rs`，主循环。`network.rs`，按机器记录通讯往返耗时和重连。`supply.rs`，替每个项目拉代码和推代码。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
 | `crates/fake` | 测试用的假 GitHub 和假机器 |
 
 ## 跑起来

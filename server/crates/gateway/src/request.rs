@@ -29,6 +29,7 @@ pub enum Call {
     Drop(RunId),
     Reply(Reply),
     Look(String),
+    Probe(String),
 }
 
 #[derive(Debug)]
@@ -225,6 +226,7 @@ pub struct Lent {
 
 #[derive(Debug)]
 pub struct Station {
+    pub network: Option<a3_protocol::NetworkView>,
     pub machine: Machine,
     pub online: bool,
     pub lent: Vec<Lent>,
@@ -492,7 +494,13 @@ pub enum Request {
         run: RunId,
         reply: oneshot::Sender<Option<Run>>,
     },
+    Probed {
+        machine: MachineId,
+        token: String,
+        reply: oneshot::Sender<()>,
+    },
     Machines {
+        measure: bool,
         reply: oneshot::Sender<Vec<Station>>,
     },
     Arrange(Arrange),

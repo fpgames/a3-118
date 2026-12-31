@@ -24,6 +24,7 @@
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
+| 工厂主人看所有机器的在办订单和网络情况 | `GET /v1/topology` |
 | 哪些新电脑在等着接入，各自的短号 | `GET /v1/knocks` |
 | 同意接入并起名字，或者不要 | `POST`、`DELETE /v1/knocks/{number}` |
 | 自己写程序接入：加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
@@ -51,6 +52,7 @@
 | 拉项目的代码，地址在报到时给，只能拉 | `/git/…` |
 | 说一声项目准备得怎样 | `POST /v1/project?repo={主人}/{仓库}` |
 | 工厂问有哪些模型，交回去 | `POST /v1/looks/{id}` |
+| 收到 `probe` 后用本机凭据回传编号 | `POST /v1/probes/{token}` |
 | 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
 | 会话弹出了卡片在等人，或者有人点掉了 | `POST /v1/runs/{id}/prompt` |
 | 会话有事要下单的人定，交上问题和能选的做法 | `POST /v1/runs/{id}/question` |
@@ -95,6 +97,12 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 - 重连时带上最后一个编号，写在 `Last-Event-ID` 或 `?after=` 里，漏掉的会补发。
 - 收到 `reset`，说明中间缺得太多，或者机器、模型、流水线变了。把手上的全部重新取一遍。
 - 不认识的 `kind` 跳过就行，以后会加新的。
+
+## 看工厂拓扑
+
+`GET /v1/topology` 返回机器列表，每台机器的 `doing` 列出正在执行的项目、订单、步骤、起始时间和是否等人。`network` 里有这次 Server 启动后重连的次数 `reconnects`，有记录时还会给出最近断线时间 `disconnected_at_ms` 和通讯往返毫秒数 `round_trip_ms`。
+
+有人查看时，Server 沿派活连接发出 `probe`，数据是一个 JSON 字符串。插件把编号放到回执路径里，收到 204 即可。耗时从发出探测到收到回执，包含队列、网络和插件处理时间。每台机器 15 秒内最多探测一次，队列繁忙时跳过。断线、换连接或样本超过 30 秒就不再显示。旧插件可以忽略这个事件。
 
 ## 网络拥堵时
 
