@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::{
-    Config, GitHubError, Wallet,
+    Author, Config, GitHubError, Wallet,
     api::Api,
     depot::branch,
     page,
@@ -22,6 +22,7 @@ use crate::{
     template,
 };
 
+const COMMITTER: (&str, &str) = ("A3-118", "a3-118@users.noreply.github.com");
 const LOG_BRANCH: &str = "a3-118-log";
 const ISSUE_TEMPLATE: &str = ".a3-118/issue.md";
 const PULL_TEMPLATE: &str = ".a3-118/pull.md";
@@ -571,7 +572,14 @@ impl Workspace {
         tree: &str,
         parents: &[String],
     ) -> Result<(), GitHubError> {
-        let body = json!({ "message": message, "tree": tree, "parents": parents });
+        let mut body = json!({ "message": message, "tree": tree, "parents": parents });
+        if let Some((wallet, person)) = self.wallet.as_ref().zip(by)
+            && let Some(Author { name, email }) = wallet.author(person).await
+            && let Some(body) = body.as_object_mut()
+        {
+            body.insert("author".to_owned(), json!({ "name": name, "email": email }));
+            body.insert("committer".to_owned(), json!({ "name": COMMITTER.0, "email": COMMITTER.1 }));
+        }
         let commit: Target = self.say(by, &format!("{}/git/commits", home.path), &body).await?;
         let body = json!({ "ref": format!("refs/heads/{branch}"), "sha": commit.sha });
         let made = self.api.send::<Value>(Method::POST, &format!("{}/git/refs", home.path), &body).await;

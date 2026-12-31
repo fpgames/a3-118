@@ -80,6 +80,7 @@ struct Repo {
     people: BTreeMap<String, String>,
     trees: Vec<Files>,
     commits: Vec<(usize, usize)>,
+    emails: Vec<String>,
     faults: BTreeMap<usize, Fault>,
     writes: Vec<String>,
     page: usize,
@@ -96,6 +97,7 @@ struct App {
     absent: Vec<&'static str>,
     lent: BTreeMap<String, &'static str>,
     people: BTreeMap<String, String>,
+    stale: Vec<String>,
     renewals: BTreeMap<String, String>,
 }
 
@@ -104,6 +106,9 @@ impl App {
         self.made += 1;
         let (access, refresh) = (format!("ghu_{}", self.made), format!("ghr_{}", self.made));
         self.people.insert(access.clone(), person.to_owned());
+        if self.lasts_s == 0 {
+            self.stale.push(access.clone());
+        }
         self.renewals.insert(refresh.clone(), person.to_owned());
         json!({ "access_token": access, "expires_in": self.lasts_s, "refresh_token": refresh })
     }
@@ -154,7 +159,7 @@ impl Shared {
         if let Some(repo) = app.lent.get(&token) {
             return (*repo == self.name || path == "/graphql").then(|| Writer(BOT.to_owned()));
         }
-        let person = app.people.get(&token)?.clone();
+        let person = app.people.get(&token).filter(|_| !app.stale.contains(&token))?.clone();
         self.repo().people.contains_key(&person).then_some(Writer(person))
     }
 
@@ -257,6 +262,10 @@ impl GitHub {
         let mut app = self.shared.app.lock().unwrap();
         app.people.retain(|_, known| known != person);
         app.renewals.retain(|_, known| known != person);
+    }
+
+    pub fn emails(&self) -> Vec<String> {
+        self.shared.repo().emails.clone()
     }
 
     pub fn commenters(&self, issue: u64) -> Vec<String> {
@@ -742,6 +751,8 @@ async fn add_commit(State(shared): State<Shared>, Json(body): Json<Value>) -> Re
     let tree = text(&body, "tree").strip_prefix("tree-").and_then(|tree| tree.parse().ok());
     let parents = body.get("parents").and_then(Value::as_array).map_or(0, Vec::len);
     repo.commits.push((tree.ok_or_else(missing)?, parents));
+    let email = body.pointer("/author/email").and_then(Value::as_str).unwrap_or("real@example.com");
+    repo.emails.push(email.to_owned());
     Ok(Json(json!({ "sha": format!("commit-{}", repo.commits.len() - 1) })))
 }
 

@@ -54,6 +54,8 @@ async fn an_order_is_shown_as_whoever_placed_it_and_judged_it() {
     server.until(number, "等人看", |order| matches!(order.state, OrderState::Asking)).await;
     assert_eq!(author(&github.issues(), number), "writer");
     assert_eq!(author(&github.pulls(), number + 1), "writer");
+    let noreply = "6+writer@users.noreply.github.com".to_owned();
+    assert!(github.emails().contains(&noreply), "真邮箱不写进提交");
     let seen = machine.seen();
     let work_author = json!({ "name": "writer", "email": "6+writer@users.noreply.github.com" });
     assert_eq!(seen[0].get("author"), Some(&work_author));
@@ -78,13 +80,16 @@ async fn a_login_is_renewed_and_without_it_the_factory_speaks() {
     github.allow("writer", "write");
     let server = with_app(&github, &database).await;
     let _machine = server.machine();
-    github.passes_last(1);
+    github.passes_last(0);
     let (_, writer) = server.enter(&github, "writer").await;
+    github.passes_last(8 * 60 * 60);
     for _ in 0..2 {
         let number = server.places(&writer, "one").await;
         server.ready(number).await;
         assert_eq!(author(&github.issues(), number), "writer", "过期了就自己续上");
     }
+    github.passes_last(0);
+    let (_, writer) = server.enter(&github, "writer").await;
     github.leave("writer");
     let number = server.places(&writer, "one").await;
     server.ready(number).await;
@@ -102,6 +107,28 @@ async fn the_factory_borrows_a_new_key_when_the_old_one_stops_working() {
     github.take_back_all_tokens();
     let second = server.place("one").await;
     server.ready(second).await;
+}
+
+#[tokio::test]
+async fn each_project_is_opened_with_its_own_key() {
+    let (github, database) = (workshop().await, Database::new().await);
+    github.tool().put_pipelines(PIPELINES, &["do", "review"]);
+    let server = with_app(&github, &database).await;
+    let _machine = server.machine();
+    let bearer = format!("Bearer {}", admin_token());
+    let body = json!({ "repo": TOOL, "machines": [{ "machine": "mac-7" }] });
+    assert_eq!(server.call_as(&bearer, "", Method::POST, "/v1/projects", body).await.0, StatusCode::OK);
+    let tool = server.on(TOOL);
+    let done = async {
+        while tool.place(&lamp(&key(), "one")).await.is_err() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        while tool.order(1).await.unwrap().state != OrderState::Ready {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, done).await.expect("另一个项目也走得完");
+    server.on(REPO).place(&lamp(&key(), "one")).await.unwrap();
 }
 
 #[tokio::test]
