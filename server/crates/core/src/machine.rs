@@ -142,4 +142,22 @@ impl Machine {
     pub fn takes(&self, pipeline: &PipelineId) -> bool {
         self.tuning.pipelines.as_ref().is_none_or(|only| only.contains(pipeline))
     }
+
+    pub(crate) fn supports_review(&self) -> bool {
+        self.plugin_at_least((0, 13, 0))
+    }
+
+    fn plugin_at_least(&self, minimum: (u32, u32, u32)) -> bool {
+        let Some(version) = &self.version else { return false };
+        let mut parts = version.split('.');
+        let mut read = || {
+            let part = parts.next()?;
+            if part.starts_with('+') || part.len() > 1 && part.starts_with('0') {
+                return None;
+            }
+            part.parse::<u32>().ok()
+        };
+        let (Some(major), Some(minor), Some(patch)) = (read(), read(), read()) else { return false };
+        parts.next().is_none() && (major, minor, patch) >= minimum
+    }
 }

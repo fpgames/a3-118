@@ -816,7 +816,7 @@ impl Factory {
         for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && run.state.is_open() {
-                if run.kind == RunKind::Review && !known.version.as_deref().is_some_and(supports_review) {
+                if run.kind == RunKind::Review && !known.supports_review() {
                     continue;
                 }
                 if run.state == RunState::Waiting {
@@ -1387,7 +1387,7 @@ impl Factory {
 
 fn suits(machine: &Machine, order: &Order) -> bool {
     if order.review_queue().is_some() {
-        return machine.takes(&order.pipeline.id) && machine.version.as_deref().is_some_and(supports_review);
+        return machine.takes(&order.pipeline.id) && machine.supports_review();
     }
     let fits = match &order.main {
         Some(main) => main.machine == machine.id,
@@ -1444,10 +1444,4 @@ fn work(run: &Run) -> Work {
 
 fn list(kinds: &[FileKind]) -> String {
     kinds.iter().map(ToString::to_string).collect::<Vec<_>>().join("、")
-}
-
-fn supports_review(version: &str) -> bool {
-    let mut parts = version.split('.');
-    let mut next = || parts.next().and_then(|part| part.parse::<u32>().ok());
-    matches!((next(), next(), next()), (Some(1..), Some(_), Some(_)) | (Some(0), Some(13..), Some(_)))
 }
