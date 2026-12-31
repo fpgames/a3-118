@@ -176,6 +176,11 @@ impl Machine {
                         Some("reply") => {
                             tokio::spawn(self.clone().hear(serde_json::from_str(data).unwrap()));
                         }
+                        Some("probe") => {
+                            let token: String = serde_json::from_str(data).unwrap();
+                            let request = self.http.post(format!("{URL}/v1/probes/{token}"));
+                            request.bearer_auth(&self.token).send().await.unwrap();
+                        }
                         Some("look") => {
                             let look: Look = serde_json::from_str(data).unwrap();
                             let request = self.http.post(format!("{URL}/v1/looks/{}", look.look));

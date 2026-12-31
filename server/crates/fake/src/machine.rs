@@ -14,6 +14,7 @@ const BREATH: Duration = Duration::from_millis(10);
 pub struct Machine {
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
+    tidied: Arc<Mutex<Vec<Value>>>,
     task: JoinHandle<()>,
 }
 
@@ -96,10 +97,18 @@ impl Machine {
     pub fn versioned(server: &str, token: &str, script: Script, version: &'static str) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
         let (server, token) = (server.to_owned(), token.to_owned());
-        let works = Mutex::default();
-        let hands =
-            Hands { version, server, token, script, seen: seen.clone(), replies: replies.clone(), works };
-        Self { seen, replies, task: tokio::spawn(hands.work()) }
+        let (works, tidied) = (Mutex::default(), Arc::<Mutex<Vec<Value>>>::default());
+        let hands = Hands {
+            version,
+            server,
+            token,
+            script,
+            seen: seen.clone(),
+            replies: replies.clone(),
+            works,
+            tidied: tidied.clone(),
+        };
+        Self { seen, replies, tidied, task: tokio::spawn(hands.work()) }
     }
 
     pub fn diligent(server: &str, token: &str) -> Self {
@@ -108,6 +117,10 @@ impl Machine {
 
     pub fn seen(&self) -> Vec<Value> {
         self.seen.lock().unwrap().clone()
+    }
+
+    pub fn tidied(&self) -> Vec<Value> {
+        self.tidied.lock().unwrap().clone()
     }
 
     pub fn replies(&self) -> Vec<Value> {
@@ -123,6 +136,7 @@ struct Hands {
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
     works: Mutex<BTreeMap<String, Value>>,
+    tidied: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Hands {
@@ -149,6 +163,7 @@ impl Hands {
                         "hello" => self.prepare(&http, &data).await,
                         "look" => self.look(&http, &data).await,
                         "reply" => self.hear(&http, data).await,
+                        "tidy" => self.tidy(&http, data).await,
                         _ => {}
                     }
                 }
@@ -162,6 +177,13 @@ impl Hands {
             let url = format!("{}/v1/project?repo={repo}", self.server);
             drop(http.post(url).bearer_auth(&self.token).json(&json!({ "kind": "ready" })).send().await);
         }
+    }
+
+    async fn tidy(&self, http: &reqwest::Client, asked: Value) {
+        let run = asked.get("run").and_then(Value::as_str).unwrap().to_owned();
+        self.tidied.lock().unwrap().push(asked);
+        let url = format!("{}/v1/runs/{run}/tidied", self.server);
+        drop(http.post(url).bearer_auth(&self.token).send().await);
     }
 
     async fn look(&self, http: &reqwest::Client, asked: &Value) {

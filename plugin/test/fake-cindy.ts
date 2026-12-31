@@ -73,6 +73,7 @@ type Sessions = Pick<
   | "send"
   | "getRun"
   | "cancel"
+  | "archive"
   | "readMessage"
   | "load"
   | "save"
@@ -199,6 +200,15 @@ export class FakeCindy implements Sessions {
       if (!run) throw new CindyError("TASK_NOT_FOUND", "没有这次执行", false);
       return run.state;
     });
+
+  readonly archived: string[] = [];
+  readonly archiveTroubles: CindyError[] = [];
+  readonly archive = (session: string): Promise<void> => {
+    const trouble = this.archiveTroubles.shift();
+    if (trouble) return Promise.reject(trouble);
+    this.archived.push(session);
+    return Promise.resolve();
+  };
 
   readonly cancel = (hostRun: string, requestKey: string): Promise<void> =>
     this.answer(() => {

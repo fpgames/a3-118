@@ -11,8 +11,8 @@ mod works;
 pub use review::{Finding, Observation, Phase, Report, Review, ReviewPolicy, Version};
 
 pub use factory::{
-    Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Reply, Run, RunState, StepKey,
-    Work,
+    Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Reply, Run, RunKind, RunState,
+    StepKey, Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
 pub use machine::{Engine, Fast, Fit, FitState, Machine, Model, Project, Tuning, Wait};

@@ -4,6 +4,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Instant,
 };
 
 use a3_core::{
@@ -31,6 +32,7 @@ use crate::{
     Supply, World,
     clerk::{Desk, Errand, Heard, Telling},
     feed::Feed,
+    network::Network,
     world::{new_code, new_state},
 };
 
@@ -107,6 +109,7 @@ pub struct Engine {
     checks: JoinSet<Checked>,
     visits: JoinSet<()>,
     lines: BTreeMap<MachineId, Line>,
+    networks: BTreeMap<MachineId, Network>,
     gone: JoinSet<(MachineId, u64)>,
     opened: u64,
 }
@@ -163,6 +166,7 @@ impl Engine {
             checks: JoinSet::new(),
             visits: JoinSet::new(),
             lines: BTreeMap::new(),
+            networks: BTreeMap::new(),
             gone: JoinSet::new(),
             opened: 0,
         };
@@ -286,6 +290,10 @@ impl Engine {
             Request::Heard { run, machine, number, reply } => {
                 answer(reply, self.apply(None, Event::Heard { run, machine, number }).await);
             }
+            Request::Tidied { run, machine, reply } => {
+                info!(%run, %machine, "工作目录清掉了");
+                answer(reply, self.apply(None, Event::Tidied { run, machine }).await);
+            }
             Request::MayPush { run, machine, session, reply } => {
                 answer(reply, self.may_push(&run, &machine, &session).await);
             }
@@ -349,7 +357,13 @@ impl Engine {
                     })
                 });
             }
-            Request::Machines { reply } => answer(reply, self.stations()),
+            Request::Machines { measure, reply } => answer(reply, self.stations(measure)),
+            Request::Probed { machine, token, reply } => {
+                if let Some(network) = self.networks.get_mut(&machine) {
+                    network.receive(&token, Instant::now());
+                }
+                answer(reply, ());
+            }
             Request::Arrange(arrange) => self.arrange(arrange).await,
         }
     }
@@ -428,6 +442,7 @@ impl Engine {
                 if left.is_ok() {
                     info!(%machine, "移除了机器");
                     self.keys.revoke(&machine);
+                    self.networks.remove(&machine);
                     self.hang_up(&machine).await;
                 }
                 answer(reply, left);
@@ -624,8 +639,23 @@ impl Engine {
         Shown { order: order.clone(), wait: factory.and_then(|factory| factory.wait(order)), machine }
     }
 
-    fn stations(&self) -> Vec<Station> {
+    fn stations(&mut self, measure: bool) -> Vec<Station> {
+        let now = Instant::now();
+        if measure {
+            for (machine, line) in &self.lines {
+                if let Some(network) = self.networks.get_mut(machine) {
+                    network.probe(&line.calls, now);
+                }
+            }
+        }
         let stations = self.works.machines().map(|(machine, online)| Station {
+            network: measure.then(|| {
+                self.networks.get(&machine.id).unwrap_or(&Network::default()).view(
+                    online,
+                    machine.seen_at_ms,
+                    now,
+                )
+            }),
             machine: machine.clone(),
             online,
             lent: self.works.given_to(&machine.id).filter_map(|repo| self.lent(repo, &machine.id)).collect(),
@@ -863,7 +893,9 @@ impl Engine {
     async fn finish(&mut self, run: RunId, machine: MachineId, outcome: Outcome) -> Result<Receipt, Trouble> {
         let ordered = self.is_ordered(&run);
         let outcome = match outcome {
-            Outcome::Answered { session, answer } if self.works.run(&run).is_some_and(|r| r.review) => {
+            Outcome::Answered { session, answer }
+                if self.works.run(&run).is_some_and(|r| r.kind == a3_core::RunKind::Review) =>
+            {
                 if self.screen([answer.as_str()]).is_err() {
                     Outcome::Failed { session: Some(session), reason: HIDDEN.into() }
                 } else {
@@ -1012,11 +1044,12 @@ impl Engine {
         let (_, moves) = self.works.apply(None, event, (self.world.now_ms)())?;
         self.keep().await;
         let (mut backlog, mut others): (Vec<Parcel>, Vec<Move>) = (Vec::new(), Vec::new());
-        let mut replies = Vec::new();
+        let (mut replies, mut tidies) = (Vec::new(), Vec::new());
         for Move { repo, action } in moves {
             match action {
                 Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
                 Action::Reply { reply, .. } => replies.push(reply),
+                Action::Tidy { run, session, .. } => tidies.push((run, session)),
                 action @ (Action::Start { .. }
                 | Action::Prepare { .. }
                 | Action::Write(_)
@@ -1037,11 +1070,15 @@ impl Engine {
             (name, number)
         });
         info!(%machine, backlog = backlog.len(), "机器连上了");
+        self.networks
+            .entry(machine.clone())
+            .or_default()
+            .connected(self.lines.contains_key(&machine), (self.world.now_ms)());
         if let Some(old) = self.lines.insert(machine, Line { number, calls, watcher, _live: live }) {
             old.watcher.abort();
         }
         self.act(others).await;
-        Ok(Listening::new(repos, backlog, replies, coming, expired))
+        Ok(Listening::new(repos, backlog, replies, tidies, coming, expired))
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
@@ -1132,6 +1169,11 @@ impl Engine {
                 Action::Reply { machine, reply } => {
                     if self.lines.contains_key(&machine) {
                         self.dispatch(machine, Call::Reply(reply)).await;
+                    }
+                }
+                Action::Tidy { machine, run, session } => {
+                    if self.lines.contains_key(&machine) {
+                        self.dispatch(machine, Call::Tidy { run, session }).await;
                     }
                 }
                 Action::Prepare { machine } => {

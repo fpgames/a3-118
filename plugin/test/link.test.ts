@@ -242,9 +242,16 @@ test("报文件和核对：说得清为什么不行", async () => {
 
 test("报到时知道哪些还没做完，之后听得到哪些不用做了", async () => {
   coming.push(HELLO + 'event: dropped\ndata: {"run":"r9"}\n\n');
-  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], looks: [], replies: [], open: ["r1"] });
+  expect(await link.next(0)).toEqual({
+    works: [],
+    dropped: ["r9"],
+    looks: [],
+    replies: [],
+    tidies: [],
+    open: ["r1"],
+  });
   coming.push(WORK);
-  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [], replies: [] });
+  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [], replies: [], tidies: [] });
 });
 
 test("说清是哪个会话在做，没说成就返回 false", async () => {
@@ -280,6 +287,14 @@ test("把会话的问题交给工厂，听得到答案，收到了说一声", as
   expect(await link.question("r1", { question: "多高" })).toEqual({ ok: false, reason: "还没答" });
 });
 
+test("工厂说哪个会话可以清了，清完说一声", async () => {
+  coming.push(HELLO + 'event: tidy\ndata: {"run":"r1","session":"s-1"}\n\n');
+  expect((await link.next(0)).tidies).toEqual([{ run: "r1", session: "s-1" }]);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
+  expect(await link.tidied("r1")).toBe(true);
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/tidied {}`);
+});
+
 test("代码包传到这一次执行的地址，回来的读成交了多少", async () => {
   const code = { commit: "a1", commits: 1, files: 1, added: 1, removed: 0 };
   expect(await link.code("r1", "call", "s1", "ticket")).toMatchObject({ ok: false });
@@ -294,6 +309,17 @@ test("代码包传到这一次执行的地址，回来的读成交了多少", as
   const refusal = { code: "bad_code", message: "没有改动" };
   reply = { kind: "replied", status: 409, body: JSON.stringify(refusal) };
   expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: false, reason: "没有改动" });
+});
+
+test("仅在报到后回送有效探测编号，探测失败不打断同批派活", async () => {
+  const probe = 'event: probe\ndata: "roundtrip7"\n\n';
+  reply = { kind: "unreachable", reason: "超时" };
+  coming.push(probe + HELLO + 'event: probe\ndata: "../work"\n\n' + probe + WORK);
+  expect(await link.next(0)).toMatchObject({ works: [GIVEN], looks: [] });
+  expect(calls.filter((call) => call.startsWith("发送"))).toEqual([
+    `发送 https://${SERVER}/v1/probes/roundtrip7 {}`,
+  ]);
+  expect(link.state()).toMatchObject({ kind: "online" });
 });
 
 test("工厂要看模型时，用它给的编号交回去", async () => {

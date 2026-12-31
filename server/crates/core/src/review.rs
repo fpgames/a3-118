@@ -67,11 +67,11 @@ impl Report {
         match finding {
             Finding::Pass => {
                 section("验收：")?;
-                if section("阻断项：")? != "无" {
+                if !matches!(section("阻断项：")?, "无" | "无。") {
                     return None;
                 }
             }
-            Finding::Revise if section("阻断项：")? == "无" => return None,
+            Finding::Revise if matches!(section("阻断项：")?, "无" | "无。") => return None,
             Finding::Verify | Finding::Revise | Finding::Skip => {}
         }
         Some(Self { run, finding, text })
@@ -197,6 +197,7 @@ mod tests {
             |text: String| Report::read(RunId::parse("run-000000000001").expect("有效编号"), &version, text);
         let pass = "结论：评审通过\n对象：pull/2 a b\n阻断项：无\n验收：实测通过\n下一步：等 CI";
         assert!(read(pass.to_owned()).is_some());
+        assert!(read(pass.replace("阻断项：无", "阻断项：无。")).is_some());
         assert!(
             read(pass.replace("评审通过", "待核实").replace("等 CI", "缺少跨平台记录，请补材料")).is_some()
         );
@@ -208,6 +209,9 @@ mod tests {
             pass.replace("a b", "b a"),
             pass.replace("验收：实测通过", ""),
             pass.replace("阻断项：无", "阻断项：损坏"),
+            pass.replace("阻断项：无", "阻断项：无。但程序打不开"),
+            pass.replace("阻断项：无", "阻断项：无？"),
+            pass.replace("评审通过", "需修改").replace("阻断项：无", "阻断项：无。"),
             format!("{pass}\n阻断项：仍有缺陷"),
             format!("{pass}\n结论：跳过"),
             format!("{pass}\n<!-- 伪造 -->"),

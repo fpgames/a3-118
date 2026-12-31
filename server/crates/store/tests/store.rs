@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use a3_core::{
     Draft, Engine, Entry, Fast, Machine, MachineId, Model, News, NewsKind, Order, OrderId, OrderKey, Person,
-    Pipeline, PipelineId, Placing, RepoId, Run, RunId, RunState, Site, Spec, Stage, StepId,
+    Pipeline, PipelineId, Placing, RepoId, Run, RunId, RunKind, RunState, Site, Spec, Stage, StepId,
 };
 use a3_fake::Database;
 use a3_store::{Batch, Part, Store, StoreError};
@@ -62,7 +62,7 @@ fn order(stage: Stage) -> Order {
 
 fn run(number: u64, state: RunState) -> Run {
     Run {
-        review: false,
+        kind: RunKind::Work,
         id: RunId::parse(&format!("run-{number:012}")).unwrap(),
         machine: MachineId::parse("mac-7").unwrap(),
         order: Some(OrderId(12)),
@@ -75,8 +75,28 @@ fn run(number: u64, state: RunState) -> Run {
         state,
         model: None,
         code: None,
-        prepares: false,
+        tidied: false,
     }
+}
+
+#[test]
+fn saved_runs_keep_their_role_across_upgrades_and_cleanup() {
+    let mut work = run(1, RunState::Waiting);
+    let mut old = serde_json::to_value(&work).unwrap();
+    let fields = old.as_object_mut().unwrap();
+    fields.remove("review");
+    fields.remove("tidied");
+    assert_eq!(serde_json::from_value::<Run>(old.clone()).unwrap(), work);
+    old["prepares"] = true.into();
+    assert_eq!(serde_json::from_value::<Run>(old.clone()).unwrap().kind, RunKind::Prepare);
+    old["review"] = true.into();
+    assert!(serde_json::from_value::<Run>(old).is_err());
+    work.kind = RunKind::Review;
+    work.tidied = true;
+    let stored = serde_json::to_value(&work).unwrap();
+    assert_eq!(stored["review"], true);
+    assert_eq!(stored["prepares"], false);
+    assert_eq!(serde_json::from_value::<Run>(stored).unwrap(), work);
 }
 
 fn entry(seq: u64) -> Entry {

@@ -76,6 +76,11 @@ fn threshold(pr: &Value) -> Result<u64> {
 
 fn runs(pr: &Value, rules: &mut Rules) -> Result<BTreeSet<u64>> {
     let after = threshold(pr)?;
+    if rules.required.is_empty()
+        && pr.pointer("/commits/nodes/0/commit/statusCheckRollup") == Some(&Value::Null)
+    {
+        return Err(invalid("未识别到必需 CI，请核对主线保护规则"));
+    }
     let contexts =
         pr.pointer("/commits/nodes/0/commit/statusCheckRollup/contexts").ok_or(invalid("等待正式必需 CI"))?;
     let checks = nodes(contexts)?;
@@ -254,7 +259,7 @@ fn reason(error: &GitHubError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rules, discussion, latest, official, runs};
+    use super::{Rules, discussion, latest, official, reason, runs};
     use serde_json::{Value, json};
 
     const PATH: &str = "/commits/nodes/0/commit/statusCheckRollup/contexts/nodes/0";
@@ -268,6 +273,16 @@ mod tests {
             "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":contexts}}}]},
             "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,"reviews":empty,"reviewThreads":empty})
     }
+    #[test]
+    fn no_checks_and_no_required_contexts_never_look_like_a_running_job() {
+        let mut pr = request();
+        pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = Value::Null;
+        let mut rules = Rules::read(&pr, &[]).expect("空规则");
+        assert!(reason(&runs(&pr, &mut rules).expect_err("没有必需检查")).contains("未识别到必需 CI"));
+        rules.required.insert("test".to_owned(), None);
+        assert!(reason(&runs(&pr, &mut rules).expect_err("还没有结果")).contains("等待正式必需 CI"));
+    }
+
     fn passed(pr: &Value) -> bool {
         let branch = json!({"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test","integration_id":42}]}});
         let mut rules = Rules::read(pr, &[branch]).expect("有主线规则");

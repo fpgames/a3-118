@@ -36,8 +36,8 @@ pub enum RunState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
-    #[serde(default)]
-    pub review: bool,
+    #[serde(flatten)]
+    pub kind: RunKind,
     pub id: RunId,
     pub machine: MachineId,
     pub order: Option<OrderId>,
@@ -53,7 +53,42 @@ pub struct Run {
     #[serde(default)]
     pub code: Option<Code>,
     #[serde(default)]
-    pub prepares: bool,
+    pub tidied: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RunFlags", into = "RunFlags")]
+pub enum RunKind {
+    Work,
+    Prepare,
+    Review,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RunFlags {
+    #[serde(default)]
+    prepares: bool,
+    #[serde(default)]
+    review: bool,
+}
+
+impl TryFrom<RunFlags> for RunKind {
+    type Error = &'static str;
+
+    fn try_from(flags: RunFlags) -> Result<Self, Self::Error> {
+        match (flags.prepares, flags.review) {
+            (false, false) => Ok(Self::Work),
+            (true, false) => Ok(Self::Prepare),
+            (false, true) => Ok(Self::Review),
+            (true, true) => Err("不能同时准备项目和评审 PR"),
+        }
+    }
+}
+
+impl From<RunKind> for RunFlags {
+    fn from(kind: RunKind) -> Self {
+        Self { prepares: kind == RunKind::Prepare, review: kind == RunKind::Review }
+    }
 }
 
 impl RunState {
@@ -121,6 +156,7 @@ pub enum Event {
     Prompted { run: RunId, machine: MachineId, prompt: Option<Prompt> },
     Questioned { run: RunId, machine: MachineId, question: Question },
     Heard { run: RunId, machine: MachineId, number: u32 },
+    Tidied { run: RunId, machine: MachineId },
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Pushed { run: RunId, machine: MachineId, code: Code },
@@ -153,6 +189,7 @@ pub enum Action {
     Send { machine: MachineId, work: Work },
     Drop { machine: MachineId, run: RunId },
     Reply { machine: MachineId, reply: Reply },
+    Tidy { machine: MachineId, run: RunId, session: SessionId },
     Start { order: OrderId },
     Prepare { machine: MachineId },
     Write(Write),
@@ -300,6 +337,7 @@ pub struct Factory {
     fits: BTreeMap<MachineId, Fit>,
     refitted: bool,
     online: BTreeSet<MachineId>,
+    tidying: BTreeSet<(MachineId, SessionId)>,
     away_since: BTreeMap<MachineId, u64>,
     elsewhere: BTreeMap<MachineId, usize>,
     config: Option<Result<Config, String>>,
@@ -332,6 +370,7 @@ impl Factory {
             fits: BTreeMap::new(),
             refitted: false,
             online: BTreeSet::new(),
+            tidying: BTreeSet::new(),
             away_since: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
             config: None,
@@ -503,6 +542,7 @@ impl Factory {
     pub(crate) fn advance(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.change(event, now_ms)?;
         actions.extend(self.abandon(now_ms));
+        actions.extend(self.tidy());
         Ok((receipt, actions))
     }
 
@@ -523,7 +563,7 @@ impl Factory {
     }
 
     pub(crate) fn busy(&self, machine: &MachineId) -> usize {
-        let theirs = self.runs.values().filter(|run| run.machine == *machine && !run.prepares);
+        let theirs = self.runs.values().filter(|run| run.machine == *machine && run.kind != RunKind::Prepare);
         theirs.filter(|run| run.state.is_open()).count()
     }
 
@@ -532,6 +572,7 @@ impl Factory {
             Event::Connected { machine, version } => self.connect(machine, version),
             Event::Disconnected { machine } => {
                 self.online.remove(&machine);
+                self.tidying.retain(|(known, _)| *known != machine);
                 if let Some(projects) = &mut self.projects {
                     projects.remove(&machine);
                 }
@@ -561,6 +602,7 @@ impl Factory {
                 let heard = order.map(|order| self.orders.heard(order, &id, number));
                 Ok((heard.unwrap_or(Receipt::AlreadyDone), Vec::new()))
             }
+            Event::Tidied { run, machine } => self.tidied(&run, &machine),
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Pushed { run, machine, code } => self.pushed(&run, &machine, code, now_ms),
@@ -674,8 +716,8 @@ impl Factory {
             state: RunState::Sent,
             model: self.machines.get(&machine).and_then(|machine| machine.tuning.model.clone()),
             code: None,
-            review: false,
-            prepares: true,
+            kind: RunKind::Prepare,
+            tidied: false,
         };
         let send = Action::Send { machine: machine.clone(), work: work(&started) };
         self.add(started)?;
@@ -774,7 +816,7 @@ impl Factory {
         for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && run.state.is_open() {
-                if run.review && !known.version.as_deref().is_some_and(supports_review) {
+                if run.kind == RunKind::Review && !known.version.as_deref().is_some_and(supports_review) {
                     continue;
                 }
                 if run.state == RunState::Waiting {
@@ -805,6 +847,46 @@ impl Factory {
             },
         });
         replies.collect()
+    }
+
+    fn is_over(&self, run: &Run) -> bool {
+        let Some(id) = run.order else {
+            let mut later = self.runs().skip_while(|known| known.id != run.id);
+            return run.kind == RunKind::Prepare
+                && later.any(|known| {
+                    let checked = matches!(known.state, RunState::Delivered { .. });
+                    known.kind == RunKind::Prepare && known.machine == run.machine && checked
+                });
+        };
+        let stage = self.orders.get(id).map(|order| &order.stage);
+        matches!(stage, Some(Stage::Merged | Stage::Cancelled))
+    }
+
+    fn tidy(&mut self) -> Vec<Action> {
+        let left: Vec<_> = self
+            .runs()
+            .filter(|run| !run.tidied && !run.state.is_open() && self.online.contains(&run.machine))
+            .filter_map(|run| Some((run, run.session.clone()?)))
+            .filter(|(run, session)| !self.tidying.contains(&(run.machine.clone(), session.clone())))
+            .filter(|(run, _)| self.is_over(run))
+            .map(|(run, session)| (run.machine.clone(), run.id.clone(), session))
+            .collect();
+        let fresh = left
+            .into_iter()
+            .filter(|(machine, _, session)| self.tidying.insert((machine.clone(), session.clone())));
+        fresh.map(|(machine, run, session)| Action::Tidy { machine, run, session }).collect()
+    }
+
+    fn tidied(&mut self, id: &RunId, machine: &MachineId) -> Change {
+        let session = self.mine(id, machine)?.session.clone();
+        let theirs = |run: &&mut Run| run.machine == *machine && run.session == session && !run.tidied;
+        let mut receipt = Receipt::AlreadyDone;
+        for run in self.runs.values_mut().filter(theirs) {
+            run.tidied = true;
+            self.touched.insert(run.id.clone());
+            receipt = Receipt::Applied;
+        }
+        Ok((receipt, Vec::new()))
     }
 
     fn is_waiting_for_an_answer(&self, order: OrderId) -> bool {
@@ -857,7 +939,7 @@ impl Factory {
     fn abandon(&mut self, now_ms: u64) -> Vec<Action> {
         let mut dropped = Vec::new();
         for run in self.runs.values_mut().filter(|run| run.state.is_open()) {
-            let still = if run.prepares {
+            let still = if run.kind == RunKind::Prepare {
                 let fit = self.fits.get(&run.machine);
                 fit.is_some_and(
                     |fit| matches!(&fit.state, FitState::Checking { run: current, .. } if *current == run.id),
@@ -975,8 +1057,8 @@ impl Factory {
                 state: RunState::Sent,
                 model: self.machine(&machine).and_then(|m| m.tuning.model.clone()),
                 code: None,
-                prepares: false,
-                review: true,
+                kind: RunKind::Review,
+                tidied: false,
             };
             let send = Action::Send { machine, work: work(&started) };
             self.add(started)?;
@@ -1007,8 +1089,8 @@ impl Factory {
             state: RunState::Sent,
             model,
             code: None,
-            review: false,
-            prepares: false,
+            kind: RunKind::Work,
+            tidied: false,
         };
         let send = Action::Send { machine, work: work(&started) };
         self.add(started)?;
@@ -1056,8 +1138,8 @@ impl Factory {
             state,
             model: None,
             code: None,
-            review: false,
-            prepares: false,
+            kind: RunKind::Work,
+            tidied: false,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.add(run)?;
@@ -1088,7 +1170,7 @@ impl Factory {
         if !run.state.is_open() || run.session.as_ref() == Some(&session) {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
-        if run.review {
+        if run.kind == RunKind::Review {
             let order = run.order.expect("评审有订单");
             if run.session.is_some()
                 || self
@@ -1119,7 +1201,7 @@ impl Factory {
 
     fn offer(&mut self, id: &RunId, machine: &MachineId, offers: Vec<Offer>) -> Change {
         let run = self.open_run(id, machine)?;
-        if run.review {
+        if run.kind == RunKind::Review {
             return Err(Refusal::NothingToDeliver);
         }
         let mut names = BTreeSet::new();
@@ -1174,7 +1256,7 @@ impl Factory {
 
     fn pushed(&mut self, id: &RunId, machine: &MachineId, code: Code, now_ms: u64) -> Change {
         let run = self.open_run(id, machine)?;
-        if run.review {
+        if run.kind == RunKind::Review {
             return Err(Refusal::NoCodeHere);
         }
         if run.code.as_ref() == Some(&code) {
@@ -1228,18 +1310,18 @@ impl Factory {
         if !run.state.is_open() {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
-        if run.review {
+        if run.kind == RunKind::Review {
             return self.finish_review(id, machine, outcome, now_ms);
         }
         if let Outcome::Unfit { reason } = outcome {
             let reason = clip(&reason, NOTE_LIMIT);
-            if run.prepares {
+            if run.kind == RunKind::Prepare {
                 let failed = Outcome::Failed { session: None, reason };
                 return self.finish(id, machine, failed, now_ms);
             }
             return self.unfit(id, machine, &reason, now_ms);
         }
-        let prepares = run.prepares;
+        let prepares = run.kind == RunKind::Prepare;
         let (order, missing, code) = (run.order, run.missing(), run.code.clone());
         let stored: Vec<_> = run.latest().filter(|file| file.stored).cloned().collect();
         let (state, session, delivery) = match outcome {
@@ -1352,8 +1434,8 @@ fn work(run: &Run) -> Work {
         text: run.text.clone(),
         sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
-        review: run.review,
-        delivers: !run.review && (run.order.is_some() || run.prepares),
+        review: run.kind == RunKind::Review,
+        delivers: run.kind != RunKind::Review && (run.order.is_some() || run.kind == RunKind::Prepare),
         team: run.team,
         model: run.model.clone(),
         order: run.order,

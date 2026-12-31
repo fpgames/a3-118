@@ -27,6 +27,7 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     prompted: unused,
     question: unused,
     heard: unused,
+    tidied: unused,
     code: unused,
     prepared: unused,
   };

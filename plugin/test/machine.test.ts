@@ -1,6 +1,14 @@
 import { beforeEach, expect, test } from "vitest";
 import { CindyError } from "../src/cindy/cindy.ts";
-import type { Catalog, ProjectState, Prompt, Reply, RunResult, Work } from "../src/generated/protocol.ts";
+import type {
+  Catalog,
+  ProjectState,
+  Prompt,
+  Reply,
+  RunResult,
+  Tidy,
+  Work,
+} from "../src/generated/protocol.ts";
 import type { Delivery, Heard, Link, LinkState, Wanted } from "../src/link/link.ts";
 import { createMachine, type Machine } from "../src/roles/machine.ts";
 import { FakeCindy, entry, model, open } from "./fake-cindy.ts";
@@ -15,6 +23,8 @@ class FakeLink implements Link {
   readonly attached: string[] = [];
   readonly dropped: string[] = [];
   readonly answers: Reply[] = [];
+  readonly toTidy: Tidy[] = [];
+  readonly tidiedRuns: string[] = [];
   readonly heardOf: string[] = [];
   canHear = true;
   readonly looks: string[] = [];
@@ -40,6 +50,7 @@ class FakeLink implements Link {
       dropped: this.dropped.splice(0),
       looks: this.looks.splice(0),
       replies: this.answers.splice(0),
+      tidies: this.toTidy.splice(0),
     };
     const open = this.open;
     this.open = undefined;
@@ -80,6 +91,10 @@ class FakeLink implements Link {
   readonly question = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly heard = (run: string, number: number): Promise<boolean> => {
     if (this.canHear) this.heardOf.push(`${run} ${number}`);
+    return Promise.resolve(this.canHear);
+  };
+  readonly tidied = (run: string): Promise<boolean> => {
+    if (this.canHear) this.tidiedRuns.push(run);
     return Promise.resolve(this.canHear);
   };
   readonly code = (): Promise<never> => Promise.reject(new Error("这里用不到"));
@@ -376,7 +391,7 @@ test("已经交了结论的，不打断它收尾", async () => {
   await steps(1);
   link.next = () => {
     machine.settled("r1");
-    return Promise.resolve({ works: [], dropped: [], looks: [], replies: [], open: [] });
+    return Promise.resolve({ works: [], dropped: [], looks: [], replies: [], tidies: [], open: [] });
   };
   await steps(1);
   expect(await cindy.getRun("host-r1")).toEqual({ kind: "working" });
@@ -796,6 +811,32 @@ test("会话还没停下来，就等它停了再把答案发过去", async () =>
   link.answers.push({ run: "没有的", number: 1, by: "someone", text: "什么" });
   await steps(1);
   expect(link.heardOf).toHaveLength(1);
+});
+
+test("单子合并了就把会话归档，正忙就过会儿再来，早就不在了也算清好", async () => {
+  link.toTidy.push(
+    { run: "r1", session: "s-1" },
+    { run: "r2", session: "s-2" },
+    { run: "r3", session: "s-3" },
+  );
+  cindy.archiveTroubles.push(
+    new CindyError("TASK_BUSY", "正忙", true),
+    new CindyError("TASK_NOT_FOUND", "没有这个会话", false),
+  );
+  await steps(3);
+  expect(cindy.archived).toEqual(["s-3"]);
+  expect(link.tidiedRuns).toEqual(["r2", "r3"]);
+  now += 60_000;
+  link.canHear = false;
+  await steps(1);
+  expect(cindy.archived).toEqual(["s-3", "s-1"]);
+  now += 60_000;
+  link.canHear = true;
+  await steps(2);
+  expect(link.tidiedRuns).toEqual(["r2", "r3", "r1"]);
+  now += 600_000;
+  await steps(2);
+  expect(cindy.archived).toEqual(["s-3", "s-1", "s-1"]);
 });
 
 test("有卡片在等人时不让交做不了，卡片没了再提醒一次，之后才让交", async () => {

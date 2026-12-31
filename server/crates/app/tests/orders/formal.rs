@@ -65,7 +65,8 @@ async fn formal_review_runs_during_ci_recovers_after_restart_and_merges_once() {
     assert!(task.get("session").is_none() && task.get("author").is_none());
     assert_eq!(task["branch"], "HEAD");
     assert_eq!(task["delivers"], false);
-    for original in ["一盏台灯", "看得出是灯", "开灯实测", "照 review 做", FIRST] {
+    for original in ["一盏台灯", "看得出是灯", "开灯实测", "照 review 做", "不要打印远端地址", FIRST]
+    {
         assert!(text(&task, "text").contains(original), "{original}");
     }
     assert_eq!(github.comments(2).len(), 1);
@@ -212,7 +213,9 @@ async fn formal_report_is_never_published_with_private_details() {
     });
     let id = server.place("one").await;
     let view = server.until(id, "隐藏敏感内容", |o| o.can.contains(&CommandKind::Retry)).await;
-    assert!(!view.review.unwrap().status.contains("mac-7"));
+    let review = view.review.unwrap();
+    assert!(!review.status.contains("mac-7"));
+    assert!(review.next.contains("重新评审"));
     assert!(github.comments(2).is_empty());
     assert_eq!(github.pulls()[0]["state"], "open");
 }

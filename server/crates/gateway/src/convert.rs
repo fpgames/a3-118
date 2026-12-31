@@ -202,7 +202,9 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
     use a3_core::{Finding, Phase};
     let report = if let Phase::Posted(report) = &review.phase { Some(report) } else { None };
     let needs_help = review.needs_help();
-    let next = if let Some(r) = report
+    let next = if matches!(review.phase, Phase::Stopped(_)) {
+        "请核对评审会话和材料，解决问题后点「重新评审」".to_owned()
+    } else if let Some(r) = report
         && r.finding != Finding::Pass
     {
         r.text
@@ -635,7 +637,9 @@ fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Len
     wire::Lent { repo, fit, project, pipelines }
 }
 
-pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station) -> wire::MachineView {
+pub(crate) fn machine(
+    Station { machine, online, network, lent: theirs, doing }: Station,
+) -> wire::MachineView {
     let Tuning { enabled, slots, model: usual, .. } = machine.tuning;
     let projects: Vec<_> = theirs.into_iter().map(lent).collect();
     let (state, pipelines) = match projects.as_slice() {
@@ -648,6 +652,7 @@ pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station)
         wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted, repo }
     });
     wire::MachineView {
+        network,
         machine: machine.id.to_string(),
         online,
         version: machine.version,

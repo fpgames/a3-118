@@ -8,6 +8,7 @@ import type {
   Pushed,
   Question,
   Reply as Told,
+  Tidy,
   ResultReply,
   RunResult,
   Tickets,
@@ -38,6 +39,7 @@ export interface Heard {
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
   readonly replies: readonly Told[];
+  readonly tidies: readonly Tidy[];
   readonly open?: readonly string[];
   readonly repos?: readonly Wanted[];
 }
@@ -58,6 +60,7 @@ export interface Link {
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
   readonly question: (run: string, question: Question) => Promise<Answer<ResultReply>>;
   readonly heard: (run: string, number: number) => Promise<boolean>;
+  readonly tidied: (run: string) => Promise<boolean>;
   readonly code: (run: string, call: string, session: string, ticket: string) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (id: string, state: ProjectState) => Promise<boolean>;
