@@ -449,11 +449,17 @@ impl Engine {
     fn checkouts(&self, machine: &MachineId) -> Vec<Checkout> {
         let shared =
             |repo: &RepoId| self.works.repos().filter(|other| other.name() == repo.name()).count() > 1;
-        let checkouts = self.works.given_to(machine).map(|repo| Checkout {
-            repo: repo.clone(),
-            name: if shared(repo) { repo.as_str().replace('/', ".") } else { repo.name().to_owned() },
-        });
-        checkouts.collect()
+        let mut checkouts: Vec<_> = self
+            .works
+            .given_to(machine)
+            .map(|repo| Checkout {
+                repo: repo.clone(),
+                name: if shared(repo) { repo.as_str().replace('/', ".") } else { repo.name().to_owned() },
+            })
+            .collect();
+        let first = self.supply.as_ref().map(|supply| supply.first().clone());
+        checkouts.sort_by_key(|checkout| Some(&checkout.repo) != first.as_ref());
+        checkouts
     }
 
     async fn may_push(

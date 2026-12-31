@@ -69,6 +69,7 @@ struct Opening<'a> {
     database: Option<&'a Database>,
     token: &'a str,
     sign_key: String,
+    repo: &'a str,
     owner: &'a str,
     app_key: &'a str,
     later_ms: Arc<AtomicU64>,
@@ -81,6 +82,7 @@ impl<'a> Opening<'a> {
             database: None,
             token: TOKEN,
             sign_key: sign_key(),
+            repo: REPO,
             owner: "",
             app_key: "",
             later_ms: Arc::default(),
@@ -91,7 +93,7 @@ impl<'a> Opening<'a> {
         let access = Access::parse(&admin_token(), &format!("mac-7={}", machine_token())).unwrap();
         let access = access.owned_by(self.owner).unwrap();
         let settings = Settings {
-            repo: REPO.to_owned(),
+            repo: self.repo.to_owned(),
             token: self.token.to_owned(),
             app_id: if self.app_key.is_empty() { String::new() } else { "app-id".to_owned() },
             app_key: self.app_key.to_owned(),

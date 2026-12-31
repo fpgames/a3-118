@@ -293,6 +293,23 @@ async fn only_the_owner_adds_and_removes_projects() {
 }
 
 #[tokio::test]
+async fn an_old_plugin_keeps_the_project_it_had() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let opening = Opening { database: Some(&database), repo: TOOL, ..Opening::new(&github) };
+    github.tool().put_pipelines(PIPELINES, &["do", "review"]);
+    let server = opening.open().await;
+    let body = json!({ "repo": REPO, "machines": [{ "machine": "mac-7" }] });
+    assert_eq!(server.admin(Method::POST, "/v1/projects", body).await.0, StatusCode::OK);
+    let request = browser().get(format!("{}/v1/work", server.url)).bearer_auth(machine_token());
+    let mut parts = std::pin::pin!(request.send().await.unwrap().bytes_stream());
+    let first = timeout(SOON, parts.next()).await.unwrap().unwrap().unwrap();
+    let hello = str::from_utf8(&first).unwrap().lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+    let hello: Value = serde_json::from_str(hello).unwrap();
+    assert_eq!(text(hello.get("repo").unwrap(), "repo"), TOOL, "后加的排前面，旧插件也不换");
+    assert_eq!(hello.get("repos").and_then(Value::as_array).unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_connected_machine_starts_on_a_project_as_soon_as_it_is_given() {
     let (github, database) = (workshop().await, Database::new().await);
     github.tool().put_pipelines(PIPELINES, &["do", "review"]);
