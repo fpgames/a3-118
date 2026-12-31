@@ -14,6 +14,7 @@ use crate::{
 
 pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
     wire::Work {
+        permission: work.permission.map(permission),
         review: work.review.then_some(true),
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
@@ -31,6 +32,27 @@ pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
         repo: repo.map(|repo| repo.to_string()),
         author: author.map(|Author { name, email }| wire::Author { name, email }),
     }
+}
+
+fn permission(mode: a3_core::Permission) -> wire::Permission {
+    match mode {
+        a3_core::Permission::Ask => wire::Permission::Ask,
+        a3_core::Permission::Auto => wire::Permission::Auto,
+        a3_core::Permission::BypassPermissions => wire::Permission::BypassPermissions,
+    }
+}
+
+fn profile(profile: a3_core::Profile) -> wire::Profile {
+    wire::Profile { permission: permission(profile.permission), model: profile.model.map(model) }
+}
+
+pub(crate) fn session(profile: wire::Profile) -> a3_core::Profile {
+    let permission = match profile.permission {
+        wire::Permission::Ask => a3_core::Permission::Ask,
+        wire::Permission::Auto => a3_core::Permission::Auto,
+        wire::Permission::BypassPermissions => a3_core::Permission::BypassPermissions,
+    };
+    a3_core::Profile { permission, model: profile.model.map(picked) }
 }
 
 pub(crate) fn model(model: Model) -> wire::Model {
@@ -66,9 +88,15 @@ pub(crate) fn picked(model: wire::Model) -> Model {
 }
 
 pub(crate) fn tuning(tuning: wire::Tuning) -> Result<Tuning, NameError> {
-    let wire::Tuning { enabled, slots, pipelines, model } = tuning;
+    let wire::Tuning { enabled, slots, pipelines, model, full_access } = tuning;
     let only = pipelines.map(|only| only.iter().map(|id| PipelineId::parse(id)).collect::<Result<_, _>>());
-    Ok(Tuning { enabled, slots, pipelines: only.transpose()?, model: model.map(picked) })
+    Ok(Tuning {
+        full_access: full_access.unwrap_or(false),
+        enabled,
+        slots,
+        pipelines: only.transpose()?,
+        model: model.map(picked),
+    })
 }
 
 pub(crate) fn drawn(view: wire::PipelineView) -> Result<Pipeline, NameError> {
@@ -98,7 +126,7 @@ pub(crate) fn proposal(proposal: Proposal) -> wire::Proposal {
 }
 
 pub(crate) fn bench(bench: Bench) -> wire::Workshop {
-    let Bench { review, commit, config, chosen, running, proposal: waiting } = bench;
+    let Bench { sessions, review, commit, config, chosen, running, proposal: waiting } = bench;
     let mut skills: Vec<wire::SkillText> = Vec::new();
     for pipeline in config.iter().flatten().flat_map(|config| &config.pipelines) {
         for step in &pipeline.steps {
@@ -119,6 +147,12 @@ pub(crate) fn bench(bench: Bench) -> wire::Workshop {
         .into_iter()
         .map(|(pipeline, orders)| wire::Running { pipeline: pipeline.to_string(), orders });
     wire::Workshop {
+        sessions: Some(wire::Sessions {
+            revision: sessions.revision,
+            development: profile(sessions.development),
+            review: profile(sessions.review),
+            by: sessions.by.map(|who| who.to_string()),
+        }),
         review: Some(wire::ReviewPolicy {
             revision: review.revision,
             enabled: review.enabled,
@@ -229,7 +263,21 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
     wire::OrderView {
-        review: order.formal().map(review_view),
+        review: order.formal().map(|r| {
+            let mut view = review_view(r);
+            if order.review_queue().is_some()
+                && let Some(permission) = order.sessions.review.override_for(true)
+            {
+                let status = if permission == a3_core::Permission::BypassPermissions {
+                    "等待获准完全访问的评审机器（插件 0.14 或更新）"
+                } else {
+                    "等待支持会话权限的评审机器（插件 0.14 或更新）"
+                };
+                status.clone_into(&mut view.status);
+                "请工厂主人核对机器授权、插件版本和接单状态".clone_into(&mut view.next);
+            }
+            view
+        }),
         number,
         key: order.key.to_string(),
         title: order.spec.title().to_owned(),
@@ -252,6 +300,8 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
 fn waiting(wait: Wait) -> wire::Wait {
     match wait {
         Wait::NoMachine => wire::Wait::NoMachine,
+        Wait::NeedsPermission => wire::Wait::NeedsPermission,
+        Wait::NeedsPlugin => wire::Wait::NeedsPlugin,
         Wait::NotTaken => wire::Wait::NotTaken,
         Wait::Paused => wire::Wait::Paused,
         Wait::Away => wire::Wait::Away,
@@ -636,7 +686,7 @@ fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Len
 pub(crate) fn machine(
     Station { machine, online, network, lent: theirs, doing }: Station,
 ) -> wire::MachineView {
-    let Tuning { enabled, slots, model: usual, .. } = machine.tuning;
+    let Tuning { enabled, slots, model: usual, full_access, .. } = machine.tuning;
     let projects: Vec<_> = theirs.into_iter().map(lent).collect();
     let (state, pipelines) = match projects.as_slice() {
         [only] => (only.project.clone(), only.pipelines.clone()),
@@ -654,7 +704,13 @@ pub(crate) fn machine(
         version: machine.version,
         seen_at_ms: machine.seen_at_ms,
         project: state,
-        tuning: wire::Tuning { enabled, slots, pipelines, model: usual.map(model) },
+        tuning: wire::Tuning {
+            full_access: Some(full_access),
+            enabled,
+            slots,
+            pipelines,
+            model: usual.map(model),
+        },
         doing: doing.collect(),
         projects,
     }

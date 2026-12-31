@@ -19,6 +19,7 @@ fn unknown_fields_are_ignored_and_missing_ones_are_refused() {
         branch: None,
         repo: None,
         author: None,
+        permission: None,
         review: None,
     };
     assert_eq!(work, expected);

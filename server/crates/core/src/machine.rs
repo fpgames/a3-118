@@ -39,6 +39,8 @@ pub struct Model {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tuning {
+    #[serde(default)]
+    pub full_access: bool,
     pub enabled: bool,
     pub slots: Option<usize>,
     pub pipelines: Option<BTreeSet<PipelineId>>,
@@ -78,6 +80,8 @@ impl Fast {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
     NoMachine,
+    NeedsPermission,
+    NeedsPlugin,
     NotTaken,
     Paused,
     Away,
@@ -118,7 +122,7 @@ impl Model {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { enabled: true, slots: None, pipelines: None, model: None }
+        Self { full_access: false, enabled: true, slots: None, pipelines: None, model: None }
     }
 }
 
@@ -159,5 +163,55 @@ impl Machine {
         };
         let (Some(major), Some(minor), Some(patch)) = (read(), read(), read()) else { return false };
         parts.next().is_none() && (major, minor, patch) >= minimum
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    Ask,
+    Auto,
+    BypassPermissions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub model: Option<Model>,
+    pub permission: Permission,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sessions {
+    pub revision: u64,
+    pub development: Profile,
+    pub review: Profile,
+    pub by: Option<crate::Person>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            development: Profile { model: None, permission: Permission::Auto },
+            review: Profile { model: None, permission: Permission::Ask },
+            by: None,
+        }
+    }
+}
+
+impl Profile {
+    pub fn override_for(&self, review: bool) -> Option<Permission> {
+        let usual = if review { Permission::Ask } else { Permission::Auto };
+        (self.permission != usual).then_some(self.permission)
+    }
+}
+
+impl Machine {
+    pub fn allows(&self, permission: Option<Permission>) -> bool {
+        let Some(mode) = permission else { return true };
+        if mode == Permission::BypassPermissions && !self.tuning.full_access {
+            return false;
+        }
+        self.plugin_at_least((0, 14, 0))
     }
 }

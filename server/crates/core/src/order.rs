@@ -297,6 +297,8 @@ pub struct MainSession {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placing {
     #[serde(default)]
+    pub sessions: Box<crate::Sessions>,
+    #[serde(default)]
     pub review: Option<crate::ReviewPolicy>,
     pub key: OrderKey,
     pub spec: Spec,
@@ -307,6 +309,8 @@ pub struct Placing {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
+    #[serde(default)]
+    pub sessions: Box<crate::Sessions>,
     #[serde(default)]
     pub review: Option<Box<crate::Review>>,
     pub id: OrderId,

@@ -240,6 +240,7 @@ pub struct Station {
 
 #[derive(Debug)]
 pub struct Bench {
+    pub sessions: a3_core::Sessions,
     pub review: a3_core::ReviewPolicy,
     pub commit: Option<String>,
     pub config: Option<Result<Config, String>>,
@@ -365,6 +366,10 @@ pub enum Local {
     },
     Recheck {
         machine: MachineId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Sessions {
+        sessions: Box<a3_core::Sessions>,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     Review {

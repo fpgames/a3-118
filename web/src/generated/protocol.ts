@@ -22,6 +22,9 @@ export type Hello = z.infer<typeof Hello>;
 export const Dropped = z.object({ run: z.string() });
 export type Dropped = z.infer<typeof Dropped>;
 
+export const Permission = z.enum(["ask", "auto", "bypassPermissions"]);
+export type Permission = z.infer<typeof Permission>;
+
 export const FileKind = z.enum(["image", "video", "model", "document", "code", "other"]);
 export type FileKind = z.infer<typeof FileKind>;
 
@@ -48,6 +51,7 @@ export const Author = z.object({ name: z.string(), email: z.string() });
 export type Author = z.infer<typeof Author>;
 
 export const Work = z.object({
+  permission: Permission.nullable().optional(),
   review: z.boolean().nullable().optional(),
   run: z.string(),
   session: z.string().nullable().optional(),
@@ -157,6 +161,7 @@ export const ProjectState = z.discriminatedUnion("kind", [
 export type ProjectState = z.infer<typeof ProjectState>;
 
 export const Tuning = z.object({
+  full_access: z.boolean().nullable().optional(),
   enabled: z.boolean(),
   slots: z.int().nonnegative().nullable().optional(),
   pipelines: z.array(z.string()).nullable().optional(),
@@ -398,7 +403,16 @@ export const PipelineView = z.object({
 });
 export type PipelineView = z.infer<typeof PipelineView>;
 
-export const Wait = z.enum(["no_machine", "not_taken", "paused", "away", "unready", "busy"]);
+export const Wait = z.enum([
+  "no_machine",
+  "needs_permission",
+  "needs_plugin",
+  "not_taken",
+  "paused",
+  "away",
+  "unready",
+  "busy",
+]);
 export type Wait = z.infer<typeof Wait>;
 
 export const Asked = z.object({
@@ -593,6 +607,7 @@ export const EffortView = z.object({ id: z.string(), name: z.string() });
 export type EffortView = z.infer<typeof EffortView>;
 
 export const ListedModel = z.object({
+  permissions: z.array(Permission).nullable().optional(),
   id: z.string(),
   name: z.string(),
   engine: Engine,
@@ -658,6 +673,17 @@ export type Chosen = z.infer<typeof Chosen>;
 export const SkillText = z.object({ name: z.string(), text: z.string() });
 export type SkillText = z.infer<typeof SkillText>;
 
+export const Profile = z.object({ permission: Permission, model: Model.nullable().optional() });
+export type Profile = z.infer<typeof Profile>;
+
+export const Sessions = z.object({
+  revision: z.int().nonnegative(),
+  development: Profile,
+  review: Profile,
+  by: z.string().nullable().optional(),
+});
+export type Sessions = z.infer<typeof Sessions>;
+
 export const ReviewPolicy = z.object({
   revision: z.int().nonnegative(),
   skill: z.string().nullable().optional(),
@@ -679,6 +705,7 @@ export const Proposal = z.object({
 export type Proposal = z.infer<typeof Proposal>;
 
 export const Workshop = z.object({
+  sessions: Sessions.nullable().optional(),
   review: ReviewPolicy.nullable().optional(),
   commit: z.string().nullable().optional(),
   problem: z.string().nullable().optional(),

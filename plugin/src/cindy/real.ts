@@ -1,5 +1,12 @@
 import { z } from "zod";
-import type { Engine, Fast, Favorite, Model, PromptKind } from "../generated/protocol.ts";
+import {
+  Permission,
+  type Engine,
+  type Fast,
+  type Favorite,
+  type Model,
+  type PromptKind,
+} from "../generated/protocol.ts";
 import {
   CindyError,
   type Cindy,
@@ -19,6 +26,7 @@ export interface RawCindy {
   readonly fs: Call;
   readonly network: { readonly read: Call; readonly close: Call };
   readonly tasks: {
+    readonly capabilities?: () => unknown;
     readonly create: Call;
     readonly get: Call;
     readonly send: Call;
@@ -196,6 +204,14 @@ const KINDS: Readonly<Record<Engine, string>> = { claude_code: "cc", codex: "cod
 
 export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
   const book = notebook(raw, sameOrigin);
+  const canChoosePermission = async (): Promise<boolean> => {
+    const supported = z.object({ createPermissionMode: z.literal(true) });
+    try {
+      return supported.safeParse(await raw.tasks.capabilities?.()).success;
+    } catch {
+      return false;
+    }
+  };
   return {
     server: async () => {
       const response = await sameOrigin("/connections");
@@ -252,7 +268,11 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     },
     models: async (device) => {
       const query = device === undefined ? "" : `?agent_device_id=${encodeURIComponent(device)}`;
-      return listing(await inTime(look(sameOrigin, `/agent-models${query}`)));
+      const [catalog, canChoose] = await Promise.all([
+        inTime(look(sameOrigin, `/agent-models${query}`)),
+        inTime(canChoosePermission()),
+      ]);
+      return listing(catalog, canChoose === true);
     },
     preferences: async () => preferences(await inTime(look(sameOrigin, "/model-preferences"))),
     hasProject: async (project) => {
@@ -282,6 +302,12 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     },
     createSession: async (requestKey, title, model, place) => {
       const route = model === undefined ? {} : { route: routeOf(model) };
+      const canChoose = await canChoosePermission();
+      if (place?.permission && !canChoose) {
+        throw new CindyError("TOO_OLD", "这台电脑的 Cindy 不能选择会话权限，请先更新 Cindy", false);
+      }
+      const permissionMode = place?.permission ?? (place?.review === true ? "ask" : "auto");
+      const access = canChoose ? { permissionMode } : {};
       if (place) {
         const target = { kind: "project", id: place.project };
         const apart = { useWorktree: true, baseRef: `origin/${place.branch}` };
@@ -289,7 +315,7 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
           requestKey,
           title,
           text: GREETING,
-          permissionMode: place.review === true ? "ask" : "auto",
+          ...access,
         };
         const request = { target, ...greeting, ...apart, ...route };
         const { taskId, worktreeBaseStaleReason } = await ask(
@@ -304,7 +330,7 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
         const task = await ask(raw.tasks.get, { taskId }, Task, "找会话");
         return { id: task.taskId, revision: task.revision };
       }
-      const request = { requestKey, title, isolatedWorkspace: true, permissionMode: "auto", ...route };
+      const request = { requestKey, title, isolatedWorkspace: true, ...access, ...route };
       const task = await ask(raw.tasks.create, request, Task, "开会话");
       return { id: task.taskId, revision: task.revision };
     },
@@ -456,7 +482,7 @@ function inTime(looking: Promise<unknown>): Promise<unknown> {
   return Promise.race([looking, late]);
 }
 
-function listing(answer: unknown): Listing {
+function listing(answer: unknown, canChoose: boolean): Listing {
   const read = Models.safeParse(answer);
   if (!read.success) {
     const trouble = Trouble.safeParse(answer);
@@ -480,6 +506,7 @@ function listing(answer: unknown): Listing {
         name,
         engine,
         engineName: harnessName ?? undefined,
+        ...(canChoose && engine === "acp" ? {} : { permissions: canChoose ? Permission.options : [] }),
         provider: providerId,
         providerName,
         about: description ?? "",

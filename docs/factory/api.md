@@ -33,10 +33,14 @@
 | 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
 | 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
 | 项目管理员设置正式 PR 评审和自动合并授权 | `PUT /v1/workshop/review` |
+| 项目管理员查看分配给本项目的机器提供的模型，去掉收藏和最近使用记录 | `GET /v1/workshop/machines/{machine}/models` |
+| 项目管理员保存两类会话的设置 | `PUT /v1/workshop/sessions` |
 | 给一步选模型 | `PUT /v1/workshop/models` |
 | 存一条流水线、删一条，都是开一个 PR | `POST /v1/workshop/pipelines`、`DELETE /v1/workshop/pipelines/{id}` |
 | 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |
 | 仓库里有哪些 Skill、看一个的全文 | `GET /v1/workshop/skills`、`GET /v1/workshop/skills/{name}` |
+
+用 `GET /v1/workshop` 的 `sessions` 读取会话配置。保存时带原 `revision`、`development` 和 `review`，两组各有 `model`（含思考强度，可为空）和 `permission`（`ask`、`auto`、`bypassPermissions`）。Server 记录操作者并拒绝旧版本。模型清单的 `permissions` 表示接单插件可以为该模型请求的权限。空数组表示主机不支持自选，省略表示没有具体清单。新订单保留此时的配置。只有工厂主人能在机器设置中打开 `full_access`，默认关闭。详见[项目的会话设置](machines.md#项目的会话设置)。
 
 项目管理员先从 `GET /v1/workshop` 读取 `review`，保存时带上看到的 `revision`、`enabled`、`skill` 和 `auto_merge`。操作者由 Server 认定。设置已被别人改过时返回冲突，刷新后再保存。订单转正后看 `review` 中的状态、检查、下一步、版本和报告。评审任务带 `review: true`，只接受绑定的新会话交回 `answered`。详见[正式 PR 评审](review.md)。
 

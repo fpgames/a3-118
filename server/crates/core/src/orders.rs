@@ -81,12 +81,14 @@ impl Orders {
     }
 
     pub fn opened(&mut self, key: &OrderKey, id: OrderId, now_ms: u64) -> Change {
-        let Some(Placing { key, spec, by, pipeline, commit, review }) = self.placing.remove(key) else {
+        let Some(Placing { key, spec, by, pipeline, commit, review, sessions }) = self.placing.remove(key)
+        else {
             return ignored();
         };
         self.placed.insert(key.clone());
         self.tell(id, now_ms, NewsKind::Placed { by: by.clone() });
         let order = Order {
+            sessions,
             review: review.map(crate::Review::new).map(Box::new),
             id,
             key,
@@ -756,6 +758,7 @@ fn rebuild(found: Found) -> Order {
     };
     let described = attempts.iter().any(|attempt| attempt.by.is_none() && attempt.verdict == Verdict::Passed);
     Order {
+        sessions: Box::default(),
         review: None,
         id,
         key,

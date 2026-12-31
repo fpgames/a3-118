@@ -1505,20 +1505,93 @@ fn after_acceptance() -> Shop {
 }
 
 #[test]
+fn session_profiles_are_bound_to_the_order_and_checked_on_every_dispatch() {
+    use a3_core::{Permission, Profile, Sessions, Wait};
+    let mut shop = Shop::empty();
+    let developer = Model { effort: "low".into(), ..model() };
+    let reader = Model { effort: "high".into(), ..model() };
+    let profiles = Sessions {
+        revision: 0,
+        development: Profile { permission: Permission::Ask, model: Some(developer.clone()) },
+        review: Profile { permission: Permission::BypassPermissions, model: Some(reader.clone()) },
+        by: Some(someone()),
+    };
+    shop.does(Event::SessionsChanged { sessions: Box::new(profiles) });
+    shop.does(Event::ReviewChanged {
+        policy: a3_core::ReviewPolicy {
+            enabled: true,
+            skill: Some(step("review")),
+            by: Some(someone()),
+            ..Default::default()
+        },
+    });
+    shop.does(placed(1, "灯", "accept"));
+    shop.does(Event::SessionsChanged {
+        sessions: Box::new(Sessions { revision: 1, by: Some(someone()), ..Default::default() }),
+    });
+    shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+    shop.does(pull_opened(12));
+    let connected = |version: &str| Event::Connected { machine: mac(), version: Some(version.into()) };
+    shop.does(connected("0.13.0"));
+    assert_eq!(shop.factory.wait(shop.order()), Some(Wait::NeedsPlugin));
+    assert!(shop.sent.is_empty());
+    shop.does(connected("0.14.0"));
+    assert_eq!(shop.sent[0].model.as_ref(), Some(&developer));
+    assert_eq!(shop.sent[0].permission, Some(Permission::Ask));
+    accept_code(&mut shop, 1);
+    shop.does(seen(&shop, "first", false));
+    assert_eq!(shop.sent.len(), 1);
+    shop.does(Event::Tuned { machine: mac(), tuning: Tuning { full_access: true, ..Tuning::default() } });
+    assert_eq!(shop.sent.len(), 2);
+    let work = &shop.sent[1];
+    assert!(work.review && work.session.is_none() && !work.delivers);
+    assert_eq!(work.permission, Some(Permission::BypassPermissions));
+    assert_eq!(work.model.as_ref(), Some(&reader));
+    shop.does(Event::Tuned { machine: mac(), tuning: Tuning::default() });
+    shop.does(connected("0.14.0"));
+    assert_eq!(shop.sent.len(), 2);
+}
+
+#[test]
+fn full_access_needs_an_opted_in_machine_and_a_supported_plugin() {
+    use a3_core::{Permission, Profile, Sessions, Wait};
+    let mut shop = Shop::empty();
+    shop.does(Event::SessionsChanged {
+        sessions: Box::new(Sessions {
+            development: Profile { permission: Permission::BypassPermissions, model: None },
+            by: Some(someone()),
+            ..Default::default()
+        }),
+    });
+    shop.does(placed(1, "灯", "one"));
+    shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+    shop.does(pull_opened(12));
+    assert_eq!(shop.factory.wait(shop.order()), Some(Wait::NeedsPermission));
+    shop.does(Event::Tuned { machine: mac(), tuning: Tuning { full_access: true, ..Tuning::default() } });
+    for version in ["0.13.9", "0.14.0-alpha", "0.14.0.extra", "0.+14.0", "wrong"] {
+        shop.does(Event::Connected { machine: mac(), version: Some(version.into()) });
+        assert!(shop.sent.is_empty());
+    }
+    shop.does(Event::Connected { machine: mac(), version: Some("0.14.0".into()) });
+    assert_eq!(shop.sent.len(), 1);
+    assert_eq!(shop.sent[0].permission, Some(Permission::BypassPermissions));
+}
+
+#[test]
 fn formal_review_checks_plugin_versions_on_dispatch_and_reconnect() {
     let mut shop = after_acceptance();
     let connected = |version: &str| Event::Connected { machine: mac(), version: Some(version.into()) };
     shop.does(connected("0.12.6"));
     shop.does(seen(&shop, "first", false));
     assert_eq!(shop.sent.len(), 1);
-    assert!(!shop.sent[0].review);
+    assert!(!shop.sent[0].review && shop.sent[0].permission.is_none());
     for version in ["0.13.0-alpha", "0.13.0.extra", "0.14", "0.+13.0", "wrong"] {
         shop.does(connected(version));
         assert_eq!(shop.sent.len(), 1, "{version}");
     }
     shop.does(connected("0.13.0"));
     assert_eq!(shop.sent.len(), 2);
-    assert!(shop.sent[1].review);
+    assert!(shop.sent[1].review && shop.sent[1].permission.is_none());
     shop.does(connected("0.12.6"));
     assert_eq!(shop.sent.len(), 2);
     shop.does(connected("0.14.0"));
