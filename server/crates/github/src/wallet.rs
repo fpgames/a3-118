@@ -89,9 +89,10 @@ impl Wallet {
     pub async fn recall(&self, kept: impl IntoIterator<Item = (Person, String)>) {
         let mut known = self.known.lock().await;
         for (person, sealed) in kept {
-            match self.open(&person, &sealed) {
-                Some(pass) => drop(known.insert(place(&person), pass)),
-                None => warn!(%person, "存着的登录凭据打不开，要重新登录一次"),
+            if let Some(pass) = self.open(&person, &sealed) {
+                known.insert(place(&person), pass);
+            } else {
+                warn!(%person, "存着的登录凭据打不开，要重新登录一次");
             }
         }
     }

@@ -13,7 +13,7 @@ use super::*;
 static KEY: LazyLock<String> = LazyLock::new(|| {
     let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
     let der = BASE64_STANDARD.encode(pair.as_der().unwrap().as_ref());
-    BASE64_STANDARD.encode(format!("-----BEGIN PRIVATE KEY-----\n{der}\n-----END PRIVATE KEY-----\n"))
+    BASE64_STANDARD.encode(format!("-----开头-----\n{der}\n-----结尾-----\n"))
 });
 
 async fn with_app(github: &GitHub, database: &Database) -> Server {
@@ -51,7 +51,7 @@ async fn an_order_is_shown_as_whoever_placed_it_and_judged_it() {
     let (_, writer) = server.enter(&github, "writer").await;
     let (_, boss) = server.enter(&github, "boss").await;
     let number = server.places(&writer, "poster").await;
-    server.until(number, "等人看", |order| matches!(order.state, OrderState::Asking { .. })).await;
+    server.until(number, "等人看", |order| matches!(order.state, OrderState::Asking)).await;
     assert_eq!(author(&github.issues(), number), "writer");
     assert_eq!(author(&github.pulls(), number + 1), "writer");
     let seen = machine.seen();

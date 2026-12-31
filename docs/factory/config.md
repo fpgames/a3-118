@@ -44,31 +44,44 @@
 |---|---|---|
 | `A3_GITHUB_REPO` | 第一个工作仓库，写成 `主人/仓库` | 必填 |
 | `A3_OWNER` | 工厂主人的 GitHub 用户名，多个用逗号隔开 | 第一个工作仓库的管理员 |
-| `A3_GITHUB_TOKEN` | Server 用的 PAT | 必填 |
+| `A3_GITHUB_APP_ID` `A3_GITHUB_APP_KEY` | GitHub App 的 Client ID，和私钥文件整个转成一行 base64 | 用下面的 PAT |
+| `A3_GITHUB_TOKEN` | 不用 App 时填 PAT | 两样必填一样 |
 | `A3_GITHUB_SIGN_KEY` | 签名用的钥匙，自己随机生成，至少 32 个字符。Server 靠它认出哪些是自己写的 | 必填 |
 | `A3_GITHUB_API` | GitHub 接口的地址，用企业版才要改 | `https://api.github.com` |
 | `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
 
-PAT 用 GitHub 的 fine-grained PAT，勾选要用工厂的仓库，给 Issues、Pull requests、Contents 的读写权限。只有 Server 用它，机器上不放。
+**建议用 GitHub App。** 在 GitHub 的 Settings → Developer settings 里建一个，给 Issues、Pull requests、Contents 读写权限，生成一把私钥，回调地址见[登录](#登录)。要给别的账号或组织的项目用，把它设成公开的，别人装了也没用，工厂只碰主人加进来的项目。再把它装到要用的账号上，勾选项目。
+
+| | GitHub App | PAT |
+|---|---|---|
+| 能用哪些项目 | 装到的账号里勾选的，个人和组织都行 | 一个账号或组织里勾选的 |
+| 干活用的钥匙 | 用时现要，一小时过期，一把只管一个项目 | 一直是同一把 |
+| Issue 和 PR 显示是谁开的 | 下单的人 | PAT 的主人 |
+
+用 PAT 就建 fine-grained PAT，勾选要用工厂的仓库，给同样三项读写权限。两样都只有 Server 用，机器上不放。
 
 - Server 的密钥只在主机的 `.env` 里，不进镜像、仓库和日志，界面和插件都看不到。
-- **签名的钥匙要备份好，不要换。** 换了以后，Server 认不出以前的订单。
+- **签名的钥匙要备份好，不要换。** 换了以后，Server 认不出以前的订单，存着的登录凭据也打不开。
 - Server 启动时先看写全了没有，缺哪一项就写明。都没写就不能下单，其他的照常。
 - 机器名要带数字或连字符，比如 `mac-7`。写进 GitHub 的内容里有机器名会被拦下，叫 `mac` 的话，正常的内容也会被拦。
-- **主线要开保护，只能通过 PR 合入。** GitHub 的权限只能限到仓库，限不到分支。主线没有保护，这个 PAT 也能直接改它。
-- 快到期时提醒管理员换新的。
+- **主线要开保护，只能通过 PR 合入。** GitHub 的权限只能限到仓库，限不到分支。主线没有保护，工厂的钥匙也能直接改它。
+- 用 PAT 时，快到期提醒管理员换新的。
 - 移除过的项目不会因为重启又回来。它的订单还在 GitHub 上，再加进来能接着看。
 
 ## 登录
 
-用 GitHub 账号登录。工厂只问 GitHub 你是谁，再用自己的 PAT 查你在工作仓库里的权限：能写入的才进得来，仓库管理员另外能管机器。工厂里没有成员名单，加人减人都在 GitHub 上做，最多 5 分钟生效，已经开着的网页也会断开。
+用 GitHub 账号登录。工厂只问 GitHub 你是谁，再查你在每个项目里的权限：能写入的才看得到这个项目。工厂里没有成员名单，加人减人都在 GitHub 上做，最多 5 分钟生效，已经开着的网页也会断开。
 
-在 GitHub 上建一个 OAuth App，回调地址写 `https://工厂的域名/login/callback`，不用勾任何权限，再填进 `.env`：
+用了 GitHub App 就用它登录，回调地址写 `https://工厂的域名/login/callback`，再生成一个 client secret。没用 App 就建一个 OAuth App，回调地址一样，不用勾任何权限。填进 `.env`：
 
 | 环境变量 | 意思 | 不写时 |
 |---|---|---|
 | `A3_ADDRESS` | 工厂的网址，比如 `https://a3-118.example.com` | 不能登录 |
-| `A3_LOGIN_ID` `A3_LOGIN_SECRET` | OAuth App 的编号和密钥 | 不能登录 |
+| `A3_LOGIN_ID` `A3_LOGIN_SECRET` | App 的 Client ID 和 client secret | 不能登录 |
+
+**用 App 登录的人，做的事算在他头上。** 下单开的 Issue 和 PR、提的意见、满意和退回，GitHub 上都显示成他，旁边注明经由哪个 App。代码提交的作者也是他。每一步的自动结果和执行记录显示成工厂。
+
+登录凭据加密后存在数据库里，8 小时过期，工厂自己续，半年没用过才要重新登录。续不上，或者 GitHub 不让以他的名义写时，用工厂的名义写，Issue 里照样写着由谁下单。
 
 ## 数据库
 

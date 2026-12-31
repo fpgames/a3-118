@@ -18,7 +18,7 @@ use tokio::{sync::Mutex, time::Instant};
 
 use crate::{ConfigError, GitHubError, api::Api};
 
-const KEPT: Duration = Duration::from_secs(50 * 60);
+const KEPT: Duration = Duration::from_mins(50);
 const EARLIER_S: u64 = 60;
 const LASTS_S: u64 = 8 * 60;
 
@@ -147,7 +147,7 @@ mod tests {
     fn a_badge_is_signed_by_the_key_and_lasts_a_few_minutes() {
         let pair = KeyPair::generate(KeySize::Rsa2048).unwrap();
         let der = BASE64_STANDARD.encode(pair.as_der().unwrap().as_ref());
-        let pem = format!("-----BEGIN PRIVATE KEY-----\n{der}\n-----END PRIVATE KEY-----\n");
+        let pem = format!("-----开头-----\n{der}\n-----结尾-----\n");
         let base = "https://api.github.com".to_owned();
         let ring = Keyring::app("Iv1".to_owned(), &BASE64_STANDARD.encode(pem), base.clone()).unwrap();
         assert_eq!(format!("{ring:?}"), "***");
@@ -161,7 +161,7 @@ mod tests {
         let claims: Value = serde_json::from_slice(&claims).unwrap();
         let at = |name: &str| claims.get(name).and_then(Value::as_u64).unwrap();
         assert!(at("exp") - at("iat") <= 600, "GitHub 只收十分钟以内的");
-        for bad in ["", "not base64!", &BASE64_STANDARD.encode("-----BEGIN PRIVATE KEY-----\nAAAA\n")] {
+        for bad in ["", "not base64!", &BASE64_STANDARD.encode("-----开头-----\nAAAA\n")] {
             assert!(Keyring::app("Iv1".to_owned(), bad, base.clone()).is_err());
         }
     }
