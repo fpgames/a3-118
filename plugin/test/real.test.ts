@@ -375,3 +375,23 @@ test("请 Cindy 把文件直接存进会话的文件夹", async () => {
   const saveTo = { token: "t-1", filename: "灯.png" };
   expect(asked[0]).toMatchObject({ callId: "c-1", as: "file", saveTo });
 });
+
+test("归档时先归档还开着的协同会话，它们占着同一个工作目录", async () => {
+  const done: unknown[] = [];
+  let team: unknown[] = [];
+  const getTeam = () => Promise.resolve({ ok: true, workers: team });
+  const archive = (request: unknown) => {
+    done.push(request);
+    return Promise.resolve({});
+  };
+  const call = (_server: string, tool: string, request: unknown) => {
+    done.push([tool, request]);
+    return Promise.resolve({ content: [{ type: "text", text: JSON.stringify({ ok: true }) }] });
+  };
+  const cindy = realCindy({ ...raw({ getTeam, archive }), host: { call } }, unused);
+  await cindy.archive("s-1");
+  expect(done).toEqual([{ taskId: "s-1" }]);
+  team = [{ session_id: "w-1", agent_kind: "codex", model: "m", status: "idle" }];
+  await cindy.archive("s-2");
+  expect(done.slice(1)).toEqual([["archive_sessions", { session_ids: ["w-1"] }], { taskId: "s-2" }]);
+});

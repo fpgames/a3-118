@@ -343,6 +343,10 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     archive: async (session) => {
       const { archive } = raw.tasks;
       if (!archive) throw new CindyError("TOO_OLD", "这个版本的 Cindy 不能归档会话，更新后才清得掉", false);
+      const { workers } = await ask(raw.tasks.getTeam, { taskId: session }, Team, "看协同");
+      const team = workers.map((worker) => worker.session_id);
+      if (team.length > 0)
+        await helper(raw, "archive_sessions", { session_ids: team }, z.unknown(), "归档协同会话");
       await ask(archive, { taskId: session }, z.unknown(), "归档会话");
     },
     readMessage: async (session, message) => {
