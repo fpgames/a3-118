@@ -34,7 +34,7 @@
 
 需要 Cindy 0.1.214 或更新。怎么装、怎么更新见[机器](../docs/factory/machines.md#怎么接上)。工厂的地址只能是带 HTTPS 的域名。
 
-改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后[自动检查](../.github/workflows/check.yml)会打成 `.cindy`，发到 GitHub Release，版本号没变就不发。
+改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后，一台常开的电脑定时运行 `node tools/release/publish.ts`，把主线检查里打好的插件发到 GitHub Release，版本号没变就不发。
 
 试还没合并的改动：`npm ci && npm run build`，让 Cindy 安装 `plugin/dist` 这个目录。
 
