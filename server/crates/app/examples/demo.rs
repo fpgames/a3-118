@@ -429,6 +429,7 @@ async fn main() {
         web: github.url.clone(),
         machines: access.machines().map(ToString::to_string).collect(),
         secrets: access.secrets().map(ToOwned::to_owned).collect(),
+        lfs_hosts: Vec::new(),
     })
     .unwrap();
     let login =

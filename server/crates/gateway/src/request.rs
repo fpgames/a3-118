@@ -169,6 +169,7 @@ pub struct Summary {
 pub struct Errand {
     pub repo: RepoId,
     pub order: OrderId,
+    pub person: Person,
     pub author: Option<Author>,
 }
 

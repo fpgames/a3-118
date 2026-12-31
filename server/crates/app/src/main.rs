@@ -250,11 +250,18 @@ struct GitHub {
         default_value = "https://github.com"
     )]
     web: String,
+    #[arg(
+        long = "lfs-hosts",
+        env = "A3_LFS_HOSTS",
+        default_value = "",
+        help = "信得过哪些项目自己的大文件存储，写域名，多个用逗号隔开。拉和推大文件时会把授权带过去"
+    )]
+    lfs_hosts: String,
 }
 
 impl GitHub {
     fn config(self, access: &Access, secrets: [String; 2]) -> Result<Option<GitHubConfig>, Failure> {
-        let Self { repo, token, app_id, app_key, sign_key, api, web } = self;
+        let Self { repo, token, app_id, app_key, sign_key, api, web, lfs_hosts } = self;
         if [&repo, &token, &app_key, &sign_key].iter().all(|setting| setting.is_empty()) {
             return Ok(None);
         }
@@ -270,6 +277,12 @@ impl GitHub {
             web,
             machines,
             secrets,
+            lfs_hosts: lfs_hosts
+                .split(',')
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(Into::into)
+                .collect(),
         })?))
     }
 }

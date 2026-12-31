@@ -5,9 +5,12 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use a3_core::{OrderId, RepoId};
-use a3_gateway::{CodeCall, CodeSource, Errand, Trouble};
-use a3_github::{Author, CodeError, Config, Depot, GitHubError, Heading, Mirror, Screen, Wallet, Workspace};
+use a3_core::{Code, OrderId, RepoId};
+use a3_gateway::{CodeCall, CodeSource, Errand, Package, Trouble};
+use a3_github::{
+    Author, CodeError, Config, Depot, GitHubError, Heading, Mirror, Screen, Store, Wallet, Warehouse,
+    Workspace,
+};
 use axum::{body::Body, http::header::CONTENT_TYPE, response::Response};
 use tracing::warn;
 
@@ -53,19 +56,28 @@ impl Supply {
         depots.entry(repo.clone()).or_insert_with(made).clone()
     }
 
-    pub(crate) fn source(&self) -> CodeSource {
-        let (pushing, paging, fetching) = (self.clone(), self.clone(), self.clone());
+    pub(crate) fn source(&self, wallet: Option<Wallet>) -> CodeSource {
+        let (pushing, paging, fetching, lending) = (self.clone(), self.clone(), self.clone(), self.clone());
+        let theirs = wallet.clone();
         CodeSource {
             page: Arc::new(move |repo| paging.depot(repo).page().to_owned()),
-            take: Arc::new(move |Errand { repo, order, author }, bundle| {
-                let depot = pushing.depot(&repo);
-                let author = author.map(|a3_gateway::Author { name, email }| Author { name, email });
+            take: Arc::new(move |package, bundle| {
+                let depot = pushing.depot(&package.errand.repo);
+                let warehouse =
+                    Warehouse::new(&pushing.config.at(package.errand.repo.clone()), wallet.clone());
                 Box::pin(async move {
-                    depot
-                        .push(order, author.as_ref(), &bundle)
+                    let order = package.errand.order;
+                    let warehouse = warehouse.map_err(|problem| lost(&problem))?;
+                    take(&depot, &warehouse, package, &bundle)
                         .await
                         .map_err(|problem| trouble(order, problem))
                 })
+            }),
+            lend: Arc::new(move |repo, errand, wanted| {
+                let warehouse = Warehouse::new(&lending.config.at(repo), theirs.clone());
+                Box::pin(
+                    async move { lend(&warehouse.map_err(|problem| lost(&problem))?, errand, &wanted).await },
+                )
             }),
             fetch: Arc::new(move |repo, call| {
                 let mirror = fetching.mirror(&repo);
@@ -75,12 +87,36 @@ impl Supply {
     }
 }
 
-fn trouble(order: OrderId, problem: CodeError) -> Trouble {
-    warn!(%order, "代码没推上去。{problem}");
+async fn take(
+    depot: &Depot,
+    warehouse: &Warehouse,
+    Package { errand, run, session }: Package,
+    bundle: &[u8],
+) -> Result<Code, CodeError> {
+    let author = errand.author.map(|a3_gateway::Author { name, email }| Author { name, email });
+    let (run, session, person) = (run.to_string(), session.to_string(), Some(&errand.person));
+    let store = Store { warehouse, person, run: &run, session: &session };
+    depot.push(errand.order, author.as_ref(), bundle, Some(store)).await
+}
+
+async fn lend(warehouse: &Warehouse, errand: Option<Errand>, wanted: &[u8]) -> Result<String, Trouble> {
+    let uploader = errand.map(|errand| errand.person);
+    warehouse.lend(uploader.as_ref(), wanted).await.map_err(|problem| {
+        warn!("大文件没借到。{problem}");
+        told(problem)
+    })
+}
+
+fn told(problem: CodeError) -> Trouble {
     match problem {
         CodeError::Refused(reason) => Trouble::BadCode(reason),
         CodeError::Down(_) | CodeError::Broken(_) => Trouble::GitHub(problem.to_string()),
     }
+}
+
+fn trouble(order: OrderId, problem: CodeError) -> Trouble {
+    warn!(%order, "代码没推上去。{problem}");
+    told(problem)
 }
 
 fn lost(problem: &GitHubError) -> Trouble {

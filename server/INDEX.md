@@ -12,7 +12,7 @@
 |---|---|
 | `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
-| `crates/github` | `workspace.rs`，读写工作仓库。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写 |
+| `crates/github` | `workspace.rs`，读写工作仓库。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`warehouse.rs`，替机器和 Git LFS 的存储打交道。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |
 | `crates/protocol` | `lib.rs`，和插件往来的全部类型。改完运行 `npm run types` |
 | `crates/gateway` | `transport.rs`，通讯接口和默认的 HTTP + SSE 实现。 `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码和推代码的入口。`login.rs`，认出登录的人 |

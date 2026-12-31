@@ -9,7 +9,7 @@ mod routes;
 mod transport;
 
 pub use access::{Access, AccessError, Keys, Secret, fingerprint};
-pub use code::{CodeCall, CodeSource};
+pub use code::{CodeCall, CodeSource, Package};
 pub use login::Surroundings;
 pub use request::{
     Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand, Following, HandedIn, InputLink, Lent,
