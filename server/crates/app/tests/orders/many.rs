@@ -291,3 +291,23 @@ async fn only_the_owner_adds_and_removes_projects() {
     let server = Opening { database: Some(&database), ..Opening::new(&github) }.open().await;
     assert_eq!(server.client().orders().await.unwrap(), []);
 }
+
+#[tokio::test]
+async fn a_connected_machine_starts_on_a_project_as_soon_as_it_is_given() {
+    let (github, database) = (workshop().await, Database::new().await);
+    github.tool().put_pipelines(PIPELINES, &["do", "review"]);
+    let server = Server::with(&github, &database).await;
+    let _machine = server.machine();
+    let first = server.place("one").await;
+    server.ready(first).await;
+    assert_eq!(server.admin(Method::POST, "/v1/projects", json!({ "repo": TOOL })).await.0, StatusCode::OK);
+    let placed = async {
+        while server.on(TOOL).place(&lamp(&key(), "one")).await.is_err() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, placed).await.unwrap();
+    let given = json!({ "machines": [{ "machine": "mac-7", "pipelines": ["one"] }] });
+    assert_eq!(server.admin(Method::PUT, &at(TOOL, "machines"), given).await.0, StatusCode::OK);
+    server.finishes(TOOL, 1).await;
+}
