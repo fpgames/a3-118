@@ -369,7 +369,7 @@ impl Engine {
             Arrange::Rekey { machine, reply } => answer(reply, self.rekey(machine).await),
             Arrange::Admit { machine, key, reply } => answer(reply, self.admit(machine, key).await),
             Arrange::Tune { machine, tuning, at, reply } => {
-                info!(%machine, enabled = tuning.enabled, slots = tuning.slots, "改机器的设置");
+                info!(%machine, enabled = tuning.enabled, slots = ?tuning.slots, "改机器的设置");
                 answer(reply, self.tune(machine, tuning, at).await);
             }
             Arrange::Add { repo, given, reply } => answer(reply, self.add(repo, given).await),

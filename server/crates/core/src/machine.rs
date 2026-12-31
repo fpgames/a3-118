@@ -2,9 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Check, MachineId, PipelineId, RunId, SLOTS};
+use crate::{Check, MachineId, PipelineId, RunId};
 
-const MOST_SLOTS: usize = 20;
 const PART_LIMIT: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -41,7 +40,7 @@ pub struct Model {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tuning {
     pub enabled: bool,
-    pub slots: usize,
+    pub slots: Option<usize>,
     pub pipelines: Option<BTreeSet<PipelineId>>,
     pub model: Option<Model>,
 }
@@ -119,13 +118,17 @@ impl Model {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { enabled: true, slots: SLOTS, pipelines: None, model: None }
+        Self { enabled: true, slots: None, pipelines: None, model: None }
     }
 }
 
 impl Tuning {
+    pub fn has_room(&self, taken: usize) -> bool {
+        self.slots.is_none_or(|slots| taken < slots)
+    }
+
     pub fn is_sound(&self) -> bool {
-        (1..=MOST_SLOTS).contains(&self.slots)
+        self.slots != Some(0)
             && self.pipelines.as_ref().is_none_or(|only| !only.is_empty())
             && self.model.as_ref().is_none_or(Model::is_sound)
     }

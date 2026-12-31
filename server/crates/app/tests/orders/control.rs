@@ -128,7 +128,9 @@ async fn a_machine_is_added_tuned_paused_and_removed_without_touching_the_server
     server.waiting(second, "not_taken").await;
     drop(win);
     server.online("win-1", false).await;
-    server.tune("win-1", json!({ "enabled": true, "slots": 5 })).await;
+    server.tune("win-1", json!({ "enabled": true })).await;
+    assert_eq!(server.station("win-1").await.pointer("/tuning/slots"), None, "不写就是不限");
+    server.tune("win-1", json!({ "enabled": true, "slots": 50 })).await;
     server.waiting(second, "away").await;
     for bad in
         [json!({ "enabled": true, "slots": 0 }), json!({ "enabled": true, "slots": 1, "pipelines": [] })]
@@ -138,7 +140,7 @@ async fn a_machine_is_added_tuned_paused_and_removed_without_touching_the_server
     drop(server);
 
     let server = Server::with(&github, &database).await;
-    assert_eq!(server.station("win-1").await.pointer("/tuning/slots"), Some(&json!(5)));
+    assert_eq!(server.station("win-1").await.pointer("/tuning/slots"), Some(&json!(50)));
     let win = Machine::diligent(&server.url, &code);
     server.ready(first).await;
     server.ready(second).await;
@@ -700,4 +702,24 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     assert_eq!(knock(&made("c")).await.0, StatusCode::UNAUTHORIZED);
     server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
     assert_eq!(knock(&made("b")).await.0, StatusCode::UNAUTHORIZED, "移除的机器不会自己冒出来");
+}
+
+#[tokio::test]
+async fn a_hundred_orders_at_once_all_start_and_finish() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let keys: Vec<_> = (0..100).map(|_| key()).collect();
+    let mut numbers = Vec::new();
+    for key in &keys {
+        numbers.push(server.client().place(&lamp(key, "one")).await.unwrap().number);
+    }
+    let holding = server.acting(|_| Vec::new());
+    for number in &numbers {
+        server.until(*number, "马上开工", |order| matches!(order.state, OrderState::Working { .. })).await;
+    }
+    drop(holding);
+    let _machine = server.machine();
+    for number in &numbers {
+        server.ready(*number).await;
+    }
 }
