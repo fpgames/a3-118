@@ -35,3 +35,9 @@
 | `pages` | 看板、订单详情、下单、机器、流水线、选模型和登录。只显示 Server 给的，不自己算规矩 |
 
 插件和 Server 可能不是同一版。连上时先互报版本，Server 至少认得上一版的插件，更老的提示更新。
+
+## 换通讯方式
+
+Server 在 `app/src/serve.rs` 里把默认的 `Http` 交给 `serve_with`。新实现遵守 `gateway/src/transport.rs` 的 `Transport` 接口，负责认证、检查输入、把请求交进同一个队列、返回结果和响应停机信号。调度和持久化仍由主循环负责。内存通道用例见 `server/crates/app/tests/transport.rs`。
+
+机器插件在 `plugin/src/main.ts` 选择实现，业务只依赖 `src/link/link.ts` 的 `Link`。替换时保留首次连接和重连时的未完成执行清单，按执行编号恢复，旧连接失效后停止发送。两端分别换好实现后重新构建。浏览器和命令行仍使用 HTTP 接口，替换机器通道时要保留它们用的路由。

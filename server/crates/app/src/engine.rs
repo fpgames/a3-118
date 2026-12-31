@@ -37,6 +37,7 @@ struct Line {
     number: u64,
     calls: mpsc::Sender<Call>,
     watcher: AbortHandle,
+    _live: oneshot::Sender<()>,
 }
 
 struct Checked {
@@ -950,6 +951,7 @@ impl Engine {
         }
         let repos = self.checkouts(&machine);
         let (calls, coming) = mpsc::channel(LINE_DEPTH);
+        let (live, expired) = oneshot::channel();
         self.opened += 1;
         let number = self.opened;
         let far_end = calls.clone();
@@ -959,11 +961,11 @@ impl Engine {
             (name, number)
         });
         info!(%machine, backlog = backlog.len(), "机器连上了");
-        if let Some(old) = self.lines.insert(machine, Line { number, calls, watcher }) {
+        if let Some(old) = self.lines.insert(machine, Line { number, calls, watcher, _live: live }) {
             old.watcher.abort();
         }
         self.act(others).await;
-        Ok(Listening { repos, backlog, replies, coming })
+        Ok(Listening::new(repos, backlog, replies, coming, expired))
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
@@ -1014,17 +1016,17 @@ impl Engine {
         while let Some(Move { repo, action }) = waiting.pop_front() {
             match action {
                 Action::Drop { machine, run } => {
-                    if let Some(line) = self.lines.get(&machine) {
-                        drop(line.calls.try_send(Call::Drop(run)));
+                    if self.lines.contains_key(&machine) {
+                        self.dispatch(machine, Call::Drop(run)).await;
                     }
                 }
                 Action::Send { machine, work } => {
                     let call = Call::Do(Box::new(self.parcel(repo, work).await));
-                    self.send(machine, call).await;
+                    self.dispatch(machine, call).await;
                 }
                 Action::Reply { machine, reply } => {
                     if self.lines.contains_key(&machine) {
-                        self.send(machine, Call::Reply(reply)).await;
+                        self.dispatch(machine, Call::Reply(reply)).await;
                     }
                 }
                 Action::Prepare { machine } => {
@@ -1064,12 +1066,12 @@ impl Engine {
         }
     }
 
-    async fn send(&mut self, machine: MachineId, call: Call) {
-        let line = self.lines.get(&machine);
-        if line.is_some_and(|line| line.calls.try_send(call).is_ok()) {
+    async fn dispatch(&mut self, machine: MachineId, call: Call) {
+        let sent = self.lines.get(&machine).is_some_and(|line| line.calls.try_send(call).is_ok());
+        if sent {
             return;
         }
-        warn!(%machine, "发不过去，等它重新连上再发");
+        warn!(%machine, "机器收不到指令，断开后重新核对任务");
         if let Some(line) = self.lines.remove(&machine) {
             line.watcher.abort();
         }
@@ -1130,5 +1132,33 @@ fn waits(order: &Order) -> Option<(OrderId, String, String)> {
 fn answer<T>(reply: oneshot::Sender<T>, value: T) {
     if reply.send(value).is_err() {
         warn!("问的人已经走了");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Engine, Tools, World};
+    use a3_core::{Action, MachineId, Move};
+    use a3_gateway::{Access, Call};
+    use futures_util::StreamExt;
+
+    #[tokio::test]
+    async fn full_line_cannot_silently_lose_a_cancellation() {
+        let machine = MachineId::parse("worker").expect("机器名");
+        let access = Access::parse(&"a".repeat(40), &format!("worker={}", "m".repeat(40))).expect("配置");
+        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None };
+        let mut engine = Engine::open(&access, World::real(), tools).await.expect("启动");
+        let line = engine.listen(machine.clone(), None).await.expect("连接");
+        let calls = &engine.lines.get(&machine).expect("有连接").calls;
+        for _ in 0..calls.max_capacity() {
+            calls.try_send(Call::Look("query".to_owned())).expect("填满队列");
+        }
+        let run = (engine.world.new_run)();
+        let action = Action::Drop { machine: machine.clone(), run };
+        engine.act(vec![Move { repo: None, action }]).await;
+        assert!(!engine.lines.contains_key(&machine));
+        assert!(line.calls().next().await.is_none());
+        let fresh = engine.listen(machine, None).await.expect("重新连接");
+        assert!(fresh.open().next().is_none());
     }
 }
