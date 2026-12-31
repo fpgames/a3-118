@@ -286,6 +286,20 @@ export type Prompt = z.infer<typeof Prompt>;
 export const Prompted = z.object({ prompt: Prompt.nullable().optional() });
 export type Prompted = z.infer<typeof Prompted>;
 
+export const Pick = z.object({ label: z.string(), about: z.string().optional() });
+export type Pick = z.infer<typeof Pick>;
+
+export const Question = z.object({ question: z.string(), choices: z.array(Pick).optional() });
+export type Question = z.infer<typeof Question>;
+
+export const Reply = z.object({
+  run: z.string(),
+  number: z.int().nonnegative(),
+  by: z.string(),
+  text: z.string(),
+});
+export type Reply = z.infer<typeof Reply>;
+
 export const Code = z.object({
   commit: z.string(),
   commits: z.int().nonnegative(),
@@ -330,6 +344,7 @@ export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("approve"), note: z.string() }),
   z.object({ kind: z.literal("back"), to: z.string(), note: z.string() }),
   z.object({ kind: z.literal("retry"), note: z.string() }),
+  z.object({ kind: z.literal("answer"), number: z.int().nonnegative(), note: z.string() }),
   z.object({ kind: z.literal("pause") }),
   z.object({ kind: z.literal("resume") }),
   z.object({ kind: z.literal("cancel") }),
@@ -362,6 +377,14 @@ export type PipelineView = z.infer<typeof PipelineView>;
 export const Wait = z.enum(["no_machine", "not_taken", "paused", "away", "unready", "busy"]);
 export type Wait = z.infer<typeof Wait>;
 
+export const Asked = z.object({
+  number: z.int().nonnegative(),
+  question: z.string(),
+  choices: z.array(Pick).optional(),
+  since_ms: z.int().nonnegative(),
+});
+export type Asked = z.infer<typeof Asked>;
+
 export const OrderState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("opening") }),
   z.object({ kind: z.literal("queued"), wait: Wait.nullable().optional() }),
@@ -371,6 +394,7 @@ export const OrderState = z.discriminatedUnion("kind", [
     machine: z.string(),
     since_ms: z.int().nonnegative(),
     prompt: Prompt.nullable().optional(),
+    asked: Asked.nullable().optional(),
   }),
   z.object({ kind: z.literal("asking") }),
   z.object({ kind: z.literal("recording") }),
@@ -383,7 +407,7 @@ export const OrderState = z.discriminatedUnion("kind", [
 ]);
 export type OrderState = z.infer<typeof OrderState>;
 
-export const CommandKind = z.enum(["approve", "back", "retry", "pause", "resume", "cancel"]);
+export const CommandKind = z.enum(["approve", "back", "retry", "answer", "pause", "resume", "cancel"]);
 export type CommandKind = z.infer<typeof CommandKind>;
 
 export const AttemptView = z.object({
@@ -402,6 +426,16 @@ export const AttemptView = z.object({
 });
 export type AttemptView = z.infer<typeof AttemptView>;
 
+export const AnswerView = z.object({
+  number: z.int().nonnegative(),
+  step: z.string(),
+  question: z.string(),
+  by: z.string(),
+  text: z.string(),
+  at_ms: z.int().nonnegative(),
+});
+export type AnswerView = z.infer<typeof AnswerView>;
+
 export const OrderView = z.object({
   number: z.int().nonnegative(),
   key: z.string(),
@@ -417,6 +451,7 @@ export const OrderView = z.object({
   paused: z.boolean(),
   can: z.array(CommandKind),
   attempts: z.array(AttemptView),
+  answers: z.array(AnswerView).optional(),
   placed_at_ms: z.int().nonnegative(),
 });
 export type OrderView = z.infer<typeof OrderView>;
@@ -445,6 +480,7 @@ export const NewsView = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("asking"), step: z.string() }),
   z.object({ kind: z.literal("prompted"), step: z.string(), what: PromptKind }),
   z.object({ kind: z.literal("answered"), step: z.string() }),
+  z.object({ kind: z.literal("questioned"), step: z.string(), question: z.string() }),
   z.object({
     kind: z.literal("pushed"),
     step: z.string(),

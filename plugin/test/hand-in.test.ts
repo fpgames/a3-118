@@ -25,6 +25,8 @@ function linkWith(offered: Answer<Tickets>, checked: Answer<HandedIn>): Link {
     attach: unused,
     show: unused,
     prompted: unused,
+    question: unused,
+    heard: unused,
     code: unused,
     prepared: unused,
   };
@@ -47,6 +49,7 @@ const use = (link: Link, tool: string, args: unknown, session: string | undefine
       sheet: () => Promise.resolve(sheet),
       wait: () => Promise.resolve(waited),
       push: (run, by, ticket) => Promise.resolve(pushing(run, by, ticket)),
+      asking: (_run, session) => Promise.resolve(session === "s-1"),
       settled: (run) => settled.push(run),
       alive: (run) => alive.push(run),
     },
@@ -139,7 +142,8 @@ test("交结论：带上是哪个会话，收下了才算交完", async () => {
   expect(asked.at(-1)).toMatchObject(["r1", { used: "Coast 3", title: "[功能] 灯", pull: "## 做了什么" }]);
   const inspect = () => Promise.resolve(inspected);
   const save = () => Promise.reject(new Error("用不到"));
-  const quiet = { settled: () => undefined, alive: () => undefined };
+  const asking = () => Promise.resolve(true);
+  const quiet = { asking, settled: () => undefined, alive: () => undefined };
   const wait = () => Promise.resolve("nobody" as const);
   const push = () => Promise.reject(new Error("用不到"));
   const taking = () => Promise.resolve(sheet);
@@ -199,6 +203,33 @@ test("命令在等人点确认时，不收做不了，别的照收", async () =>
   waited = "nobody";
   expect(await deliver("blocked")).toMatchObject({ ok: true });
   expect(sent).toHaveLength(2);
+});
+
+test("有事要下单的人定，就交给工厂去问，问完停下来", async () => {
+  const asked: unknown[] = [];
+  let answer: Answer<{ receipt: "applied" }> = { ok: true, value: { receipt: "applied" } };
+  const link: Link = {
+    ...linkWith(down, down),
+    question: (run, question) => {
+      asked.push([run, question]);
+      return Promise.resolve(answer);
+    },
+  };
+  const args = { run: "r1", question: "暖光还是冷光", choices: [{ label: "暖光", about: "像傍晚" }] };
+  expect(JSON.stringify(await use(link, "ask_orderer", args))).toContain("结束这一轮");
+  expect(JSON.stringify(await use(link, "ask_orderer", args, "s-2"))).toContain("回报主会话");
+  expect(await use(link, "ask_orderer", { run: "r1", question: "多高" })).toMatchObject({ ok: true });
+  expect(asked).toEqual([
+    ["r1", { question: "暖光还是冷光", choices: args.choices }],
+    ["r1", { question: "暖光还是冷光", choices: args.choices }],
+    ["r1", { question: "多高" }],
+  ]);
+  answer = { ok: false, reason: "上一个问题还没答" };
+  expect(await use(link, "ask_orderer", args)).toEqual({ ok: false, message: "上一个问题还没答" });
+  expect(await use(link, "ask_orderer", { run: "r1", question: "" })).toMatchObject({ ok: false });
+  const work = { run: "r1", text: "做", delivers: true, team: false };
+  expect(briefing({ ...work, branch: "a3-118/12" })).toContain("ask_orderer");
+  expect(briefing({ ...work, branch: "HEAD" })).not.toContain("ask_orderer");
 });
 
 test("要交代码的活，说清怎么提交、怎么打包，不和文件混在一起", () => {

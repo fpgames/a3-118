@@ -9,6 +9,7 @@ import {
   Look,
   PROTOCOL,
   Pushed,
+  Reply as Told,
   ResultReply,
   Tickets,
   Work,
@@ -16,6 +17,7 @@ import {
   type Offer,
   type ProjectState,
   type Prompt,
+  type Question,
   type RunResult,
 } from "../generated/protocol.ts";
 import { parseEvents, type ServerEvent } from "./sse.ts";
@@ -40,6 +42,7 @@ export interface Heard {
   readonly works: readonly Work[];
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
+  readonly replies: readonly Told[];
   readonly open?: readonly string[];
   readonly repos?: readonly Wanted[];
 }
@@ -58,6 +61,8 @@ export interface Link {
   readonly inputs: (run: string) => Promise<Answer<Inputs>>;
   readonly attach: (run: string, session: string) => Promise<boolean>;
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
+  readonly question: (run: string, question: Question) => Promise<Answer<ResultReply>>;
+  readonly heard: (run: string, number: number) => Promise<boolean>;
   readonly code: (run: string, send: (url: string) => Promise<Reply>) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;
   readonly prepared: (id: string, state: ProjectState) => Promise<boolean>;
@@ -94,7 +99,7 @@ const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
 const Complaint = z.object({ code: z.string(), message: z.string() });
 const INCOMPLETE = "missing_files";
-const NOTHING: Heard = { works: [], dropped: [], looks: [] };
+const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [] };
 
 class LinkDown extends Error {}
 
@@ -177,6 +182,8 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
         return { ...NOTHING, works: [read(Work, data)] };
       case "dropped":
         return { ...NOTHING, dropped: [read(Dropped, data).run] };
+      case "reply":
+        return { ...NOTHING, replies: [read(Told, data)] };
       case "look":
         return { ...NOTHING, looks: [read(Look, data).look] };
       default:
@@ -199,6 +206,7 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
       works: parts.flatMap((part) => part.works),
       dropped: parts.flatMap((part) => part.dropped),
       looks: parts.flatMap((part) => part.looks),
+      replies: parts.flatMap((part) => part.replies),
       ...(hello?.open === undefined ? {} : { open: hello.open }),
       ...(hello?.repos === undefined ? {} : { repos: hello.repos }),
     };
@@ -298,6 +306,9 @@ export function createLink({ version, cindy, nowMs, sleep, report }: LinkNeeds):
       const body = prompt === undefined ? {} : { prompt };
       return (await ask(`runs/${encodeURIComponent(run)}/prompt`, body, ResultReply)).ok;
     },
+    question: (run, question) => ask(`runs/${encodeURIComponent(run)}/question`, question, ResultReply),
+    heard: async (run, number) =>
+      (await ask(`runs/${encodeURIComponent(run)}/replies/${number}`, {}, ResultReply)).ok,
     prepared: async (id, project) =>
       (await ask(`project?repo=${encodeURIComponent(id)}`, project, ResultReply)).ok,
     show: async (look, catalog) => (await ask(`looks/${encodeURIComponent(look)}`, catalog, ResultReply)).ok,

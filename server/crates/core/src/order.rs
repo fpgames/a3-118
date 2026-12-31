@@ -3,12 +3,15 @@ use std::{collections::BTreeSet, fmt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandKey, Engine, File, MachineId, Model, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT, SessionId,
-    Skill, Step, StepId, StepKind,
+    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT,
+    SessionId, Skill, Step, StepId, StepKind,
 };
 
 const TITLE_LIMIT: usize = 200;
 const EARLIER_LIMIT: usize = 6_000;
+const ANSWERED_LIMIT: usize = 4_000;
+const CHOICES: usize = 6;
+const CHOICE_LIMIT: usize = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct OrderId(pub u64);
@@ -184,6 +187,7 @@ pub struct Found {
     pub closed: bool,
     pub pull: Option<Pull>,
     pub attempts: Vec<Attempt>,
+    pub answers: Vec<Answer>,
     pub at_ms: u64,
 }
 
@@ -217,6 +221,40 @@ pub struct Held {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    pub number: u32,
+    pub question: Question,
+    pub since_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    pub number: u32,
+    pub step: StepId,
+    pub run: RunId,
+    pub question: Question,
+    pub by: Person,
+    pub text: String,
+    pub at_ms: u64,
+    pub heard: bool,
+    pub noted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stage {
     Opening,
@@ -232,6 +270,8 @@ pub enum Stage {
         note: Option<String>,
         #[serde(default)]
         held: Option<Held>,
+        #[serde(default)]
+        asked: Option<Asked>,
     },
     Asking {
         step: StepId,
@@ -285,6 +325,10 @@ pub struct Order {
     pub described: bool,
     pub forgiven: usize,
     pub commands: Vec<CommandKey>,
+    #[serde(default)]
+    pub questions: u32,
+    #[serde(default)]
+    pub answers: Vec<Answer>,
     pub placed_at_ms: u64,
 }
 
@@ -293,6 +337,7 @@ pub enum Command {
     Approve { note: String },
     Back { to: StepId, note: String },
     Retry { note: String },
+    Answer { number: u32, note: String },
     Pause,
     Resume,
     Cancel,
@@ -304,6 +349,7 @@ pub enum CommandKind {
     Approve,
     Back,
     Retry,
+    Answer,
     Pause,
     Resume,
     Cancel,
@@ -324,6 +370,11 @@ pub enum Write {
         back: Option<String>,
         title: Option<String>,
         description: Option<String>,
+    },
+    Answer {
+        order: OrderId,
+        answer: Answer,
+        step: String,
     },
     Ready {
         order: OrderId,
@@ -347,6 +398,7 @@ impl Command {
             Self::Approve { .. } => CommandKind::Approve,
             Self::Back { .. } => CommandKind::Back,
             Self::Retry { .. } => CommandKind::Retry,
+            Self::Answer { .. } => CommandKind::Answer,
             Self::Pause => CommandKind::Pause,
             Self::Resume => CommandKind::Resume,
             Self::Cancel => CommandKind::Cancel,
@@ -355,9 +407,25 @@ impl Command {
 
     pub fn note(&self) -> &str {
         match self {
-            Self::Approve { note } | Self::Back { note, .. } | Self::Retry { note } => note,
+            Self::Approve { note }
+            | Self::Back { note, .. }
+            | Self::Retry { note }
+            | Self::Answer { note, .. } => note,
             Self::Pause | Self::Resume | Self::Cancel => "",
         }
+    }
+}
+
+impl Question {
+    pub fn is_sound(&self) -> bool {
+        let labels: BTreeSet<_> = self.choices.iter().map(|choice| choice.label.trim()).collect();
+        let short = |choice: &Choice| choice.label.len() + choice.about.len() <= CHOICE_LIMIT;
+        !self.text.trim().is_empty()
+            && self.text.len() <= NOTE_LIMIT
+            && self.choices.len() <= CHOICES
+            && self.choices.iter().all(short)
+            && labels.len() == self.choices.len()
+            && !labels.contains("")
     }
 }
 
@@ -398,9 +466,10 @@ impl Order {
     }
 
     pub fn can(&self) -> Vec<CommandKind> {
-        use CommandKind::{Approve, Back, Cancel, Pause, Resume, Retry};
+        use CommandKind::{Answer, Approve, Back, Cancel, Pause, Resume, Retry};
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
+            Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
             Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } | Stage::Recording => {
                 vec![hold, Cancel]
             }
@@ -438,6 +507,10 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     let earlier = earlier(order);
     if !earlier.is_empty() {
         parts.push(format!("## 前面的结论\n\n{earlier}"));
+    }
+    let answered = answered(order);
+    if !answered.is_empty() {
+        parts.push(format!("## 问过下单人的\n\n已经定了，照着做，不用再问。\n\n{answered}"));
     }
     if let Some(note) = note {
         parts.push(format!("下单人补充：{note}"));
@@ -490,6 +563,7 @@ const TEAM: &str = "这个节点由两个会话一起做，各做各的。\n\n\
                     通过、没通过、做不了，都是它交。已经是协同会话的，直接做，不再开协同。\n\n\
                     主会话：用 cindy_orca 开一个协同会话，把任务单交给它，包括最后怎么交。等它回报以后结束协同，\
                     回复一句「已转交」就行。主会话不替它做，不替它交，也不改它的结论。\n\n\
+                    协同会话说在等下单的人答，先别结束协同，直接停下这一轮。答案会发给主会话，一字不改转给它，不替下单的人答。\n\n\
                     协同会话开不了，或者它出错停下了，才由主会话调用 deliver 交「做不了」，说明里写报错的原话。\n\n\
                     开协同时，start_team 的 worker_permission_mode 一定写 auto。写 bypassPermissions 会停下来等人点确认，\
                     这里没有人。";
@@ -541,6 +615,21 @@ fn earlier(order: &Order) -> String {
         for check in attempt.checks.iter().filter(|check| check.verdict == Checked::Failed) {
             line = format!("{line}\n  - 没过：{} {}", check.what, check.note);
         }
+        if line.len() > left {
+            break;
+        }
+        left -= line.len();
+        lines.push(line);
+    }
+    lines.reverse();
+    lines.join("\n")
+}
+
+fn answered(order: &Order) -> String {
+    let mut lines = Vec::new();
+    let mut left = ANSWERED_LIMIT;
+    for Answer { question, text, .. } in order.answers.iter().rev() {
+        let line = format!("- 问：{}\n  答：{text}", question.text.trim());
         if line.len() > left {
             break;
         }

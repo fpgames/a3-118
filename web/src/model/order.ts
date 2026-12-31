@@ -50,7 +50,7 @@ export function mood({ state }: OrderView): Mood {
     case "queued":
       return "waiting";
     case "working":
-      return state.prompt ? "asking" : "working";
+      return state.prompt || state.asked ? "asking" : "working";
     case "recording":
     case "finishing":
     case "cancelling":
@@ -131,6 +131,7 @@ export function status(order: OrderView, nowMs: number): string {
     case "queued":
       return state.wait ? WAITS[state.wait] : "马上开始";
     case "working":
+      if (state.asked) return PROMPTS.question;
       if (state.prompt) return PROMPTS[state.prompt.what];
       return `在做 ${clock(nowMs - state.since_ms)}${held}`;
     case "recording":
@@ -150,6 +151,11 @@ export function status(order: OrderView, nowMs: number): string {
     case "cancelled":
       return "已撤销";
   }
+}
+
+export function answerOf(picked: string | undefined, words: string): string {
+  const own = words.trim();
+  return picked === undefined || own === "" ? (picked ?? own) : `${picked}。${own}`;
 }
 
 export const amount = ({ commits, files, added, removed }: Code): string =>
@@ -249,6 +255,7 @@ export function cover(order: OrderView): string | undefined {
 
 export function gist(order: OrderView): string | undefined {
   if (order.state.kind === "stopped") return order.state.reason;
+  if (order.state.kind === "working" && order.state.asked) return order.state.asked.question;
   return order.attempts.findLast((attempt) => attempt.note !== "")?.note;
 }
 
@@ -283,6 +290,7 @@ const DEEDS: Readonly<Record<CommandKind, string>> = {
   approve: "满意，往下走",
   back: "退回到",
   retry: "点了重试",
+  answer: "答了",
   pause: "暂停了它",
   resume: "让它继续",
   cancel: "撤销了它",
@@ -311,6 +319,8 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
       return `停在${step(news.step)}，等你看`;
     case "prompted":
       return `${step(news.step)}的会话停下来，${PROMPTS[news.what]}`;
+    case "questioned":
+      return `${step(news.step)}的会话想问：${news.question}`;
     case "pushed":
       return `${step(news.step)}推了代码，${news.commits} 个提交，${news.files} 个文件`;
     case "answered":

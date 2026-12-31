@@ -18,7 +18,7 @@ use a3_fake::{Database, GitHub, LOGIN, REPO, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config, Door, LoginSettings, Settings};
-use a3_protocol::{Hello, Look, OrderState, OrderView, PlaceOrder, Tickets, Work};
+use a3_protocol::{Hello, Look, OrderState, OrderView, PlaceOrder, Reply, Tickets, Work};
 use a3_store::Store;
 use aws_lc_rs::{
     encoding::AsDer,
@@ -173,6 +173,9 @@ impl Machine {
                                 request.bearer_auth(&self.token).json(&ready).send().await.unwrap();
                             }
                         }
+                        Some("reply") => {
+                            tokio::spawn(self.clone().hear(serde_json::from_str(data).unwrap()));
+                        }
                         Some("look") => {
                             let look: Look = serde_json::from_str(data).unwrap();
                             let request = self.http.post(format!("{URL}/v1/looks/{}", look.look));
@@ -203,6 +206,16 @@ impl Machine {
         let step = order.step.clone().unwrap();
         let number = order.attempts.iter().filter(|attempt| attempt.step == step).count() + 1;
         let Act { seconds, verdict, note, checks, files } = act(&order.title, &step, number);
+        if order.title.starts_with('把') {
+            let choices = json!([
+                { "label": "先显示旧的", "about": "一秒内能看到东西，价格最多晚一分钟更新" },
+                { "label": "只改查询", "about": "价格一直是准的，大约要一秒半" },
+            ]);
+            let question = "慢在每次打开都重新算一遍价格。要降到一秒内，得先显示上次算好的，后台再更新。\
+                            打开的头一分钟里，价格可能是旧的，行不行？";
+            let body = json!({ "question": question, "choices": choices });
+            self.post(&format!("{run}/question"), &body).await;
+        }
         if order.title.starts_with('战') {
             let card = json!({ "what": "approval", "session": main, "app": "cindy" });
             self.post(&format!("{run}/prompt"), &json!({ "prompt": card })).await;
@@ -217,6 +230,17 @@ impl Machine {
         let body = json!({
             "kind": "delivered", "session": session, "verdict": verdict,
             "note": note, "checks": checks, "pull": pull, "used": used,
+        });
+        self.post(&format!("{run}/result"), &body).await;
+    }
+
+    async fn hear(self: Arc<Self>, Reply { run, number, .. }: Reply) {
+        self.post(&format!("{run}/replies/{number}"), &json!({})).await;
+        sleep(Duration::from_secs(6)).await;
+        let body = json!({
+            "kind": "delivered", "session": format!("s-{run}"), "verdict": "passed",
+            "note": "照你选的改好了，打开商店现在是 0.6 秒。",
+            "pull": format!("## 做了什么\n\n演示\n\nCloses #{}", self.order(&run, None).await.number),
         });
         self.post(&format!("{run}/result"), &body).await;
     }

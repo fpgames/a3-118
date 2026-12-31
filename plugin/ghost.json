@@ -4,7 +4,7 @@
   "name": "A3-118",
   "description": "把这台电脑接进 Agent 工厂，工厂派来的活会自己开会话做完。",
   "whenToUse": "工厂派来的活里写着要交图片、视频、模型、文档，或者要调用 deliver 交结论时",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "minCindyVersion": "0.1.214",
   "icon": "assets/icon.png",
   "entry": "main.js",
@@ -186,6 +186,45 @@
           }
         },
         "required": ["run", "verdict", "note"]
+      }
+    },
+    {
+      "name": "ask_orderer",
+      "description": "有事要下单的人定时用。问题会出现在工厂的网页上，由下单的人答，答案会发回这个会话。只把写的问题和选项发给用户自己填的工厂 Server。只在工厂派来的活里用。",
+      "approval": "auto",
+      "exposure": "startup",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "执行编号，写在派来的活里，run- 开头"
+          },
+          "question": {
+            "type": "string",
+            "description": "要他定什么、为什么要定。一次只问一件，写给没看过过程的人看"
+          },
+          "choices": {
+            "type": "array",
+            "maxItems": 6,
+            "description": "能选的做法，两三个就够，推荐的放第一个。他也可以自己写",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "这个做法，几个字"
+                },
+                "about": {
+                  "type": "string",
+                  "description": "选了会怎样，一句话"
+                }
+              },
+              "required": ["label"]
+            }
+          }
+        },
+        "required": ["run", "question"]
       }
     },
     {

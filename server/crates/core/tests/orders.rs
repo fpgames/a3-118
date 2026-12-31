@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, App, Check, Checked, Code, Command, CommandKey, CommandKind, Config, Delivery, Draft, Engine,
-    Event, Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model, News, NewsKind,
-    Offer, Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt, PromptKind,
-    Pull, PullState, Receipt, Refusal, Run, RunId, SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict,
-    Work, Write,
+    Action, Answer, App, Check, Checked, Choice, Code, Command, CommandKey, CommandKind, Config, Delivery,
+    Draft, Engine, Event, Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model,
+    News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt,
+    PromptKind, Pull, PullState, Question, Receipt, Refusal, Reply, Run, RunId, SessionId, Spec, Stage,
+    StepId, StepKey, Tuning, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
@@ -98,6 +98,7 @@ struct Shop {
     writes: Vec<Write>,
     news: Vec<NewsKind>,
     dropped: Vec<RunId>,
+    replies: Vec<Reply>,
     saved: Disk,
 }
 
@@ -120,6 +121,7 @@ impl Shop {
             writes: vec![],
             news: vec![],
             dropped: vec![],
+            replies: vec![],
             saved: Disk::default(),
         };
         shop.does(Event::Configured { config: Ok(config()), commit: Some("abc".to_owned()) });
@@ -145,6 +147,7 @@ impl Shop {
                 }
                 Action::Write(write) => self.writes.push(write),
                 Action::Drop { run, .. } => self.dropped.push(run),
+                Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Prepare { .. } => {}
             }
         }
@@ -682,6 +685,7 @@ fn found(closed: bool, pull: Option<PullState>, attempts: Vec<a3_core::Attempt>)
         closed,
         pull: pull.map(|state| Pull { number: 13, state }),
         attempts,
+        answers: vec![],
         at_ms: 1,
     }
 }
@@ -712,7 +716,7 @@ fn what_is_on_github_decides_where_to_go_on() {
                 Write::Pull { order, .. } => pull_opened(order.0),
                 Write::Attempt { order, attempt, .. } => Event::Recorded { order, run: attempt.run },
                 Write::Ready { order, .. } => Event::Readied { order },
-                Write::Issue(_) | Write::Cancel { .. } => panic!("不该写 {write:?}"),
+                Write::Issue(_) | Write::Cancel { .. } | Write::Answer { .. } => panic!("不该写 {write:?}"),
             };
             shop.does(event);
         }
@@ -747,6 +751,8 @@ enum Turn {
     CrashLosingData,
     CrashAfterWriting { keeping: bool },
     Work(Verdict),
+    Ask,
+    Hear,
     Order(CommandKind),
     Leave,
     Look,
@@ -831,11 +837,11 @@ impl Repo {
                 let number = known.unwrap_or_else(|| {
                     let number = u64::try_from(self.orders.len()).unwrap() * 2 + 1;
                     let (id, key, pipeline) = (OrderId(number), key.clone(), Ok(pipeline));
-                    let attempts = Vec::new();
+                    let (attempts, answers) = (Vec::new(), Vec::new());
                     let (closed, pull, at_ms) = (false, None, 1);
                     self.orders.insert(
                         number,
-                        Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, at_ms },
+                        Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, answers, at_ms },
                     );
                     number
                 });
@@ -855,6 +861,14 @@ impl Repo {
                     found.attempts.push(attempt.clone());
                 }
                 Event::Recorded { order, run: attempt.run }
+            }
+            Write::Answer { order, answer, .. } => {
+                let found = self.orders.get_mut(&order.0).unwrap();
+                let number = answer.number;
+                if found.answers.iter().all(|earlier| earlier.number != number) {
+                    found.answers.push(Answer { heard: true, noted: true, ..answer });
+                }
+                Event::Noted { order, number }
             }
             Write::Ready { order, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
@@ -876,6 +890,7 @@ struct Trial {
     disk: Disk,
     waiting: Vec<Write>,
     sent: Vec<Work>,
+    replies: Vec<Reply>,
     count: usize,
 }
 
@@ -888,6 +903,7 @@ impl Trial {
             disk: Disk::default(),
             waiting: vec![],
             sent: vec![],
+            replies: vec![],
             count: 0,
         };
         trial.wake();
@@ -900,11 +916,12 @@ impl Trial {
         self.hear(Event::Connected { machine: mac(), version: None });
     }
 
-    fn hear(&mut self, event: Event) {
-        let Ok((_, actions)) = self.factory.apply(event, 1) else { return };
+    fn hear(&mut self, event: Event) -> bool {
+        let Ok((_, actions)) = self.factory.apply(event, 1) else { return false };
         self.disk.keep(&mut self.factory);
         self.disk.has_all_of(&self.factory);
         self.act(actions);
+        true
     }
 
     fn act(&mut self, actions: Vec<Action>) {
@@ -912,6 +929,7 @@ impl Trial {
             match action {
                 Action::Write(write) => self.waiting.push(write),
                 Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
+                Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Prepare { .. } => {}
                 Action::Send { work, .. } => {
                     let main = work.session.clone().unwrap_or_else(|| session("main"));
@@ -936,6 +954,7 @@ impl Trial {
         self.factory = Factory::new([mac()]);
         self.waiting.clear();
         self.sent.clear();
+        self.replies.clear();
         let disk = if keeping { std::mem::take(&mut self.disk) } else { Disk::default() };
         let kept = disk.kept();
         self.disk = disk;
@@ -971,7 +990,24 @@ impl Trial {
                     let work = self.sent.remove(0);
                     let by = if work.team { "worker" } else { "main" };
                     let outcome = says_for(work.order.unwrap().0, verdict, by, "说明");
-                    self.hear(Event::Finished { run: work.run, machine: mac(), outcome });
+                    let run = work.run.clone();
+                    if !self.hear(Event::Finished { run, machine: mac(), outcome }) {
+                        self.sent.push(work);
+                    }
+                }
+            }
+            Turn::Ask => {
+                if let Some(work) = self.sent.first() {
+                    let run = work.run.clone();
+                    self.count += 1;
+                    let question = question(&format!("第 {} 个问题", self.count), &[]);
+                    self.hear(Event::Questioned { run, machine: mac(), question });
+                }
+            }
+            Turn::Hear => {
+                if !self.replies.is_empty() {
+                    let Reply { run, number, .. } = self.replies.remove(0);
+                    self.hear(Event::Heard { run, machine: mac(), number });
                 }
             }
             Turn::Order(kind) => {
@@ -981,11 +1017,13 @@ impl Trial {
                     return;
                 };
                 let first = self.factory.order(id).unwrap().pipeline.first().id.clone();
+                let number = self.factory.order(id).unwrap().questions;
                 let note = "说明".to_owned();
                 let command = match kind {
                     CommandKind::Approve => Command::Approve { note },
                     CommandKind::Back => Command::Back { to: first, note },
                     CommandKind::Retry => Command::Retry { note },
+                    CommandKind::Answer => Command::Answer { number, note },
                     CommandKind::Pause => Command::Pause,
                     CommandKind::Resume => Command::Resume,
                     CommandKind::Cancel => Command::Cancel,
@@ -997,6 +1035,7 @@ impl Trial {
             Turn::Leave => {
                 self.hear(Event::Disconnected { machine: mac() });
                 self.sent.clear();
+                self.replies.clear();
                 self.hear(Event::Connected { machine: mac(), version: None });
             }
             Turn::Look => self.look(),
@@ -1013,6 +1052,9 @@ fn any_turn() -> impl Strategy<Value = Turn> {
         5 => Just(Turn::Work(Verdict::Passed)),
         2 => Just(Turn::Work(Verdict::Rejected)),
         1 => Just(Turn::Work(Verdict::Blocked)),
+        2 => Just(Turn::Ask),
+        2 => Just(Turn::Hear),
+        2 => Just(Turn::Order(CommandKind::Answer)),
         1 => Just(Turn::Order(CommandKind::Approve)),
         1 => Just(Turn::Order(CommandKind::Back)),
         1 => Just(Turn::Order(CommandKind::Retry)),
@@ -1042,6 +1084,8 @@ proptest! {
         place(&mut trial);
         for _ in 0..orders * 30 {
             trial.turn(Turn::Write);
+            trial.turn(Turn::Order(CommandKind::Answer));
+            trial.turn(Turn::Hear);
             trial.turn(Turn::Work(Verdict::Passed));
             for kind in [CommandKind::Resume, CommandKind::Approve, CommandKind::Retry] {
                 trial.turn(Turn::Order(kind));
@@ -1053,6 +1097,12 @@ proptest! {
             prop_assert_eq!(&order.stage, &Stage::Ready, "{:?}", order);
             prop_assert_eq!(found.pull.map(|pull| pull.state), Some(PullState::Ready));
             prop_assert_eq!(&found.attempts, &order.attempts);
+            let told = |answers: &[Answer]| -> Vec<_> {
+                answers.iter().map(|answer| (answer.number, answer.question.text.clone())).collect()
+            };
+            prop_assert_eq!(told(&found.answers), told(&order.answers));
+            let delivered = |answer: &&Answer| found.attempts.iter().any(|attempt| attempt.run == answer.run);
+            prop_assert!(order.answers.iter().filter(delivered).all(|answer| answer.heard));
             let mut runs: Vec<_> = found.attempts.iter().map(|attempt| attempt.run.clone()).collect();
             runs.sort();
             runs.dedup();
@@ -1126,6 +1176,216 @@ fn only_the_machine_doing_the_work_can_say_its_session_asks() {
     assert_eq!(shop.at(), "在做 do");
     let late = shop.tries(Event::Prompted { run, machine: mac(), prompt });
     assert_eq!(late, Ok(Receipt::AlreadyDone), "上一次执行的卡片不算这一次的");
+}
+
+fn question(text: &str, choices: &[&str]) -> Question {
+    let choices = choices.iter().map(|label| Choice { label: (*label).to_owned(), about: String::new() });
+    Question { text: text.to_owned(), choices: choices.collect() }
+}
+
+impl Shop {
+    fn asks(&mut self, text: &str) -> Result<Receipt, Refusal> {
+        let question = question(text, &["暖的", "冷的"]);
+        self.tries(Event::Questioned { run: run(self.runs), machine: mac(), question })
+    }
+
+    fn answers(&mut self, key: usize, number: u32, note: &str) -> Result<Receipt, Refusal> {
+        self.command(key, Command::Answer { number, note: note.to_owned() })
+    }
+
+    fn hears(&mut self, number: u32) -> Result<Receipt, Refusal> {
+        self.tries(Event::Heard { run: run(self.runs), machine: mac(), number })
+    }
+
+    fn since_ms(&self) -> u64 {
+        let Stage::Working { since_ms, .. } = self.order().stage else { panic!("没有在做") };
+        since_ms
+    }
+}
+
+#[test]
+fn a_question_waits_for_a_person_and_the_answer_goes_back_to_the_same_session() {
+    let mut shop = Shop::new("strict");
+    let began = shop.since_ms();
+    assert_eq!(shop.asks("要暖光还是冷光"), Ok(Receipt::Applied));
+    assert_eq!(shop.asks("要暖光还是冷光"), Ok(Receipt::AlreadyDone), "网断了再问一遍，还是同一个问题");
+    assert_eq!(shop.asks("多高"), Err(Refusal::StillAsking));
+    assert!(matches!(shop.news.last(), Some(NewsKind::Questioned { text, .. }) if text == "要暖光还是冷光"));
+    assert_eq!(shop.order().can(), [CommandKind::Answer, CommandKind::Pause, CommandKind::Cancel]);
+    assert_eq!(shop.delivers(says(Verdict::Passed, "main", "我猜暖的")), Err(Refusal::Unanswered));
+
+    shop.now_ms += 5000 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do", "等多久都不停下");
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.now_ms += 60 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "在做 do", "关机过夜也接着等");
+    shop.does(Event::Connected { machine: mac(), version: None });
+
+    assert_eq!(shop.answers(1, 1, "  "), Err(Refusal::NoAnswer));
+    assert_eq!(shop.answers(1, 2, "暖的"), Err(Refusal::NotNow(OrderId(12))), "答的不是眼前这个问题");
+    assert_eq!(shop.answers(1, 1, "暖的"), Ok(Receipt::Applied));
+    assert_eq!(shop.answers(1, 1, "暖的"), Ok(Receipt::AlreadyDone));
+    assert_eq!(shop.answers(2, 1, "冷的"), Err(Refusal::NotNow(OrderId(12))), "答过了，后来的不算");
+    let reply = Reply { run: run(1), number: 1, by: someone(), text: "暖的".to_owned() };
+    assert_eq!(shop.replies, std::slice::from_ref(&reply));
+    assert_eq!(shop.since_ms(), began + 5060 * MINUTE_MS, "等人答的时间不算进用时");
+    assert_eq!(shop.delivers(says(Verdict::Passed, "main", "没等到")), Err(Refusal::Unanswered));
+
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.does(Event::Connected { machine: mac(), version: None });
+    assert_eq!(shop.replies, [reply.clone(), reply], "没说收到，连上就再送一次");
+    assert_eq!(shop.hears(1), Ok(Receipt::Applied));
+    assert_eq!(shop.hears(1), Ok(Receipt::AlreadyDone));
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.does(Event::Connected { machine: mac(), version: None });
+    assert_eq!(shop.replies.len(), 2, "收到了就不再送");
+
+    shop.asks("多高").unwrap();
+    assert_eq!(shop.answers(3, 1, "一米"), Err(Refusal::NotNow(OrderId(12))));
+    shop.answers(3, 2, "一米").unwrap();
+    shop.hears(2).unwrap();
+    shop.passes("main");
+    assert_eq!(shop.at(), "在做 check");
+    let next = &shop.sent.last().unwrap().text;
+    assert!(next.contains("- 问：要暖光还是冷光\n  答：暖的\n- 问：多高\n  答：一米"), "{next}");
+}
+
+#[test]
+fn a_question_and_its_answer_are_written_down_once_and_never_hold_the_work_back() {
+    let mut shop = Shop::new("strict");
+    shop.asks("要暖光还是冷光").unwrap();
+    shop.answers(1, 1, "暖的").unwrap();
+    let Some(Write::Answer { order, answer, step }) = shop.writes.last().cloned() else { panic!() };
+    assert_eq!((order, answer.number, &*answer.text, &*step), (OrderId(12), 1, "暖的", "do"));
+    shop.hears(1).unwrap();
+    shop.passes("main");
+    let write = Write::Answer { order, answer, step };
+    let failed = Event::WriteFailed { write: write.clone(), reason: "写不进去".to_owned() };
+    assert_eq!(shop.tries(failed), Ok(Receipt::AlreadyDone));
+    assert_eq!(shop.at(), "在做 check", "没写进去也不停下");
+    let kept = || Kept { orders: vec![shop.order().clone()], ..Kept::default() };
+    let again = Factory::new([mac()]).restore(kept(), 0);
+    assert!(matches!(&again[..], [Action::Write(Write::Answer { .. })]), "重启后补写：{again:?}");
+    shop.does(Event::Noted { order, number: 1 });
+    let kept = Kept { orders: vec![shop.order().clone()], ..Kept::default() };
+    assert_eq!(Factory::new([mac()]).restore(kept, 0), []);
+}
+
+#[test]
+fn a_card_and_a_question_at_the_same_time_count_the_waiting_once() {
+    for answered_first in [true, false] {
+        let mut shop = Shop::new("strict");
+        let began = shop.since_ms();
+        let seen = |prompt| Event::Prompted { run: run(1), machine: mac(), prompt };
+        shop.does(seen(Some(card(PromptKind::Approval, "main"))));
+        shop.now_ms += 10 * MINUTE_MS;
+        shop.asks("要暖光还是冷光").unwrap();
+        shop.now_ms += 10 * MINUTE_MS;
+        if answered_first {
+            shop.answers(1, 1, "暖的").unwrap();
+        } else {
+            shop.does(seen(None));
+        }
+        shop.now_ms += 10 * MINUTE_MS;
+        if answered_first {
+            shop.does(seen(None));
+        } else {
+            shop.answers(1, 1, "暖的").unwrap();
+        }
+        assert_eq!(shop.since_ms(), began + 30 * MINUTE_MS);
+    }
+}
+
+#[test]
+fn an_answer_is_told_again_when_the_work_starts_over() {
+    let mut shop = Shop::new("strict");
+    shop.asks("要暖光还是冷光").unwrap();
+    shop.answers(1, 1, "暖的").unwrap();
+    shop.does(Event::Disconnected { machine: mac() });
+    shop.now_ms += 11 * MINUTE_MS;
+    shop.does(Event::Ticked);
+    assert_eq!(shop.at(), "停下 那台电脑离线超过 10 分钟");
+    shop.does(Event::Connected { machine: mac(), version: None });
+    assert_eq!(shop.replies.len(), 1, "那次执行已经不算了，不再送");
+    shop.command(2, Command::Retry { note: String::new() }).unwrap();
+    assert!(shop.sent.last().unwrap().text.contains("答：暖的"));
+    shop.asks("多高").unwrap();
+    assert_eq!(shop.answers(3, 1, "一米"), Err(Refusal::NotNow(OrderId(12))));
+    let broken = Outcome::Failed { session: Some(session("main")), reason: "断了".to_owned() };
+    shop.delivers(broken).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.answers(3, 2, "一米"), Err(Refusal::NotNow(OrderId(12))), "会话没了，问题也就没了");
+}
+
+#[test]
+fn only_a_sound_question_from_the_session_at_work_is_taken() {
+    let mut shop = Shop::new("strict");
+    let mut asks = |run_number, machine, question| {
+        shop.tries(Event::Questioned { run: run(run_number), machine, question })
+    };
+    assert_eq!(asks(1, win(), question("多高", &[])), Err(Refusal::NotYours(run(1))));
+    assert_eq!(asks(9, mac(), question("多高", &[])), Err(Refusal::UnknownRun(run(9))));
+    let long = "长".repeat(1001);
+    for odd in [
+        question(" ", &[]),
+        question(&long, &[]),
+        question("多高", &["一米", " "]),
+        question("多高", &["一米", "一米 "]),
+        question("多高", &["1", "2", "3", "4", "5", "6", "7"]),
+        question("多高", &[&long]),
+    ] {
+        assert_eq!(asks(1, mac(), odd.clone()), Err(Refusal::BadQuestion), "{odd:?}");
+    }
+    assert_eq!(asks(1, mac(), question("多高", &[])), Ok(Receipt::Applied), "不给选项也能问");
+    shop.command(1, Command::Cancel).unwrap();
+    assert_eq!(shop.asks("还做吗"), Err(Refusal::AlreadyFinished(run(1))));
+    let (id, ask) = (
+        run(500),
+        a3_core::Ask {
+            machine: mac(),
+            text: "你好".to_owned(),
+            continues: None,
+            expects: std::collections::BTreeSet::new(),
+        },
+    );
+    shop.does(Event::Asked { run: id.clone(), ask });
+    let nobody = Event::Questioned { run: id, machine: mac(), question: question("谁在", &[]) };
+    assert_eq!(shop.tries(nobody), Err(Refusal::NobodyToAsk));
+}
+
+#[test]
+fn answers_come_back_from_github() {
+    let mut shop = Shop::new("strict");
+    shop.asks("要暖光还是冷光").unwrap();
+    shop.answers(1, 1, "暖的").unwrap();
+    let order = shop.order().clone();
+    let answers: Vec<_> =
+        order.answers.into_iter().map(|answer| Answer { heard: true, noted: true, ..answer }).collect();
+    let found = Found {
+        id: order.id,
+        key: order.key,
+        spec: order.spec,
+        by: order.by,
+        pipeline: Ok(order.pipeline),
+        commit: order.commit,
+        closed: false,
+        pull: Some(Pull { number: 13, state: PullState::Draft }),
+        attempts: vec![],
+        answers,
+        at_ms: 0,
+    };
+    let mut shop = Shop::empty();
+    shop.does(Event::Found { orders: vec![found] });
+    assert!(shop.news.iter().any(|news| {
+        matches!(news, NewsKind::Commanded { command: CommandKind::Answer, note, .. } if note == "暖的")
+    }));
+    shop.does(pull_opened(12));
+    assert!(shop.sent.last().unwrap().text.contains("答：暖的"));
+    shop.asks("多高").unwrap();
+    shop.answers(2, 2, "一米").unwrap();
+    assert_eq!(shop.replies.last().map(|reply| reply.number), Some(2));
 }
 
 #[test]

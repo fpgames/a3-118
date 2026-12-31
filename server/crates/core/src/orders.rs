@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Action, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held, MachineId,
-    MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline, PipelineId,
-    Placing, Prompt, Pull, PullState, Receipt, Refusal, RunId, Spec, Stage, Step, StepId, StepKind, Verdict,
-    Write, order::brief, order::closes,
+    Action, Answer, Asked, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held,
+    MachineId, MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline,
+    PipelineId, Placing, Prompt, Pull, PullState, Question, Receipt, Refusal, RunId, Spec, Stage, Step,
+    StepId, StepKind, Verdict, Write, order::brief, order::closes,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -34,6 +34,7 @@ impl Orders {
         self.placing = placing.into_iter().map(|placing| (placing.key.clone(), placing)).collect();
         self.known = orders.into_iter().map(|order| (order.id, order)).collect();
         actions.extend(self.known.values().filter_map(pending));
+        actions.extend(self.known.values().flat_map(unnoted));
         actions
     }
 
@@ -104,6 +105,8 @@ impl Orders {
             described: false,
             forgiven: 0,
             commands: Vec::new(),
+            questions: 0,
+            answers: Vec::new(),
             placed_at_ms: now_ms,
         };
         self.known.insert(id, order);
@@ -163,7 +166,8 @@ impl Orders {
         let Stage::Queued { step, note } = &order.stage else { return };
         let (step, note) = (step.clone(), note.clone());
         let number = order.next_number(&step);
-        order.stage = Stage::Working { step: step.clone(), run, since_ms: now_ms, note, held: None };
+        order.stage =
+            Stage::Working { step: step.clone(), run, since_ms: now_ms, note, held: None, asked: None };
         self.touched.insert(id);
         self.tell(id, now_ms, NewsKind::Started { step, number });
     }
@@ -198,7 +202,7 @@ impl Orders {
 
     pub fn prompted(&mut self, id: OrderId, run: &RunId, seen: Option<Prompt>, now_ms: u64) -> Receipt {
         let Ok(order) = self.find(id) else { return Receipt::AlreadyDone };
-        let Stage::Working { step, run: current, since_ms, held, .. } = &mut order.stage else {
+        let Stage::Working { step, run: current, since_ms, held, asked, .. } = &mut order.stage else {
             return Receipt::AlreadyDone;
         };
         if current != run || held.as_ref().map(|held| &held.prompt) == seen.as_ref() {
@@ -211,12 +215,68 @@ impl Orders {
             *held = Some(Held { prompt, since_ms: held_at_ms });
             NewsKind::Prompted { step, what }
         } else {
-            *since_ms += now_ms.saturating_sub(held_at_ms);
+            match asked {
+                Some(asked) => asked.since_ms = asked.since_ms.min(held_at_ms),
+                None => *since_ms += now_ms.saturating_sub(held_at_ms),
+            }
             NewsKind::Answered { step }
         };
         self.touched.insert(id);
         self.tell(id, now_ms, news);
         Receipt::Applied
+    }
+
+    pub fn questioned(
+        &mut self,
+        id: OrderId,
+        run: &RunId,
+        question: Question,
+        now_ms: u64,
+    ) -> Result<Receipt, Refusal> {
+        let order = self.find(id)?;
+        let Stage::Working { step, run: current, asked, .. } = &mut order.stage else {
+            return Err(Refusal::AlreadyFinished(run.clone()));
+        };
+        if current != run {
+            return Err(Refusal::AlreadyFinished(run.clone()));
+        }
+        match asked {
+            Some(earlier) if earlier.question == question => return Ok(Receipt::AlreadyDone),
+            Some(_) => return Err(Refusal::StillAsking),
+            None => {}
+        }
+        order.questions += 1;
+        let news = NewsKind::Questioned { step: step.clone(), text: question.text.clone() };
+        *asked = Some(Asked { number: order.questions, question, since_ms: now_ms });
+        self.touched.insert(id);
+        self.tell(id, now_ms, news);
+        Ok(Receipt::Applied)
+    }
+
+    pub fn heard(&mut self, id: OrderId, run: &RunId, number: u32) -> Receipt {
+        let marked = self.mark(id, |answer| {
+            let theirs = answer.run == *run && answer.number == number && !answer.heard;
+            answer.heard |= theirs;
+            theirs
+        });
+        if marked { Receipt::Applied } else { Receipt::AlreadyDone }
+    }
+
+    pub fn noted(&mut self, id: OrderId, number: u32) {
+        self.mark(id, |answer| {
+            let theirs = answer.number == number && !answer.noted;
+            answer.noted |= theirs;
+            theirs
+        });
+    }
+
+    fn mark(&mut self, id: OrderId, marks: impl FnMut(&mut Answer) -> bool) -> bool {
+        let Ok(order) = self.find(id) else { return false };
+        let marked = order.answers.iter_mut().map(marks).filter(|marked| *marked).count() > 0;
+        if marked {
+            self.touched.insert(id);
+        }
+        marked
     }
 
     pub fn pushed(&mut self, id: OrderId, run: &RunId, commits: u32, files: u32, now_ms: u64) {
@@ -230,9 +290,13 @@ impl Orders {
 
     pub fn check(&self, id: OrderId, run: &RunId, delivery: &Delivery) -> Result<(), Refusal> {
         let order = self.known.get(&id).ok_or(Refusal::UnknownOrder(id))?;
-        let Stage::Working { step, run: current, .. } = &order.stage else { return Ok(()) };
+        let Stage::Working { step, run: current, asked, .. } = &order.stage else { return Ok(()) };
         if current != run {
             return Ok(());
+        }
+        let on_the_way = order.answers.iter().any(|answer| answer.run == *run && !answer.heard);
+        if asked.is_some() || on_the_way {
+            return Err(Refusal::Unanswered);
         }
         let from_main = order.main.as_ref().is_some_and(|main| main.session == delivery.session);
         let team = matches!(
@@ -367,6 +431,7 @@ impl Orders {
             }
             Write::Pull { order, .. } => (*order, Stage::Opening),
             Write::Attempt { order, .. } => (*order, Stage::Recording),
+            Write::Answer { .. } => return Ok(ignored()),
             Write::Ready { order, .. } => (*order, Stage::Finishing),
             Write::Cancel { order, .. } => (*order, Stage::Cancelling),
         };
@@ -408,6 +473,17 @@ impl Orders {
                 return Err(Refusal::NoReason);
             }
         }
+        if let Command::Answer { number, .. } = &command {
+            let Stage::Working { asked: Some(Asked { number: current, .. }), .. } = &order.stage else {
+                return Err(Refusal::NotNow(id));
+            };
+            if current != number {
+                return Err(Refusal::NotNow(id));
+            }
+            if note.is_empty() {
+                return Err(Refusal::NoAnswer);
+            }
+        }
         order.commands.push(key);
         let extra = order.commands.len().saturating_sub(COMMANDS_KEPT);
         order.commands.drain(..extra);
@@ -445,6 +521,10 @@ impl Orders {
                 }
                 None
             }
+            Command::Answer { .. } => {
+                order.settle(by, &note, now_ms);
+                None
+            }
             Command::Pause => {
                 order.paused = true;
                 None
@@ -459,14 +539,17 @@ impl Orders {
                 None
             }
         };
-        if !matches!(kind, CommandKind::Pause | CommandKind::Resume) {
+        if !matches!(kind, CommandKind::Pause | CommandKind::Resume | CommandKind::Answer) {
             order.forgiven = order.attempts.len() + usize::from(attempt.is_some());
         }
         self.tell(id, now_ms, told);
-        let actions = match attempt {
+        let mut actions = match attempt {
             Some(attempt) => self.attempted(id, attempt),
             None => self.follow(id).1,
         };
+        if kind == CommandKind::Answer {
+            actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
+        }
         Ok((Receipt::Applied, actions))
     }
 
@@ -519,8 +602,38 @@ impl Orders {
     }
 }
 
+impl Order {
+    fn settle(&mut self, by: &Person, text: &str, now_ms: u64) {
+        let Stage::Working { step, run, since_ms, held, asked, .. } = &mut self.stage else { return };
+        let Some(Asked { number, question, since_ms: asked_at_ms }) = asked.take() else { return };
+        match held {
+            Some(held) => held.since_ms = held.since_ms.min(asked_at_ms),
+            None => *since_ms += now_ms.saturating_sub(asked_at_ms),
+        }
+        self.answers.push(Answer {
+            number,
+            step: step.clone(),
+            run: run.clone(),
+            question,
+            by: by.clone(),
+            text: text.to_owned(),
+            at_ms: now_ms,
+            heard: false,
+            noted: false,
+        });
+    }
+}
+
 fn ignored() -> Change {
     (Receipt::AlreadyDone, Vec::new())
+}
+
+fn unnoted(order: &Order) -> impl Iterator<Item = Action> {
+    order.answers.iter().filter(|answer| !answer.noted).map(|answer| {
+        let step = order.pipeline.step(&answer.step);
+        let step = step.map_or_else(|| answer.step.to_string(), |step| step.name.clone());
+        Action::Write(Write::Answer { order: order.id, answer: answer.clone(), step })
+    })
 }
 
 fn pending(order: &Order) -> Option<Action> {
@@ -582,6 +695,11 @@ fn advance(order: &Order, last: &Attempt) -> (Stage, Vec<NewsKind>) {
 fn history(found: &Found) -> Vec<News> {
     let placed =
         News { order: found.id, at_ms: found.at_ms, kind: NewsKind::Placed { by: found.by.clone() } };
+    let answers = found.answers.iter().map(|answer| {
+        let (by, step, note) = (answer.by.clone(), Some(answer.step.clone()), answer.text.clone());
+        let kind = NewsKind::Commanded { by, command: CommandKind::Answer, step, note };
+        News { order: found.id, at_ms: answer.at_ms, kind }
+    });
     let attempts = found.attempts.iter().map(|attempt| {
         let kind = match &attempt.by {
             None => NewsKind::Delivered {
@@ -600,11 +718,13 @@ fn history(found: &Found) -> Vec<News> {
         };
         News { order: found.id, at_ms: attempt.at_ms, kind }
     });
-    std::iter::once(placed).chain(attempts).collect()
+    let mut all: Vec<_> = std::iter::once(placed).chain(attempts).chain(answers).collect();
+    all.sort_by_key(|news| news.at_ms);
+    all
 }
 
 fn rebuild(found: Found) -> Order {
-    let Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, at_ms } = found;
+    let Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, answers, at_ms } = found;
     let trouble = pipeline.as_ref().err().cloned();
     let pipeline = pipeline.unwrap_or_else(|_| Pipeline::plain());
     let done = attempts.last().is_some_and(|last| {
@@ -642,6 +762,8 @@ fn rebuild(found: Found) -> Order {
         described,
         forgiven: 0,
         commands: Vec::new(),
+        questions: answers.iter().map(|answer| answer.number).max().unwrap_or_default(),
+        answers,
         placed_at_ms: at_ms,
     }
 }

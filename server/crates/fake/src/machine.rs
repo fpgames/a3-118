@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     pin::pin,
     sync::{Arc, Mutex},
     time::Duration,
@@ -91,7 +92,8 @@ impl Machine {
     pub fn start(server: &str, token: &str, script: Script) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
         let (server, token) = (server.to_owned(), token.to_owned());
-        let hands = Hands { server, token, script, seen: seen.clone(), replies: replies.clone() };
+        let works = Mutex::default();
+        let hands = Hands { server, token, script, seen: seen.clone(), replies: replies.clone(), works };
         Self { seen, replies, task: tokio::spawn(hands.work()) }
     }
 
@@ -114,6 +116,7 @@ struct Hands {
     script: Script,
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
+    works: Mutex<BTreeMap<String, Value>>,
 }
 
 impl Hands {
@@ -136,6 +139,7 @@ impl Hands {
                         "work" => self.answer(&http, data).await,
                         "hello" => self.prepare(&http, &data).await,
                         "look" => self.look(&http, &data).await,
+                        "reply" => self.hear(&http, data).await,
                         _ => {}
                     }
                 }
@@ -165,19 +169,42 @@ impl Hands {
             let url = format!("{}/v1/runs/{run}/{path}", self.server);
             http.post(url).bearer_auth(&self.token).json(body).send()
         };
+        self.works.lock().unwrap().insert(run.clone(), work.clone());
         let bodies = (self.script)(&work);
         let opened = bodies.first().and_then(|body| body.get("kind")) != Some(&json!("unfit"));
         if opened && post("session", &json!({ "session": main })).await.is_err() {
             return;
         }
+        self.hand_in(http, &run, bodies).await;
+    }
+
+    async fn hand_in(&self, http: &reqwest::Client, run: &str, bodies: Vec<Value>) {
         for body in bodies {
-            let Ok(reply) = post("result", &body).await else { return };
+            let asks = body.get("question").is_some();
+            let url = format!("{}/v1/runs/{run}/{}", self.server, if asks { "question" } else { "result" });
+            let Ok(reply) = http.post(url).bearer_auth(&self.token).json(&body).send().await else { return };
             let accepted = reply.status().is_success();
             let reply = reply.json().await.unwrap_or_default();
             self.replies.lock().unwrap().push(reply);
-            if accepted {
+            if accepted && !asks {
                 return;
             }
+        }
+    }
+
+    async fn hear(&self, http: &reqwest::Client, reply: Value) {
+        let run = reply.get("run").and_then(Value::as_str).unwrap().to_owned();
+        let number = reply.get("number").and_then(Value::as_u64).unwrap();
+        let Some(mut work) = self.works.lock().unwrap().get(&run).cloned() else { return };
+        work.as_object_mut().unwrap().insert("reply".to_owned(), reply);
+        self.seen.lock().unwrap().push(work.clone());
+        let bodies = (self.script)(&work);
+        if bodies.is_empty() {
+            return;
+        }
+        let url = format!("{}/v1/runs/{run}/replies/{number}", self.server);
+        if http.post(url).bearer_auth(&self.token).send().await.is_ok() {
+            self.hand_in(http, &run, bodies).await;
         }
     }
 }

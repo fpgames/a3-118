@@ -6,8 +6,8 @@ use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
     FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Machine, MachineId, MainSession, Model,
     NOTE_LIMIT, News, ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId,
-    Placing, Project, Prompt, RUN_LIMIT, RepoId, RunId, SessionId, Skill, Spec, Stage, StepId, StepKind,
-    TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet, orders::Orders,
+    Placing, Project, Prompt, Question, RUN_LIMIT, RepoId, RunId, SessionId, Skill, Spec, Stage, StepId,
+    StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -90,6 +90,14 @@ pub struct Work {
     pub order: Option<OrderId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub run: RunId,
+    pub number: u32,
+    pub by: Person,
+    pub text: String,
+}
+
 pub type StepKey = (PipelineId, StepId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +116,8 @@ pub enum Event {
     Asked { run: RunId, ask: Ask },
     Attached { run: RunId, machine: MachineId, session: SessionId },
     Prompted { run: RunId, machine: MachineId, prompt: Option<Prompt> },
+    Questioned { run: RunId, machine: MachineId, question: Question },
+    Heard { run: RunId, machine: MachineId, number: u32 },
     Offered { run: RunId, machine: MachineId, offers: Vec<Offer> },
     Stored { run: RunId, machine: MachineId, numbers: Vec<u32> },
     Pushed { run: RunId, machine: MachineId, code: Code },
@@ -118,6 +128,7 @@ pub enum Event {
     PullOpened { order: OrderId, pull: u64, template: String },
     Started { order: OrderId, run: RunId },
     Recorded { order: OrderId, run: RunId },
+    Noted { order: OrderId, number: u32 },
     Readied { order: OrderId },
     Cancelled { order: OrderId },
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
@@ -136,6 +147,7 @@ pub enum Event {
 pub enum Action {
     Send { machine: MachineId, work: Work },
     Drop { machine: MachineId, run: RunId },
+    Reply { machine: MachineId, reply: Reply },
     Start { order: OrderId },
     Prepare { machine: MachineId },
     Write(Write),
@@ -245,6 +257,16 @@ pub enum Refusal {
     NoSuchStep(StepId),
     #[error("退回要写原因")]
     NoReason,
+    #[error("选一个，或者自己写一句")]
+    NoAnswer,
+    #[error("问题不能空着，最多 {NOTE_LIMIT} 字节。选项最多 6 个，每个写一句话，不能重复")]
+    BadQuestion,
+    #[error("这件活没有下单的人可以问。缺什么写进结论里交")]
+    NobodyToAsk,
+    #[error("上一个问题还没答。现在结束这一轮，答案来了会发给你，照着做完再问下一个")]
+    StillAsking,
+    #[error("问下单人的事还没听到答案，不能交。现在结束这一轮，答案来了会发给你，照着做完再交")]
+    Unanswered,
 }
 
 const PREPARE_LIMIT_MS: u64 = 60 * 60 * 1000;
@@ -515,6 +537,13 @@ impl Factory {
                 let told = order.map(|order| self.orders.prompted(order, &id, prompt, now_ms));
                 Ok((told.unwrap_or(Receipt::AlreadyDone), Vec::new()))
             }
+            Event::Questioned { run, machine, question } => self.question(&run, &machine, question, now_ms),
+            Event::Heard { run, machine, number } => {
+                let run = self.mine(&run, &machine)?;
+                let (id, order) = (run.id.clone(), run.order);
+                let heard = order.map(|order| self.orders.heard(order, &id, number));
+                Ok((heard.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+            }
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
             Event::Pushed { run, machine, code } => self.pushed(&run, &machine, code, now_ms),
@@ -533,10 +562,20 @@ impl Factory {
             }
             Event::Started { order, run } => self.start(order, run, now_ms),
             Event::Recorded { order, run } => self.orders.recorded(order, &run, now_ms),
+            Event::Noted { order, number } => {
+                self.orders.noted(order, number);
+                Ok(done())
+            }
             Event::Readied { order } => self.orders.readied(order, now_ms),
             Event::Cancelled { order } => self.orders.cancelled(order, now_ms),
             Event::Commanded { order, key, by, command, run } => {
-                self.orders.command(order, key, &by, command, &run, now_ms)
+                let answers = matches!(command, Command::Answer { .. });
+                let (receipt, mut actions) = self.orders.command(order, key, &by, command, &run, now_ms)?;
+                if answers && receipt == Receipt::Applied {
+                    let theirs = self.runs.values().filter(|run| run.order == Some(order));
+                    actions.extend(theirs.flat_map(|run| self.replies(run)));
+                }
+                Ok((receipt, actions))
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
             Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
@@ -551,24 +590,32 @@ impl Factory {
                 Ok(done())
             }
             Event::Preparing { machine, run } => self.start_preparing(machine, run, now_ms),
-            Event::Rechecked { machine } => {
-                if !self.machines.contains_key(&machine) {
-                    return Err(Refusal::UnknownMachine(machine));
-                }
-                let checking =
-                    self.fit(&machine).is_none_or(|fit| matches!(fit.state, FitState::Checking { .. }));
-                if checking {
-                    return Ok((Receipt::AlreadyDone, Vec::new()));
-                }
-                self.fits.remove(&machine);
-                self.refitted = true;
-                Ok(done())
-            }
+            Event::Rechecked { machine } => self.recheck(machine),
             Event::Joined { machine } => self.join(machine, now_ms),
             Event::Tuned { machine, tuning } => self.tune(machine, tuning),
             Event::Left { machine } => self.leave(machine),
             Event::Chosen { step, model } => self.choose(step, model),
         }
+    }
+
+    fn question(&mut self, id: &RunId, machine: &MachineId, question: Question, now_ms: u64) -> Change {
+        let order = self.open_run(id, machine)?.order.ok_or(Refusal::NobodyToAsk)?;
+        if !question.is_sound() {
+            return Err(Refusal::BadQuestion);
+        }
+        Ok((self.orders.questioned(order, id, question, now_ms)?, Vec::new()))
+    }
+
+    fn recheck(&mut self, machine: MachineId) -> Change {
+        if !self.machines.contains_key(&machine) {
+            return Err(Refusal::UnknownMachine(machine));
+        }
+        if self.fit(&machine).is_none_or(|fit| matches!(fit.state, FitState::Checking { .. })) {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        }
+        self.fits.remove(&machine);
+        self.refitted = true;
+        Ok(done())
     }
 
     fn start_preparing(&mut self, machine: MachineId, run: RunId, now_ms: u64) -> Change {
@@ -695,9 +742,32 @@ impl Factory {
                 actions.push(Action::Send { machine: machine.clone(), work: work(run) });
             }
         }
+        let theirs = self.runs().filter(|run| run.machine == machine);
+        actions.extend(theirs.flat_map(|run| self.replies(run)));
         self.away_since.remove(&machine);
         self.online.insert(machine);
         Ok((Receipt::Applied, actions))
+    }
+
+    fn replies(&self, run: &Run) -> Vec<Action> {
+        let order = run.order.filter(|_| run.state.is_open()).and_then(|id| self.orders.get(id));
+        let answers = order.into_iter().flat_map(|order| &order.answers);
+        let unheard = answers.filter(|answer| answer.run == run.id && !answer.heard);
+        let replies = unheard.map(|answer| Action::Reply {
+            machine: run.machine.clone(),
+            reply: Reply {
+                run: run.id.clone(),
+                number: answer.number,
+                by: answer.by.clone(),
+                text: answer.text.clone(),
+            },
+        });
+        replies.collect()
+    }
+
+    fn is_waiting_for_an_answer(&self, order: OrderId) -> bool {
+        let stage = self.orders.get(order).map(|order| &order.stage);
+        matches!(stage, Some(Stage::Working { asked: Some(_), .. }))
     }
 
     fn tick(&mut self, now_ms: u64) {
@@ -717,13 +787,14 @@ impl Factory {
             .values()
             .filter(|run| run.state.is_open() && away(&run.machine))
             .filter_map(|run| run.order)
+            .filter(|order| !self.is_waiting_for_an_answer(*order))
             .collect();
         for order in stuck {
             self.orders.overdue(order, AWAY, now_ms);
         }
         let too_long: Vec<_> = self
             .orders()
-            .filter(|order| matches!(order.stage, Stage::Working { since_ms, held: None, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
+            .filter(|order| matches!(order.stage, Stage::Working { since_ms, held: None, asked: None, .. } if now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS))
             .map(|order| order.id)
             .collect();
         for order in too_long {

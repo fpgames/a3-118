@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
-import { Model, type Prompt, type RunResult, type Work } from "../generated/protocol.ts";
+import { Model, type Prompt, type Reply, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
-import { briefing, handing, lacking, nudge, resume } from "./hand-in.ts";
+import { briefing, handing, lacking, nudge, resume, told } from "./hand-in.ts";
 import * as models from "./models.ts";
 import { Home, createProjects, type Homes } from "./project.ts";
 
@@ -19,6 +19,8 @@ const Note = z.discriminatedUnion("kind", [
     model: Model.optional(),
     quietSinceMs: z.number().optional(),
     calls: z.number().default(0),
+    asking: z.boolean().default(false),
+    answered: z.number().default(0),
   }),
 ]);
 type Note = z.infer<typeof Note>;
@@ -78,6 +80,7 @@ export interface Machine {
   readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly wait: (run: string) => Promise<Waited>;
+  readonly asking: (run: string, session: string | undefined) => Promise<boolean>;
   readonly step: () => Promise<void>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
@@ -116,6 +119,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
   const alive = new Set<string>();
+  const asking = new Set<string>();
+  const replies = new Map<string, Reply>();
   const seen = new Map<string, Seen>();
   const refused = new Set<string>();
   const sheets = new Map<string, string>();
@@ -150,6 +155,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       seen.delete(run);
       refused.delete(run);
       sheets.delete(run);
+      asking.delete(run);
+      replies.delete(run);
     }
     const kept = [...(await recall())].filter(([known]) => !runs.includes(known));
     if (kept.length !== (await recall()).size) await remember(new Map(kept));
@@ -256,7 +263,8 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       if (!(await link.attach(run, session.id))) return;
       const hostRun = await send(session, run, text);
       const about = { delivers, team, ...(model === undefined ? {} : { model }) };
-      await write(run, { kind: "asked", session: session.id, hostRun, reminders: 0, calls: 0, ...about });
+      const start = { reminders: 0, calls: 0, asking: false, answered: 0 };
+      await write(run, { kind: "asked", session: session.id, hostRun, ...start, ...about });
       waiting.delete(run);
     } catch (error) {
       if (!(error instanceof CindyError)) throw error;
@@ -291,7 +299,29 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     await write(run, { ...note, session: session.id, hostRun, calls, quietSinceMs: undefined });
   };
 
+  const pass = async (run: string, reply: Reply): Promise<void> => {
+    const note = (await recall()).get(run);
+    if (note?.kind !== "asked") return;
+    try {
+      if (reply.number > note.answered) {
+        if ((await cindy.getRun(note.hostRun)).kind !== "answered") return;
+        const session = await cindy.getSession(note.session);
+        const hostRun = await cindy.send(session, `${run}-answer-${reply.number}`, told(reply, note.team));
+        const fresh = { reminders: 0, quietSinceMs: undefined, asking: false, answered: reply.number };
+        await write(run, { ...note, session: session.id, hostRun, ...fresh });
+      }
+      if (await link.heard(run, reply.number)) replies.delete(run);
+    } catch (error) {
+      if (!(error instanceof CindyError)) throw error;
+      if (!error.retryable) await giveBack(run, note.session, error.message);
+    }
+  };
+
   const watch = async (run: string, note: Asked): Promise<void> => {
+    if (note.asking) {
+      await isPrompted(run, note.session);
+      return;
+    }
     const quietMs = nowMs() - (note.quietSinceMs ?? nowMs());
     if (await isPrompted(run, note.session)) {
       if (note.quietSinceMs !== undefined) await write(run, { ...note, quietSinceMs: undefined });
@@ -407,6 +437,11 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       if (note?.kind === "asked") await write(run, { ...note, reminders: 0, quietSinceMs: undefined });
       alive.delete(run);
     }
+    for (const run of [...asking]) {
+      const note = (await recall()).get(run);
+      if (note?.kind === "asked") await write(run, { ...note, asking: true, quietSinceMs: undefined });
+      asking.delete(run);
+    }
   };
 
   const sheet = async (run: string, session: string): Promise<Sheet> => {
@@ -420,6 +455,11 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     sheet,
     inspect,
     wait,
+    asking: async (run, session) => {
+      asking.add(run);
+      const note = (await recall()).get(run);
+      return session === undefined || note === undefined || note.session === session;
+    },
     settled: (run) => {
       settled.add(run);
     },
@@ -431,6 +471,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const busy = waiting.size > 0 || (await recall()).size > 0;
       const heard = await link.next(busy || projects.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
       const { works, dropped, looks, open, repos } = heard;
+      for (const reply of heard.replies) replies.set(reply.run, reply);
       if (repos) projects.want(repos);
       for (const look of looks) void show(look);
       const known = [...waiting.keys(), ...(await recall()).keys()];
@@ -443,6 +484,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       await prepare();
       for (const one of [...waiting.values()]) await ask(one);
       await catchUp();
+      for (const [run, reply] of [...replies]) await pass(run, reply);
       for (const [run, note] of await recall()) {
         if (note.kind === "asked") await collect(run, note);
       }

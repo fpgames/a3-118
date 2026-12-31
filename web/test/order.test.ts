@@ -6,6 +6,7 @@ import {
   about,
   ago,
   amount,
+  answerOf,
   cells,
   choices,
   clock,
@@ -207,6 +208,27 @@ describe("会话弹出卡片", () => {
   });
 });
 
+describe("会话有事要问", () => {
+  const asked = { number: 1, question: "暖光还是冷光", since_ms: 0 };
+  const one = order(1, { step: "sketch", state: { ...working, asked } });
+
+  test("算等你，卡片上直接写着问什么", () => {
+    expect(mood(one)).toBe("asking");
+    expect(where(one)).toEqual(["sketch"]);
+    expect(status(one, 60_000)).toBe("等你回答");
+    expect(gist(one)).toBe("暖光还是冷光");
+  });
+
+  test("选的和写的合成一句话", () => {
+    expect([answerOf("暖光", " "), answerOf(undefined, " 都行 "), answerOf("暖光", "别太亮")]).toEqual([
+      "暖光",
+      "都行",
+      "暖光。别太亮",
+    ]);
+    expect(answerOf(undefined, "")).toBe("");
+  });
+});
+
 describe("动态", () => {
   const event = (seq: number, news: EventView["news"]): EventView => ({ seq, order: 1, at_ms: 0, news });
 
@@ -219,6 +241,10 @@ describe("动态", () => {
     );
     expect(said({ kind: "pushed", step: "pick", commits: 2, files: 3 })).toBe(
       "「挑一张」推了代码，2 个提交，3 个文件",
+    );
+    expect(said({ kind: "questioned", step: "pick", question: "多高" })).toBe("「挑一张」的会话想问：多高");
+    expect(said({ kind: "commanded", by: "someone", command: "answer", step: "pick", note: "一米" })).toBe(
+      "someone 答了：一米",
     );
     expect(said({ kind: "answered", step: "pick" })).toBe("有人处理了，「挑一张」接着做");
     expect(

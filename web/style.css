@@ -675,6 +675,32 @@ dialog .options {
   flex-wrap: nowrap;
 }
 
+.banner.reply {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.reply .asked {
+  font-size: 17px;
+  line-height: 27px;
+  white-space: pre-line;
+}
+.reply .ticks {
+  margin: 0;
+}
+.reply .tick small {
+  grid-column: 1;
+}
+.reply textarea {
+  margin: 0;
+}
+.reply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
 .flow {
   position: relative;
   display: flex;

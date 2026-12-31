@@ -4,7 +4,7 @@ import type { Command, CommandKind, OrderView } from "../generated/protocol.ts";
 import { Big } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 
-export type Question = CommandKind;
+export type Question = Exclude<CommandKind, "answer">;
 
 interface Words {
   readonly title: string;
