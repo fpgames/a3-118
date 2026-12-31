@@ -920,9 +920,17 @@ test("独立评审新开主线会话，重连只能取自己的材料，直接�
   await steps(1);
   cindy.finish("r1", "做好");
   await steps(1);
-  link.coming.push({ run: "r2", text: "核对", session: "s-1", review: true, branch: "HEAD", repo: REPO.id });
+  link.coming.push({
+    run: "r2",
+    text: "核对",
+    session: "s-1",
+    review: true,
+    permission: "auto",
+    branch: "HEAD",
+    repo: REPO.id,
+  });
   await steps(1);
-  expect(cindy.places.get("s-2")).toMatchObject({ branch: "HEAD", review: true });
+  expect(cindy.places.get("s-2")).toMatchObject({ branch: "HEAD", review: true, permission: "auto" });
   expect(cindy.titles.get("s-2")).toBe("工厂独立评审 game");
   expect(cindy.sent.get("host-r2")?.text).toContain("直接回复完整报告");
   restart();
@@ -933,4 +941,30 @@ test("独立评审新开主线会话，重连只能取自己的材料，直接�
   cindy.finish("r2", "结论：待核实");
   await steps(1);
   expect(link.results.at(-1)).toEqual(["r2", { kind: "answered", session: "s-2", answer: "结论：待核实" }]);
+});
+
+test("权限只在对应项目开新会话时设置，续做不会重开或改权", async () => {
+  link.repos = [REPO];
+  await steps(1);
+  await breathe();
+  await steps(1);
+  const place = { branch: "a3-118/12", repo: REPO.id };
+  link.coming.push({ ...place, run: "r1", text: "开发", permission: "ask" });
+  await steps(1);
+  const original = { project: "/projects/game-factory-1", branch: place.branch, permission: "ask" };
+  expect(cindy.places.get("s-1")).toEqual(original);
+  cindy.finish("r1", "做好");
+  await steps(1);
+  link.coming.push({ ...place, run: "r2", text: "继续", session: "s-1", permission: "bypassPermissions" });
+  await steps(1);
+  expect(cindy.sessions.size).toBe(1);
+  expect(cindy.places.get("s-1")).toEqual(original);
+  expect(cindy.sent.get("host-r2")?.session).toBe("s-1");
+});
+
+test("没指明项目时不在默认目录开完全访问会话", async () => {
+  link.coming.push({ run: "r1", text: "开发", permission: "bypassPermissions" });
+  await steps(1);
+  expect(cindy.sessions.size).toBe(0);
+  expect(link.results.at(-1)).toMatchObject(["r1", { kind: "failed" }]);
 });

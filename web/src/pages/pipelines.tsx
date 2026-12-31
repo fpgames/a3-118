@@ -36,6 +36,7 @@ import { Count, Field, Segments } from "../parts/field.tsx";
 import { useHere } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
 import { Select } from "../parts/menu.tsx";
+import { SessionSettings } from "./sessions.tsx";
 import { ReviewSettings } from "./review.tsx";
 import { Models } from "./models.tsx";
 
@@ -91,9 +92,12 @@ export function Pipelines(props: PipelinesProps) {
     <main>
       <div class="head">
         <h1>流水线</h1>
-        <p>流水线保存在项目仓库，评审设置保存在工厂。新订单按生效后的设置执行。</p>
+        <p>流水线保存在项目仓库，会话和评审设置保存在工厂。新订单按生效后的设置执行。</p>
         {admin && (
           <div class="doings">
+            {workshop.sessions && (
+              <SessionSettings api={api} machines={machines} saved={workshop.sessions} refresh={refresh} />
+            )}
             {workshop.review && <ReviewSettings api={api} saved={workshop.review} refresh={refresh} />}
             <Small
               onClick={() => {
@@ -616,16 +620,17 @@ function ModelField({ api, admin, machines, pipeline, step, chosen, refresh }: M
           setOpen(true);
         }}
       >
-        <b>{modelText(known) ?? "跟着机器的默认"}</b>
+        <b>{modelText(known) ?? "跟着开发会话的设置"}</b>
         <small>{known?.source ?? ""}</small>
       </button>
       {open && (
         <Models
+          project
           api={api}
           machines={online}
           machine={online[0]?.machine ?? ""}
           chosen={known}
-          without="跟着机器的默认"
+          without="跟着开发会话的设置"
           choose={choose}
           close={() => {
             setOpen(false);

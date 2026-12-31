@@ -236,13 +236,23 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     for (const { id, state } of tell) await link.prepared(id, state);
   };
 
-  const fresh = async ({ run, branch, repo, review }: Work, model: Model | undefined): Promise<Session> => {
+  const fresh = async (
+    { run, branch, repo, review, permission }: Work,
+    model: Model | undefined,
+  ): Promise<Session> => {
     const directory = projects.directory(repo ?? undefined);
     if (branch && !directory) throw new CindyError("NOT_READY", "这台电脑上的项目还没准备好", true);
     const place =
       directory && branch
-        ? { project: directory, branch, ...(review === true ? { review: true } : {}) }
+        ? {
+            project: directory,
+            branch,
+            ...(permission ? { permission } : {}),
+            ...(review === true ? { review: true } : {}),
+          }
         : undefined;
+    if (permission && (!place || !repo))
+      throw new CindyError("NOT_READY", "会话权限只能用在对应的项目里", false);
     if (review === true && (!place || branch !== "HEAD"))
       throw new CindyError("NOT_READY", "评审只能在主线新开会话", false);
     const title =

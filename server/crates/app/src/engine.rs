@@ -141,6 +141,7 @@ impl Engine {
                     repo: supply.first().clone(),
                     given,
                     fits: BTreeMap::new(),
+                    sessions: Box::default(),
                     review: a3_core::ReviewPolicy::default(),
                 },
                 Kept::default(),
@@ -416,6 +417,9 @@ impl Engine {
                 info!(%repo, %machine, "再查一次缺不缺东西");
                 answer(reply, self.apply(Some(&repo), Event::Rechecked { machine }).await);
             }
+            Local::Sessions { sessions, reply } => {
+                answer(reply, self.apply(Some(&repo), Event::SessionsChanged { sessions }).await);
+            }
             Local::Review { policy, reply } => {
                 answer(reply, self.apply(Some(&repo), Event::ReviewChanged { policy }).await);
             }
@@ -504,6 +508,7 @@ impl Engine {
                 repo: repo.clone(),
                 given,
                 fits: BTreeMap::new(),
+                sessions: Box::default(),
                 review: a3_core::ReviewPolicy::default(),
             },
             kept,
@@ -710,6 +715,7 @@ impl Engine {
         }
         let chosen = factory.models().iter();
         Bench {
+            sessions: factory.sessions().clone(),
             review: factory.review_policy().clone(),
             commit: factory.commit().map(ToOwned::to_owned),
             config: factory.config().cloned(),
@@ -759,6 +765,12 @@ impl Engine {
     }
 
     async fn keep_key(&mut self, machine: MachineId, key: String) -> Result<(), Trouble> {
+        if let Some(known) = self.works.machine(&machine)
+            && known.tuning.full_access
+        {
+            let tuning = a3_core::Tuning { full_access: false, ..known.tuning.clone() };
+            self.apply(None, Event::Tuned { machine: machine.clone(), tuning }).await?;
+        }
         let store = self.store.as_mut().ok_or(Trouble::NoStore)?;
         store.give_key(&machine, &key).await.map_err(|problem| {
             error!("接入码没存下来。{problem}");

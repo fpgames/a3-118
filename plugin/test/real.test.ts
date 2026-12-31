@@ -11,6 +11,7 @@ const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unuse
   fs: unused,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
   tasks: {
+    capabilities: () => ({ createPermissionMode: true }),
     create: unused,
     get: unused,
     send: unused,
@@ -333,6 +334,31 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
   ]);
   await cindy.createSession("review", "独立评审", model(), { ...place, branch: "HEAD", review: true });
   expect(asked.at(-1)).toMatchObject({ baseRef: "origin/HEAD", permissionMode: "ask", useWorktree: true });
+  for (const permission of ["ask", "auto", "bypassPermissions"] as const) {
+    await cindy.createSession("dev-" + permission, "开发", model(), { ...place, permission });
+    expect(asked.at(-1)).toMatchObject({
+      permissionMode: permission,
+      baseRef: "origin/a3-118/12",
+      useWorktree: true,
+    });
+    await cindy.createSession("check-" + permission, "评审", model(), {
+      ...place,
+      branch: "HEAD",
+      review: true,
+      permission,
+    });
+    expect(asked.at(-1)).toMatchObject({
+      permissionMode: permission,
+      baseRef: "origin/HEAD",
+      useWorktree: true,
+    });
+  }
+  const old = realCindy({ ...raw({ get, capabilities: () => ({}) }), targets }, unused);
+  const before = asked.length;
+  await expect(
+    old.createSession("blocked", "开发", undefined, { ...place, permission: "ask" }),
+  ).rejects.toMatchObject({ code: "TOO_OLD" });
+  expect(asked).toHaveLength(before);
   const stale = realCindy(
     {
       ...raw({ get }),

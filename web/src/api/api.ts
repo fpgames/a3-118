@@ -22,6 +22,7 @@ import {
   type PlaceOrder,
   type SavePipeline,
   type ReviewPolicy,
+  type Sessions,
   type Tuning,
 } from "../generated/protocol.ts";
 
@@ -55,6 +56,8 @@ export interface Api {
   readonly remove: (machine: string) => Promise<Answer<ResultReply>>;
   readonly models: (machine: string) => Promise<Answer<Catalog>>;
   readonly workshop: () => Promise<Answer<Workshop>>;
+  readonly sessions: (sessions: Sessions) => Promise<Answer<ResultReply>>;
+  readonly projectModels: (machine: string) => Promise<Answer<Catalog>>;
   readonly review: (policy: ReviewPolicy) => Promise<Answer<ResultReply>>;
   readonly choose: (chosen: Chosen) => Promise<Answer<ResultReply>>;
   readonly save: (pipeline: SavePipeline) => Promise<Answer<Proposal>>;
@@ -134,6 +137,8 @@ export function createApi(send: typeof fetch, project?: string): Api {
     remove: (name) => ask(ResultReply, machine(name), {}, "DELETE"),
     models: (name) => ask(Catalog, `${machine(name)}/models`),
     workshop: () => ask(Workshop, `${here}/workshop`),
+    sessions: (sessions) => ask(ResultReply, `${here}/workshop/sessions`, sessions, "PUT"),
+    projectModels: (name) => ask(Catalog, `${here}/workshop/machines/${encodeURIComponent(name)}/models`),
     review: (policy) => ask(ResultReply, `${here}/workshop/review`, policy, "PUT"),
     choose: (chosen) => ask(ResultReply, `${here}/workshop/models`, chosen, "PUT"),
     save: (pipeline) => ask(Proposal, `${here}/workshop/pipelines`, pipeline),

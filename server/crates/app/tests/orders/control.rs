@@ -688,11 +688,16 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     let machine = Machine::diligent(&server.url, &made("a"));
     server.online("win-1", true).await;
 
+    server.tune("win-1", json!({"enabled":true, "full_access":true, "slots":2})).await;
+    assert_eq!(server.station("win-1").await["tuning"]["full_access"], true);
     let other = knock(&made("b")).await.1;
     assert_eq!(server.refused(Method::POST, &admit(&other), named("win-1")).await.0, "repeated_machine");
     drop(machine);
     server.online("win-1", false).await;
     server.done(Method::POST, &admit(&other), named("win-1")).await;
+    let replaced = server.station("win-1").await;
+    assert_eq!(replaced["tuning"]["full_access"], false);
+    assert_eq!(replaced["tuning"]["slots"], 2);
     let _again = Machine::diligent(&server.url, &made("b"));
     server.online("win-1", true).await;
     assert_eq!(knock(&made("a")).await.0, StatusCode::OK, "被换下来的那把钥匙不再算数，要重新等同意");
@@ -702,6 +707,61 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     assert_eq!(knock(&made("c")).await.0, StatusCode::UNAUTHORIZED);
     server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
     assert_eq!(knock(&made("b")).await.0, StatusCode::UNAUTHORIZED, "移除的机器不会自己冒出来");
+}
+
+#[tokio::test]
+async fn session_choices_are_project_admin_only_and_survive_restart_without_authorizing_merges() {
+    let (github, db) = (workshop().await, Database::new().await);
+    github.allow("owner", "admin");
+    github.allow("member", "write");
+    let server = Server::with(&github, &db).await;
+    let (_, owner) = server.enter(&github, "owner").await;
+    let (_, member) = server.enter(&github, "member").await;
+    let model: Value = serde_json::from_str(LUNA).unwrap();
+    let path = "/v1/workshop/sessions";
+    let initial = server.bench().await;
+    assert_eq!(initial["sessions"]["development"]["permission"], "auto");
+    assert_eq!(initial["sessions"]["review"]["permission"], "ask");
+    let proposed = json!({"revision":0,"by":"member","development":{"permission":"ask"},
+        "review":{"permission":"bypassPermissions","model":model}});
+    assert_eq!(
+        server.call_as("", &member, Method::PUT, path, proposed.clone()).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let mut broken = proposed.clone();
+    broken["review"]["permission"] = json!("unknown");
+    assert!(!server.call(Method::PUT, path, broken).await.0.is_success());
+    let mut bad_model = proposed.clone();
+    bad_model["review"]["model"]["provider"] = json!("");
+    assert_eq!(server.call(Method::PUT, path, bad_model).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(server.call_as("", &owner, Method::PUT, path, proposed.clone()).await.0, StatusCode::OK);
+    assert_eq!(server.call(Method::PUT, path, proposed.clone()).await.0, StatusCode::CONFLICT);
+    drop(server);
+    let server = Server::with(&github, &db).await;
+    let fresh = server.bench().await;
+    let mut expected = proposed;
+    expected["revision"] = json!(1);
+    expected["by"] = json!("owner");
+    assert_eq!(fresh["sessions"], expected);
+    assert_eq!(fresh["review"], initial["review"]);
+    let machine = server.machine();
+    server.online("mac-7", true).await;
+    let models = "/v1/workshop/machines/mac-7/models";
+    let (_, owner) = server.enter(&github, "owner").await;
+    let (_, member) = server.enter(&github, "member").await;
+    assert_eq!(server.call_as("", &member, Method::GET, models, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        server
+            .call_as("", &owner, Method::GET, "/v1/workshop/machines/unrelated/models", Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, catalog) = server.call_as("", &owner, Method::GET, models, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!catalog["places"].as_array().unwrap().is_empty());
+    assert!(catalog["favorites"].is_null() && catalog["recents"].is_null());
+    drop(machine);
 }
 
 #[tokio::test]

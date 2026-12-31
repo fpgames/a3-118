@@ -143,6 +143,8 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/workshop", get(workshop))
         .route("/v1/workshop/models", put(choose))
         .route("/v1/workshop/review", put(review))
+        .route("/v1/workshop/sessions", put(sessions))
+        .route("/v1/workshop/machines/{machine}/models", get(project_models))
         .route("/v1/workshop/pipelines", post(save))
         .route("/v1/workshop/pipelines/{pipeline}", delete(remove))
         .route("/v1/workshop/proposals/{number}", post(accept).delete(withdraw))
@@ -988,6 +990,41 @@ async fn workshop(
     State(gate): State<Gate>,
 ) -> Result<Json<wire::Workshop>, Problem> {
     Ok(Json(convert::bench(gate.at(repo, |reply| Local::Bench { reply }).await?)))
+}
+
+async fn project_models(
+    Manager { repo, .. }: Manager,
+    State(gate): State<Gate>,
+    Path(machine): Path<String>,
+) -> Result<Json<wire::Catalog>, Problem> {
+    let machine = MachineId::parse(&machine)?;
+    let stations = gate.ask(|reply| Request::Machines { measure: false, reply }).await?;
+    if !stations.iter().any(|station| {
+        station.machine.id == machine && station.lent.iter().any(|project| project.repo == repo)
+    }) {
+        return Err(Problem::NotAllowed);
+    }
+    let looking = gate.ask(|reply| Request::Arrange(Arrange::Look { machine, reply }));
+    let mut catalog = timeout(LOOK_LIMIT, looking).await.map_err(|_| Trouble::NoAnswer)???;
+    catalog.favorites.clear();
+    catalog.recents.clear();
+    Ok(Json(catalog))
+}
+
+async fn sessions(
+    Manager { person, repo }: Manager,
+    State(gate): State<Gate>,
+    body: Body<wire::Sessions>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let Json(wire::Sessions { revision, development, review, .. }) = body?;
+    let sessions = Box::new(a3_core::Sessions {
+        revision,
+        development: convert::session(development),
+        review: convert::session(review),
+        by: Some(person),
+    });
+    let receipt = gate.at(repo, |reply| Local::Sessions { sessions, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
 }
 
 async fn review(

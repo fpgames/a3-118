@@ -77,6 +77,7 @@ impl Yard {
                         repo,
                         given: all(&[mac()]),
                         fits: BTreeMap::new(),
+                        sessions: Box::default(),
                         review: a3_core::ReviewPolicy::default(),
                     },
                     Kept::default(),
@@ -315,6 +316,7 @@ fn a_project_joins_once_and_leaves_when_nothing_is_open() {
         repo: RepoId::parse("Someone/Game").unwrap(),
         given: Given::new(),
         fits: BTreeMap::new(),
+        sessions: Box::default(),
         review: a3_core::ReviewPolicy::default(),
     };
     assert_eq!(site.works.open(again, Kept::default(), 1), Err(Refusal::RepeatedRepo(game())));
@@ -343,6 +345,7 @@ fn a_project_added_while_a_machine_is_connected_can_use_it() {
                 repo: game(),
                 given: all(&[mac(), win()]),
                 fits: BTreeMap::new(),
+                sessions: Box::default(),
                 review: a3_core::ReviewPolicy::default(),
             },
             Kept::default(),

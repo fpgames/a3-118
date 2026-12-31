@@ -36,6 +36,8 @@ pub enum RunState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
+    #[serde(default)]
+    pub permission: Option<crate::Permission>,
     #[serde(flatten)]
     pub kind: RunKind,
     pub id: RunId,
@@ -116,6 +118,7 @@ impl Run {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Work {
+    pub permission: Option<crate::Permission>,
     pub review: bool,
     pub run: RunId,
     pub session: Option<SessionId>,
@@ -180,6 +183,7 @@ pub enum Event {
     Tuned { machine: MachineId, tuning: Tuning },
     Left { machine: MachineId },
     Observed { order: OrderId, generation: u64, observation: Box<crate::Observation> },
+    SessionsChanged { sessions: Box<crate::Sessions> },
     ReviewChanged { policy: crate::ReviewPolicy },
     Chosen { step: StepKey, model: Option<Model> },
 }
@@ -217,6 +221,8 @@ pub enum Refusal {
     NotIndependent,
     #[error("正式 PR 评审设置已变，请刷新后再改")]
     ReviewChanged,
+    #[error("会话设置已变，请刷新后再改")]
+    SessionsChanged,
     #[error("启用评审要选 Skill，关闭评审时不能授权合并")]
     BadReview,
     #[error("这一步没有写要交代码，不用推")]
@@ -329,6 +335,7 @@ type Change = Result<(Receipt, Vec<Action>), Refusal>;
 
 #[derive(Debug)]
 pub struct Factory {
+    pub(crate) sessions: Box<crate::Sessions>,
     pub(crate) review: crate::ReviewPolicy,
     machines: BTreeMap<MachineId, Machine>,
     models: BTreeMap<StepKey, Model>,
@@ -363,6 +370,7 @@ impl Factory {
     pub fn new(machines: impl IntoIterator<Item = MachineId>) -> Self {
         Self {
             machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
+            sessions: Box::default(),
             review: crate::ReviewPolicy::default(),
             models: BTreeMap::new(),
             projects: None,
@@ -509,6 +517,10 @@ impl Factory {
         self.machines.get(id)
     }
 
+    pub fn sessions(&self) -> &crate::Sessions {
+        &self.sessions
+    }
+
     pub fn review_policy(&self) -> &crate::ReviewPolicy {
         &self.review
     }
@@ -565,6 +577,23 @@ impl Factory {
     pub(crate) fn busy(&self, machine: &MachineId) -> usize {
         let theirs = self.runs.values().filter(|run| run.machine == *machine && run.kind != RunKind::Prepare);
         theirs.filter(|run| run.state.is_open()).count()
+    }
+
+    fn change_sessions(&mut self, mut sessions: crate::Sessions) -> Change {
+        if sessions.revision != self.sessions.revision {
+            return Err(Refusal::SessionsChanged);
+        }
+        if sessions.by.is_none()
+            || [&sessions.development, &sessions.review]
+                .iter()
+                .any(|profile| profile.model.as_ref().is_some_and(|model| !model.is_sound()))
+        {
+            return Err(Refusal::BadModel);
+        }
+        sessions.revision += 1;
+        *self.sessions = sessions;
+        self.refitted = true;
+        Ok(done())
     }
 
     fn change(&mut self, event: Event, now_ms: u64) -> Change {
@@ -656,6 +685,7 @@ impl Factory {
             Event::Observed { order, generation, observation } => {
                 self.orders.observed(order, generation, *observation, now_ms)
             }
+            Event::SessionsChanged { sessions } => self.change_sessions(*sessions),
             Event::ReviewChanged { policy } => self.change_review(policy, now_ms),
             Event::Chosen { step, model } => self.choose(step, model),
         }
@@ -716,6 +746,7 @@ impl Factory {
             state: RunState::Sent,
             model: self.machines.get(&machine).and_then(|machine| machine.tuning.model.clone()),
             code: None,
+            permission: None,
             kind: RunKind::Prepare,
             tidied: false,
         };
@@ -798,10 +829,16 @@ impl Factory {
         Ok(done())
     }
 
-    fn model_for(&self, machine: &MachineId, pipeline: &PipelineId, step: &StepId) -> Option<Model> {
+    fn model_for(
+        &self,
+        machine: &MachineId,
+        pipeline: &PipelineId,
+        step: &StepId,
+        profile: &crate::Profile,
+    ) -> Option<Model> {
         let chosen = self.models.get(&(pipeline.clone(), step.clone()));
         let usual = || self.machines.get(machine).and_then(|machine| machine.tuning.model.as_ref());
-        chosen.or_else(usual).cloned()
+        chosen.or(profile.model.as_ref()).or_else(usual).cloned()
     }
 
     fn connect(&mut self, machine: MachineId, version: Option<String>) -> Change {
@@ -816,7 +853,9 @@ impl Factory {
         for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && run.state.is_open() {
-                if run.kind == RunKind::Review && !known.version.as_deref().is_some_and(supports_review) {
+                if !known.allows(run.permission)
+                    || run.kind == RunKind::Review && !known.version.as_deref().is_some_and(supports_review)
+                {
                     continue;
                 }
                 if run.state == RunState::Waiting {
@@ -983,9 +1022,20 @@ impl Factory {
         if self.machines.is_empty() {
             return Some(Wait::NoMachine);
         }
-        let mut suitable: Vec<_> = self.machines.values().filter(|machine| suits(machine, order)).collect();
+        let mut suitable: Vec<_> =
+            self.machines.values().filter(|machine| takes_development(machine, order)).collect();
         if suitable.is_empty() {
             return Some(Wait::NotTaken);
+        }
+        let permission = order.sessions.development.override_for(false);
+        if permission == Some(crate::Permission::BypassPermissions)
+            && !suitable.iter().any(|machine| machine.tuning.full_access)
+        {
+            return Some(Wait::NeedsPermission);
+        }
+        suitable.retain(|machine| machine.allows(permission));
+        if suitable.is_empty() {
+            return Some(Wait::NeedsPlugin);
         }
         suitable.retain(|machine| order.main.is_some() || machine.tuning.enabled);
         if suitable.is_empty() {
@@ -1028,6 +1078,7 @@ impl Factory {
         let found = config.find(pipeline).ok_or_else(|| Refusal::UnknownPipeline(pipeline.clone()))?;
         let (pipeline, commit) = (found.clone(), self.commit.clone());
         self.orders.place(Placing {
+            sessions: self.sessions.clone(),
             key,
             spec,
             by,
@@ -1055,8 +1106,14 @@ impl Factory {
                 files: Vec::new(),
                 asked_at_ms: now_ms,
                 state: RunState::Sent,
-                model: self.machine(&machine).and_then(|m| m.tuning.model.clone()),
+                model: order
+                    .sessions
+                    .review
+                    .model
+                    .clone()
+                    .or_else(|| self.machine(&machine).and_then(|m| m.tuning.model.clone())),
                 code: None,
+                permission: order.sessions.review.override_for(true),
                 kind: RunKind::Review,
                 tidied: false,
             };
@@ -1068,7 +1125,7 @@ impl Factory {
         let (main, pipeline) = (order.main.clone(), order.pipeline.id.clone());
         let Stage::Queued { step, .. } = &order.stage else { return Ok((Receipt::AlreadyDone, Vec::new())) };
         let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
-        let model = self.model_for(&machine, &pipeline, step);
+        let model = self.model_for(&machine, &pipeline, step, &order.sessions.development);
         let Some((step, text)) = self.orders.brief(id, model.as_ref()) else {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         };
@@ -1082,6 +1139,7 @@ impl Factory {
             order: Some(id),
             team,
             text,
+            permission: order.sessions.development.override_for(false),
             session: main.map(|main| main.session),
             expects,
             files: Vec::new(),
@@ -1126,6 +1184,7 @@ impl Factory {
         let online = self.online.contains(&machine);
         let state = if online { RunState::Sent } else { RunState::Waiting };
         let run = Run {
+            permission: None,
             id,
             machine: machine.clone(),
             order: None,
@@ -1387,8 +1446,14 @@ impl Factory {
 
 fn suits(machine: &Machine, order: &Order) -> bool {
     if order.review_queue().is_some() {
-        return machine.takes(&order.pipeline.id) && machine.version.as_deref().is_some_and(supports_review);
+        return machine.takes(&order.pipeline.id)
+            && machine.version.as_deref().is_some_and(supports_review)
+            && machine.allows(order.sessions.review.override_for(true));
     }
+    takes_development(machine, order) && machine.allows(order.sessions.development.override_for(false))
+}
+
+fn takes_development(machine: &Machine, order: &Order) -> bool {
     let fits = match &order.main {
         Some(main) => main.machine == machine.id,
         None => machine.takes(&order.pipeline.id),
@@ -1429,6 +1494,7 @@ fn clip(text: &str, limit: usize) -> String {
 
 fn work(run: &Run) -> Work {
     Work {
+        permission: run.permission,
         run: run.id.clone(),
         session: run.session.clone(),
         text: run.text.clone(),

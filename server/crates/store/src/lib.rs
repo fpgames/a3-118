@@ -198,6 +198,7 @@ impl Store {
                 repo: repo.clone(),
                 given,
                 fits: BTreeMap::new(),
+                sessions: Box::default(),
                 review: a3_core::ReviewPolicy::default(),
             }),
         );

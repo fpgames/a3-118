@@ -1,4 +1,4 @@
-import type { Engine, Fast, Favorite, Group, Model, Prompt } from "../generated/protocol.ts";
+import type { Engine, Fast, Favorite, Group, Model, Permission, Prompt } from "../generated/protocol.ts";
 
 export interface Entry {
   readonly id: string;
@@ -43,6 +43,7 @@ export interface Worker {
 }
 
 export interface Place {
+  readonly permission?: Permission;
   readonly review?: boolean;
   readonly project: string;
   readonly branch: string;

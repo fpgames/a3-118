@@ -23,6 +23,7 @@ import { Field, Segments } from "../parts/field.tsx";
 import { Select } from "../parts/menu.tsx";
 
 interface ModelsProps {
+  readonly project?: boolean;
   readonly api: Api;
   readonly machines: readonly MachineView[];
   readonly machine: string;
@@ -35,7 +36,16 @@ interface ModelsProps {
 const BORROWED = "这个来源不是那台电脑自己的，常会弹卡片问你。弹了订单会显示「等你批准」，点掉就接着做。";
 const SPEEDS = { off: "关", on: "开", ultra: "最快" } as const;
 
-export function Models({ api, machines, machine, chosen, without, choose, close }: ModelsProps) {
+export function Models({
+  api,
+  project = false,
+  machines,
+  machine,
+  chosen,
+  without,
+  choose,
+  close,
+}: ModelsProps) {
   const [at, setAt] = useState(machine);
   const [catalog, setCatalog] = useState<Catalog>();
   const [problem, setProblem] = useState("");
@@ -44,7 +54,8 @@ export function Models({ api, machines, machine, chosen, without, choose, close 
     let left = false;
     setCatalog(undefined);
     setProblem("");
-    void api.models(at).then((answer) => {
+    const list = project ? api.projectModels : api.models;
+    void list(at).then((answer) => {
       if (left) return;
       if (answer.kind === "ok") setCatalog(answer.value);
       else setProblem(why(answer));
@@ -52,7 +63,7 @@ export function Models({ api, machines, machine, chosen, without, choose, close 
     return () => {
       left = true;
     };
-  }, [at, round]);
+  }, [api, at, round, project]);
   return (
     <Dialog title="选模型" wide onClose={close}>
       {machines.length > 1 && (

@@ -51,6 +51,8 @@ pub struct Dropped {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Work {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<bool>,
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -506,6 +508,8 @@ pub struct CommandOrder {
 #[serde(rename_all = "snake_case")]
 pub enum Wait {
     NoMachine,
+    NeedsPermission,
+    NeedsPlugin,
     NotTaken,
     Paused,
     Away,
@@ -737,6 +741,8 @@ pub struct Me {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Tuning {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_access: Option<bool>,
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<usize>,
@@ -926,6 +932,30 @@ pub struct Proposal {
     pub at_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    Ask,
+    Auto,
+    BypassPermissions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Profile {
+    pub permission: Permission,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Model>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Sessions {
+    pub revision: u64,
+    pub development: Profile,
+    pub review: Profile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewPolicy {
     pub revision: u64,
@@ -939,6 +969,8 @@ pub struct ReviewPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Workshop {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Sessions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

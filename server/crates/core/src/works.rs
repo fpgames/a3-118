@@ -11,6 +11,8 @@ pub type Given = BTreeMap<MachineId, Option<BTreeSet<PipelineId>>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Site {
+    #[serde(default)]
+    pub sessions: Box<crate::Sessions>,
     pub repo: RepoId,
     pub given: Given,
     #[serde(default)]
@@ -50,7 +52,7 @@ impl Works {
     }
 
     pub fn open(&mut self, site: Site, kept: Kept, now_ms: u64) -> Result<Vec<Move>, Refusal> {
-        let Site { repo, given, fits, review } = site;
+        let Site { repo, given, fits, review, sessions } = site;
         if let Some(known) = self.shops.keys().find(|known| known.is_same(&repo)) {
             return Err(Refusal::RepeatedRepo(known.clone()));
         }
@@ -59,6 +61,7 @@ impl Works {
         factory.needs_the_project();
         let machines = given.iter().filter_map(|(id, only)| self.lent(id, only.clone())).collect();
         factory.recall_fits(fits);
+        factory.sessions = sessions;
         factory.review = review;
         let actions = factory.restore(Kept { machines, ..kept }, now_ms);
         for id in given.keys().filter(|id| self.is_online(id)) {
@@ -153,6 +156,7 @@ impl Works {
             | Event::Preparing { .. }
             | Event::Rechecked { .. }
             | Event::Observed { .. }
+            | Event::SessionsChanged { .. }
             | Event::ReviewChanged { .. }
             | Event::Chosen { .. } => {
                 let repo = repo.ok_or(Refusal::WhichRepo)?;
@@ -250,6 +254,7 @@ impl Works {
             repo: repo.clone(),
             given: shop.given.clone(),
             fits: shop.factory.fits().clone(),
+            sessions: shop.factory.sessions.clone(),
             review: shop.factory.review.clone(),
         })
     }
