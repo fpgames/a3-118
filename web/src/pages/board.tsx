@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { Api } from "../api/api.ts";
 import type { OrderView, PipelineView } from "../generated/protocol.ts";
 import { lanes, needsYou, type Lane } from "../model/order.ts";
 import { useNow, usePhone } from "../parts/hooks.ts";
+import { Ask } from "./ask.tsx";
 import { Card } from "./card.tsx";
 
 interface BoardProps {
+  readonly api: Api;
   readonly pipeline: PipelineView;
   readonly orders: readonly OrderView[];
+  readonly put: (order: OrderView) => void;
 }
 
-export function Board({ pipeline, orders }: BoardProps) {
+export function Board({ api, pipeline, orders, put }: BoardProps) {
+  const [merging, setMerging] = useState<number>();
+  const asked = orders.find((order) => order.number === merging);
   const [phone, nowMs] = [usePhone(), useNow(1_000)];
   const all = lanes(pipeline, orders);
   const board = useRef<HTMLDivElement>(null);
@@ -56,12 +62,30 @@ export function Board({ pipeline, orders }: BoardProps) {
             </header>
             <div class="cards">
               {lane.orders.map((order) => (
-                <Card key={order.number} order={order} nowMs={nowMs} />
+                <Card
+                  key={order.number}
+                  order={order}
+                  nowMs={nowMs}
+                  merge={() => {
+                    setMerging(order.number);
+                  }}
+                />
               ))}
             </div>
           </section>
         ))}
       </div>
+      {asked && (
+        <Ask
+          api={api}
+          order={asked}
+          question="merge"
+          put={put}
+          close={() => {
+            setMerging(undefined);
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -44,6 +44,12 @@ async fn only_the_owner_of_the_factory_can_merge_and_the_factory_does_it() {
     let number = server.places(&chief, "one").await;
     server.ready(number).await;
 
+    let can = async |cookie: &str| {
+        let path = format!("/v1/orders/{number}");
+        let shown = server.as_someone(cookie, Method::GET, &path, Value::Null).await;
+        shown.get("can").unwrap().to_string()
+    };
+    assert!(can(&boss).await.contains("merge") && !can(&chief).await.contains("merge"), "不是主人的看不到");
     let (status, reply) = server.merge_as(&chief, number).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "项目的管理员也不行：{reply}");
     assert_eq!(github.merges(), Vec::<String>::new());

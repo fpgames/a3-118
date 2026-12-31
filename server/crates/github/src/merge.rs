@@ -80,12 +80,10 @@ fn unfit(shown: &Shown, commit: Option<&str>, main: &str) -> Option<&'static str
 }
 
 fn explained(problem: GitHubError) -> GitHubError {
-    let GitHubError::Refused { message, .. } = &problem else {
-        return match problem {
-            GitHubError::Conflict => GitHubError::Unmergeable("PR 刚刚又有了新提交，看过再点一次".to_owned()),
-            other => other,
-        };
-    };
+    if matches!(problem, GitHubError::Conflict) {
+        return GitHubError::Unmergeable("PR 刚刚又有了新提交，看过再点一次".to_owned());
+    }
+    let GitHubError::Refused { message, .. } = &problem else { return problem };
     let known = REASONS.iter().find(|(sign, _)| message.to_lowercase().contains(&sign.to_lowercase()));
     let said = message.split_whitespace().collect::<Vec<_>>().join(" ");
     GitHubError::Unmergeable(match known {

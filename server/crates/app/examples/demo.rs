@@ -13,12 +13,14 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Setup, Supply, Tools, World, new_order_key, serve};
+use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
 use a3_fake::{Database, GitHub, LOGIN, REPO, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config, Door, LoginSettings, Settings};
-use a3_protocol::{Hello, Look, OrderState, OrderView, PlaceOrder, Reply, Tickets, Work};
+use a3_protocol::{
+    Command, CommandOrder, Hello, Look, OrderState, OrderView, PlaceOrder, Reply, Tickets, Work,
+};
 use a3_store::Store;
 use aws_lc_rs::{
     encoding::AsDer,
@@ -56,7 +58,7 @@ struct Act {
     files: Vec<(&'static str, usize)>,
 }
 
-const ORDERS: [(&str, &str, &str); 9] = [
+const ORDERS: [(&str, &str, &str); 11] = [
     ("review", "登录页加一个显示密码的按钮", "密码框右边加一只眼睛，点一下能看见自己输的密码。"),
     ("review", "存档能导出成文件", "设置里加一个「导出存档」，存成一个文件，换台电脑能导回来。"),
     ("review", "把商店的加载时间降到一秒内", "现在点开商店要等三秒，查清楚慢在哪，改到一秒内。"),
@@ -66,6 +68,8 @@ const ORDERS: [(&str, &str, &str); 9] = [
     ("quick", "修正三处错别字", "公告里有三处错别字，见附的截图。"),
     ("model", "信号灯模型", "深海基地门口的信号灯，三种颜色，能亮能灭。"),
     ("review", "战斗结算页显示本局最高连击", "在结算页评分下面加一行「最高连击」。"),
+    ("quick", "修好排行榜的并列名次", "两个人分数一样时，名次也一样"),
+    ("quick", "修好登录页的错别字", "「帐号」改成「账号」"),
 ];
 
 fn act(title: &str, step: &str, number: usize) -> Act {
@@ -368,7 +372,7 @@ async fn play(client: Arc<Client>, github: GitHub) {
         sleep(MOMENT).await;
     }
     let text = |text: &str| text.to_owned();
-    let mut merging = 0;
+    let mut quick = Vec::new();
     for (pipeline, title, want) in ORDERS {
         let order = PlaceOrder {
             key: new_order_key().to_string(),
@@ -381,13 +385,23 @@ async fn play(client: Arc<Client>, github: GitHub) {
         let OrderView { number, .. } = client.place(&order).await.unwrap();
         println!("下了 #{number} {title}");
         if title.starts_with('修') {
-            merging = number;
+            quick.push(number);
         }
     }
-    while client.order(merging).await.unwrap().state != OrderState::Ready {
+    for number in &quick {
+        while client.order(*number).await.unwrap().state != OrderState::Ready {
+            sleep(MOMENT).await;
+        }
+    }
+    let [merged, stuck, ..] = quick[..] else { panic!("要有几张修东西的单子") };
+    github.merge(client.order(merged).await.unwrap().pull.unwrap());
+    github.refuse_merging(Some("Required status check \"check\" is expected."));
+    let merge = CommandOrder { key: new_command_key().to_string(), command: Command::Merge };
+    client.command(stuck, &merge).await.unwrap();
+    while client.order(stuck).await.unwrap().merging.is_none_or(|merging| merging.problem.is_none()) {
         sleep(MOMENT).await;
     }
-    github.merge(client.order(merging).await.unwrap().pull.unwrap());
+    github.refuse_merging(None);
     pending::<()>().await;
 }
 

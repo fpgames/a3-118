@@ -261,7 +261,7 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
     }
 }
 
-pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
+pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
     wire::OrderView {
@@ -292,7 +292,7 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
         step,
         state: state(order.stage, wait, machine.as_ref()),
         paused: order.paused,
-        can: can.into_iter().map(command_kind).collect(),
+        can: can.into_iter().filter(|kind| owner || *kind != CommandKind::Merge).map(command_kind).collect(),
         attempts: order.attempts.into_iter().map(attempt).collect(),
         answers: order.answers.into_iter().map(answer).collect(),
         placed_at_ms: order.placed_at_ms,

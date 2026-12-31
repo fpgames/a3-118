@@ -1218,11 +1218,8 @@ proptest! {
         for (number, found) in &trial.repo.orders {
             let order = trial.factory.order(OrderId(*number)).unwrap();
             let over = found.pull.map(|pull| pull.state);
-            let same = match order.stage {
-                Stage::Ready => over == Some(PullState::Ready),
-                Stage::Merged => over == Some(PullState::Merged),
-                _ => false,
-            };
+            let merged = order.stage == Stage::Merged && over == Some(PullState::Merged);
+            let same = merged || (order.stage == Stage::Ready && over == Some(PullState::Ready));
             prop_assert!(same, "GitHub 上是 {:?}，{:?}", over, order);
             prop_assert_eq!(&found.attempts, &order.attempts);
             let told = |answers: &[Answer]| -> Vec<_> {

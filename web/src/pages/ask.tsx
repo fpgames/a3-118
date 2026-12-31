@@ -34,6 +34,11 @@ const WORDS: Readonly<Record<Question, Words>> = {
   },
   pause: { title: "暂停", about: "手上的节点做完就停住，不接着做下一个。", yes: "暂停" },
   resume: { title: "继续", about: "从停住的地方接着往下走。", yes: "继续" },
+  merge: {
+    title: "合并",
+    about: "工厂会把 PR 合进主线，关掉 Issue，再清掉机器上的工作目录。合完就不能在这里撤回了。",
+    yes: "合并",
+  },
   cancel: { title: "撤销这张订单", about: "会关掉 Issue 和 PR，正在做的也不要了。", yes: "撤销订单" },
 };
 
@@ -72,6 +77,7 @@ export function Ask({ api, order, question, put, close }: AskProps) {
       case "pause":
       case "resume":
       case "cancel":
+      case "merge":
         return { kind: question };
     }
   };
@@ -86,7 +92,12 @@ export function Ask({ api, order, question, put, close }: AskProps) {
   };
   const danger = question === "cancel";
   return (
-    <Dialog title={words.title} danger={danger} onClose={close}>
+    <Dialog
+      title={question === "merge" ? `合并 #${order.number}` : words.title}
+      danger={danger}
+      onClose={close}
+    >
+      {question === "merge" && <b>{order.title}</b>}
       <p>{words.about}</p>
       {question === "back" && (
         <div class="choices" role="radiogroup" aria-label="退回到哪个节点">

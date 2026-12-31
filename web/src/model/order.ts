@@ -45,7 +45,7 @@ export const QUEUE = "queue";
 export const DONE = "done";
 const FORMAL = "pr/review";
 
-export function mood({ state, review }: OrderView): Mood {
+export function mood({ state, review, merging }: OrderView): Mood {
   switch (state.kind) {
     case "opening":
     case "queued":
@@ -61,6 +61,7 @@ export function mood({ state, review }: OrderView): Mood {
     case "stopped":
       return "stopped";
     case "ready":
+      if (merging) return merging.problem ? "stopped" : "working";
       if (review) return review.needs_help ? "asking" : "working";
       return "done";
     case "merged":
@@ -147,6 +148,7 @@ export function status(order: OrderView, nowMs: number): string {
     case "stopped":
       return "停下了，等你处理";
     case "ready":
+      if (order.merging) return order.merging.problem ? "没合上，等你处理" : "正在合并";
       return order.review?.status ?? "做完了，等你合并";
     case "cancelling":
       return "正在撤销";
@@ -194,7 +196,7 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
   const place = (order: OrderView): string => {
     const feeling = mood(order);
     if (order.state.kind === "ready" && order.review) return FORMAL;
-    if (feeling === "gone" || feeling === "done" || order.state.kind === "finishing") return DONE;
+    if (feeling === "gone" || ["ready", "finishing"].includes(order.state.kind)) return DONE;
     if (feeling === "waiting" && order.attempts.length === 0) return QUEUE;
     return order.step !== undefined && order.step !== null && known.has(order.step) ? order.step : QUEUE;
   };
@@ -204,7 +206,9 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
       (one, other) => Number(needsYou(other)) - Number(needsYou(one)) || one.number - other.number,
     );
   const formal = inOrder(FORMAL);
-  const finished = inOrder(DONE).toReversed();
+  const finished = (placed.get(DONE) ?? []).toSorted(
+    (one, other) => Number(needsYou(other)) - Number(needsYou(one)) || other.number - one.number,
+  );
   const open = finished.filter((order) => mood(order) !== "gone");
   const merged = finished.filter((order) => order.state.kind === "merged").slice(0, SHOWN_AFTER_MERGE);
   return [
@@ -263,6 +267,7 @@ export function cover(order: OrderView): string | undefined {
 }
 
 export function gist(order: OrderView): string | undefined {
+  if (order.merging?.problem) return order.merging.problem;
   if (order.state.kind === "stopped") return order.state.reason;
   if (order.state.kind === "working" && order.state.asked) return order.state.asked.question;
   return order.attempts.findLast((attempt) => attempt.note !== "")?.note;
@@ -303,6 +308,7 @@ const DEEDS: Readonly<Record<CommandKind, string>> = {
   pause: "暂停了它",
   resume: "让它继续",
   cancel: "撤销了它",
+  merge: "点了合并",
 };
 
 export function tell({ news }: EventView, { pipeline }: OrderView): string {
@@ -344,6 +350,8 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
       return news.status;
     case "finished":
       return "全部做完，PR 转正了";
+    case "unmerged":
+      return `没合上。${news.reason}`;
     case "merged":
       return "合并了";
     case "cancelled":

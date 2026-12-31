@@ -82,7 +82,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
           )}
         </div>
       </div>
-      <Banner order={order} repo={repo} ask={ask} />
+      <Banner order={order} ask={ask} />
       {state.kind === "working" && state.asked && (
         <Reply key={state.asked.number} api={api} order={order} asked={state.asked} put={put} />
       )}
@@ -106,13 +106,41 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
   );
 }
 
-interface BannerProps {
+interface MergingProps {
   readonly order: OrderView;
-  readonly repo: string;
   readonly ask: (question: Question) => () => void;
 }
 
-function Banner({ order, repo, ask }: BannerProps) {
+function Merging({ order: { merging, can }, ask }: MergingProps) {
+  if (!merging?.problem)
+    return (
+      <section class="banner">
+        <div>
+          <h2>正在合并</h2>
+          <p>{merging?.by} 点了合并。工厂正在把它合进主线，合好会自己变成「已合并」。</p>
+        </div>
+      </section>
+    );
+  return (
+    <section class="banner bad">
+      <div>
+        <h2>没合上，等你处理</h2>
+        <p>{merging.problem}</p>
+      </div>
+      <div class="doings">
+        {can.includes("back") && <Small onClick={ask("back")}>写意见，退回</Small>}
+        {can.includes("merge") && <Big onClick={ask("merge")}>再合一次</Big>}
+      </div>
+    </section>
+  );
+}
+
+interface BannerProps {
+  readonly order: OrderView;
+  readonly ask: (question: Question) => () => void;
+}
+
+function Banner({ order, ask }: BannerProps) {
   const { state, can } = order;
   const name = order.pipeline.steps.find((step) => step.id === order.step)?.name ?? "";
   const phone = usePhone();
@@ -145,6 +173,7 @@ function Banner({ order, repo, ask }: BannerProps) {
         </section>
       );
     case "ready":
+      if (order.merging) return <Merging order={order} ask={ask} />;
       if (order.review) {
         const { status, ci, next, base, head, report, auto_merge: merge } = order.review;
         return (
@@ -170,6 +199,7 @@ function Banner({ order, repo, ask }: BannerProps) {
             <div class="doings">
               {can.includes("back") && <Small onClick={ask("back")}>退回开发</Small>}
               {can.includes("retry") && <Big onClick={ask("retry")}>重新评审</Big>}
+              {can.includes("merge") && <Big onClick={ask("merge")}>合并</Big>}
             </div>
           </section>
         );
@@ -177,18 +207,17 @@ function Banner({ order, repo, ask }: BannerProps) {
       return (
         <section class="banner good">
           <div>
-            <h2>全部做完了，等你合并</h2>
-            <p>{returns(order) > 0 ? `中间退回过 ${returns(order)} 次。` : ""}满意就去 GitHub 合并 PR。</p>
+            <h2>全部做完了，等{can.includes("merge") ? "你" : "主人"}合并</h2>
+            <p>
+              {returns(order) > 0 ? `中间退回过 ${returns(order)} 次。` : ""}
+              {can.includes("merge")
+                ? "看过没问题就合并，工厂会把它合进主线。"
+                : "只有工厂的主人能在这里合并。"}
+            </p>
           </div>
           <div class="doings">
-            <Small onClick={ask("back")}>写意见，退回</Small>
-            <Big
-              onClick={() => {
-                open(`${repo}/pull/${order.pull ?? ""}`, "_blank", "noreferrer");
-              }}
-            >
-              去合并
-            </Big>
+            {can.includes("back") && <Small onClick={ask("back")}>写意见，退回</Small>}
+            {can.includes("merge") && <Big onClick={ask("merge")}>合并</Big>}
           </div>
         </section>
       );
