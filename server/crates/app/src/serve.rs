@@ -1,7 +1,7 @@
 use std::{io, path::PathBuf, sync::Arc};
 
 use a3_files::Storage;
-use a3_gateway::{Access, Surroundings, router};
+use a3_gateway::{Access, Http, Surroundings, Transport};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
@@ -24,6 +24,14 @@ pub struct Setup {
 }
 
 pub async fn serve(listener: TcpListener, setup: Setup, stop: impl Future<Output = ()>) -> io::Result<()> {
+    serve_with(Http(listener), setup, stop).await
+}
+
+pub async fn serve_with(
+    transport: impl Transport,
+    setup: Setup,
+    stop: impl Future<Output = ()>,
+) -> io::Result<()> {
     let Setup { access, world, tools, web } = setup;
     let (requests, incoming) = mpsc::channel(WAITING_REQUESTS);
     let now_ms = world.now_ms.clone();
@@ -33,14 +41,21 @@ pub async fn serve(listener: TcpListener, setup: Setup, stop: impl Future<Output
     let engine = Engine::open(&access, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
     let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files, code };
-    let routes = router(access, requests, surroundings);
-    let http = axum::serve(listener, routes).with_graceful_shutdown(until(stopped.clone()));
-    let signal = async {
-        stop.await;
-        stopping.send_replace(true);
+    let serving = transport.run(access, requests, surroundings, until(stopped.clone()));
+    let drive = async {
+        tokio::pin!(serving);
+        tokio::select! {
+            () = stop => {
+                stopping.send_replace(true);
+                serving.await
+            }
+            result = &mut serving => {
+                stopping.send_replace(true);
+                result
+            }
+        }
     };
-    let ((), (), (), served) =
-        tokio::join!(probed, signal, engine.run(incoming, until(stopped)), http.into_future());
+    let ((), (), served) = tokio::join!(probed, Box::pin(engine.run(incoming, until(stopped))), drive);
     served
 }
 

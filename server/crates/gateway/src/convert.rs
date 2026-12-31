@@ -595,7 +595,9 @@ fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Len
     wire::Lent { repo, fit, project, pipelines }
 }
 
-pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station) -> wire::MachineView {
+pub(crate) fn machine(
+    Station { machine, online, network, lent: theirs, doing }: Station,
+) -> wire::MachineView {
     let Tuning { enabled, slots, model: usual, .. } = machine.tuning;
     let projects: Vec<_> = theirs.into_iter().map(lent).collect();
     let (state, pipelines) = match projects.as_slice() {
@@ -608,6 +610,7 @@ pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station)
         wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted, repo }
     });
     wire::MachineView {
+        network,
         machine: machine.id.to_string(),
         online,
         version: machine.version,
