@@ -17,6 +17,7 @@
     "modelPreferences": true,
     "hostTools": ["control"]
   },
+  "fs": true,
   "network": {
     "hosts": [],
     "connections": [

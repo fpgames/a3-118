@@ -16,6 +16,7 @@ type Call = (request: Request) => Promise<unknown>;
 export interface RawCindy {
   readonly fetch: Call;
   readonly request: Call;
+  readonly fs: Call;
   readonly network: { readonly read: Call; readonly close: Call };
   readonly tasks: {
     readonly create: Call;
@@ -56,6 +57,7 @@ const NO_ROUTE = "ROUTE_UNAVAILABLE";
 const CLONE_FAILED = "Could not clone repository";
 const NEEDS_GIT = "先看这台电脑装了 Git 没有，PATH 里找不找得到它。改好后重启 Cindy";
 const PAGE_LIMIT = 100;
+const COPIES = ["runs-0.json", "runs-1.json"] as const;
 
 const Trouble = z.object({ ok: z.literal(false), message: z.string(), errorCode: z.string().optional() });
 const Connections = z.array(
@@ -172,6 +174,10 @@ const Page = z.object({
   items: z.array(z.object({ id: z.string(), role: z.string().optional(), content: z.unknown() })),
   nextCursor: z.string().nullable(),
 });
+const Unwritten = z.object({ ok: z.literal(false), message: z.string(), errorCode: z.string().optional() });
+const Written = z.union([z.object({ ok: z.literal(true) }), Unwritten]);
+const Reading = z.union([z.object({ ok: z.literal(true), content: z.string() }), Unwritten]);
+const Copy = z.object({ turn: z.number(), value: z.record(z.string(), z.unknown()) });
 const Thrown = z.object({ code: z.string(), message: z.string(), retryable: z.boolean().optional() });
 const Block = z.object({ type: z.literal("text"), text: z.string() });
 
@@ -189,6 +195,7 @@ const ENGINES: Readonly<Record<string, Engine>> = {
 const KINDS: Readonly<Record<Engine, string>> = { claude_code: "cc", codex: "codex", pi: "pi", acp: "acp" };
 
 export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
+  const book = notebook(raw, sameOrigin);
   return {
     server: async () => {
       const response = await sameOrigin("/connections");
@@ -373,11 +380,8 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       }
       throw new CindyError("MESSAGE_NOT_FOUND", "会话里找不到最后那条回答", false);
     },
-    load: async () => (await sameOrigin("/kv")).json(),
-    save: async (value) => {
-      const response = await sameOrigin("/kv", { method: "PUT", body: JSON.stringify(value) });
-      if (!response.ok) throw new Error(`记录没有存下来，状态 ${response.status}`);
-    },
+    load: () => book.load(),
+    save: (value) => book.save(value),
   };
 }
 
@@ -399,6 +403,42 @@ async function helper<T extends z.ZodType>(
   const refused = Refused.safeParse(answer);
   if (refused.success) throw new CindyError("REFUSED", `${doing}失败：${refused.data.data.hint}`, true);
   return understand(shape, answer, doing);
+}
+
+function notebook(raw: RawCindy, sameOrigin: SameOrigin): Pick<Cindy, "load" | "save"> {
+  let turn = 0;
+  const read = async (path: string): Promise<z.infer<typeof Copy> | "none" | "broken"> => {
+    const found = Reading.parse(await raw.fs({ op: "read", root: "data", path }));
+    if (found.ok) return copy(found.content) ?? "broken";
+    if (found.errorCode === "NOT_FOUND") return "none";
+    throw new Error(`记录读不出来。${found.message}`);
+  };
+  return {
+    load: async () => {
+      const copies = [await read(COPIES[0]), await read(COPIES[1])];
+      if (copies.every((one) => one === "none")) return (await sameOrigin("/kv")).json();
+      const whole = copies.filter((one) => typeof one !== "string");
+      const latest = whole.toSorted((one, other) => other.turn - one.turn)[0];
+      turn = latest?.turn ?? 0;
+      return latest?.value ?? {};
+    },
+    save: async (value) => {
+      const next = turn + 1;
+      const content = JSON.stringify({ turn: next, value });
+      const path = COPIES[next % 2 === 0 ? 0 : 1];
+      const written = Written.parse(await raw.fs({ op: "write", root: "data", path, content }));
+      if (!written.ok) throw new Error(`记录没有存下来。${written.message}`);
+      turn = next;
+    },
+  };
+}
+
+function copy(text: string): z.infer<typeof Copy> | undefined {
+  try {
+    return Copy.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
 }
 
 async function look(sameOrigin: SameOrigin, path: string): Promise<unknown> {

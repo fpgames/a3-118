@@ -8,6 +8,7 @@ const unused = () => Promise.reject(new Error("这条用例用不到"));
 const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unused): RawCindy => ({
   fetch,
   request: unused,
+  fs: unused,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
   tasks: {
     create: unused,
@@ -409,4 +410,43 @@ test("归档时先归档还开着的协同会话，它们占着同一个工作�
   team = [{ session_id: "w-1", agent_kind: "codex", model: "m", status: "idle" }];
   await cindy.archive("s-2");
   expect(done.slice(1)).toEqual([["archive_sessions", { session_ids: ["w-1"] }], { taskId: "s-2" }]);
+});
+
+test("手上的活记在自己的文件里，两份轮着写，写坏一份还有上一份", async () => {
+  const old = { runs: { r1: "老地方的" } };
+  const files = new Map<string, string>();
+  let trouble: string | undefined;
+  const sameOrigin = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(old) });
+  const fs = ({ path, content, root }: Readonly<Record<string, unknown>>) => {
+    const name = String(path);
+    expect(root).toBe("data");
+    if (trouble !== undefined) return Promise.resolve({ ok: false, message: trouble });
+    if (typeof content === "string") files.set(name, content);
+    const kept = files.get(name);
+    if (kept === undefined)
+      return Promise.resolve({ ok: false, errorCode: "NOT_FOUND", message: "文件不存在" });
+    return Promise.resolve({ ok: true, content: kept });
+  };
+  const start = () => realCindy({ ...raw({}), fs }, sameOrigin);
+  let cindy = start();
+  expect(await cindy.load()).toEqual(old);
+  for (const step of [1, 2, 3]) await cindy.save({ step });
+  expect(files.size).toBe(2);
+  cindy = start();
+  expect(await cindy.load()).toEqual({ step: 3 });
+
+  await cindy.save({ step: 4 });
+  const newest = [...files].find(([, text]) => text.includes('"step":4'))?.[0] ?? "";
+  files.set(newest, (files.get(newest) ?? "").slice(0, 9));
+  cindy = start();
+  expect(await cindy.load()).toEqual({ step: 3 });
+  await cindy.save({ step: 5 });
+  expect(await start().load()).toEqual({ step: 5 });
+
+  trouble = "硬盘满了";
+  await expect(cindy.load()).rejects.toThrow("硬盘满了");
+  await expect(cindy.save({})).rejects.toThrow("硬盘满了");
+  trouble = undefined;
+  for (const name of files.keys()) files.set(name, "坏了");
+  expect(await start().load()).toEqual({});
 });

@@ -106,7 +106,7 @@ const CALL_LIMIT = 20;
 const UNANSWERED =
   "会话停下来等人点确认，叫了很多次都没有人点，先停下。去 Cindy 里看它要做什么，再点重试，会重新问一次";
 const NO_ROUTE = "ROUTE_UNAVAILABLE";
-const NOTEBOOK_LIMIT_BYTES = 60_000;
+const NOTEBOOK_LIMIT_BYTES = 15_000_000;
 const PAGE_BYTES = 1_000;
 const REMINDER_LIMIT = 2;
 const TIDY_AGAIN_MS = 60_000;
