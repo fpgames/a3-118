@@ -6,6 +6,9 @@ use tokio::sync::mpsc;
 
 use crate::{Config, GitHubError, Stamped, Wallet, api::Api, keyring::Keyring};
 
+const PAGE: usize = 100;
+const PAGES: usize = 20;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Writer,
@@ -47,6 +50,41 @@ struct Known {
     full_name: String,
     #[serde(default)]
     permissions: Allowed,
+}
+
+#[derive(Deserialize)]
+struct Installed {
+    installations: Vec<Place>,
+}
+
+#[derive(Deserialize)]
+struct Place {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct Shelf {
+    repositories: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    full_name: String,
+    private: bool,
+    #[serde(default)]
+    permissions: Held,
+}
+
+#[derive(Default, Deserialize)]
+struct Held {
+    #[serde(default)]
+    admin: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub repo: RepoId,
+    pub private: bool,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +140,37 @@ impl Door {
 
     fn at(&self, repo: &RepoId) -> Result<Api, GitHubError> {
         Api::repo(self.base.clone(), self.keyring.clone(), repo.clone())
+    }
+
+    pub async fn knows(&self, person: &Person) -> bool {
+        !self.keyring.is_app() || self.wallet.author(person).await.is_some()
+    }
+
+    pub async fn more(&self) -> Result<Option<String>, GitHubError> {
+        self.keyring.page().await
+    }
+
+    pub async fn offers(&self, person: &Person) -> Result<Vec<Offer>, GitHubError> {
+        let Some(theirs) = self.wallet.voice(person).await? else { return Ok(Vec::new()) };
+        let installed: Option<Installed> = theirs.get("/user/installations?per_page=100").await?;
+        let mut offers = Vec::new();
+        for Place { id } in installed.into_iter().flat_map(|installed| installed.installations) {
+            for page in 1..=PAGES {
+                let path = format!("/user/installations/{id}/repositories?per_page={PAGE}&page={page}");
+                let shelf: Option<Shelf> = theirs.get(&path).await?;
+                let listed = shelf.map(|shelf| shelf.repositories).unwrap_or_default();
+                let last = listed.len() < PAGE;
+                let mine = listed.into_iter().filter(|listed| listed.permissions.admin);
+                offers.extend(mine.filter_map(|Listed { full_name, private, .. }| {
+                    Some(Offer { repo: RepoId::parse(&full_name).ok()?, private })
+                }));
+                if last {
+                    break;
+                }
+            }
+        }
+        offers.sort_by_cached_key(|offer| offer.repo.as_str().to_ascii_lowercase());
+        Ok(offers)
     }
 
     pub async fn find(&self, repo: &RepoId) -> Result<Option<RepoId>, GitHubError> {

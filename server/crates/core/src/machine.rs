@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MachineId, PipelineId, SLOTS};
+use crate::{Check, MachineId, PipelineId, RunId, SLOTS};
 
 const MOST_SLOTS: usize = 20;
 const PART_LIMIT: usize = 256;
@@ -91,6 +91,21 @@ pub enum Project {
     Preparing,
     Ready,
     Broken { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FitState {
+    Checking { run: RunId, since_ms: u64 },
+    Fit { at_ms: u64 },
+    Lacking { at_ms: u64, note: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fit {
+    pub skill: String,
+    pub state: FitState,
+    pub checks: Vec<Check>,
 }
 
 impl Model {

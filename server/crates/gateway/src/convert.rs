@@ -1,13 +1,14 @@
 use a3_core::{
     App, Ask, Attempt, Check, Checked, Code, Command, CommandKind, Config, Delivery, Draft, Engine, Entry,
-    Fast, File, FileKind, FileName, Given, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId,
-    Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, Run, RunId, RunState,
-    SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
+    Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId, Md5, Model, NameError, NewsKind, Offer,
+    OrderId, Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, RepoId, Run,
+    RunId, RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
 use crate::{
-    Author, Bench, HandedIn, InputLink, Lent, Link, Parcel, Shopfront, Shown, Station, Summary, Ticket,
+    Author, Bench, HandedIn, InputLink, Lent, Link, Offered, Offers, Parcel, Shopfront, Shown, Station,
+    Summary, Ticket,
 };
 
 pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
@@ -20,7 +21,10 @@ pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
         delivers: work.delivers,
         team: work.team,
         model: work.model.map(model),
-        branch: work.order.map(|OrderId(order)| format!("a3-118/{order}")),
+        branch: match work.order {
+            Some(OrderId(order)) => Some(format!("a3-118/{order}")),
+            None => repo.as_ref().map(|_| "HEAD".to_owned()),
+        },
         repo: repo.map(|repo| repo.to_string()),
         author: author.map(|Author { name, email }| wire::Author { name, email }),
     }
@@ -163,7 +167,7 @@ pub(crate) fn shop(Shopfront { repo_url, config }: Shopfront) -> wire::Shop {
     let (pipelines, problem) = match config {
         None => (Vec::new(), Some("还没读到工作仓库的流水线配置".to_owned())),
         Some(Err(problem)) => (Vec::new(), Some(problem)),
-        Some(Ok(Config { pipelines })) => (pipelines, None),
+        Some(Ok(Config { pipelines, .. })) => (pipelines, None),
     };
     wire::Shop { repo_url, pipelines: pipelines.into_iter().map(pipeline).collect(), problem }
 }
@@ -239,16 +243,17 @@ fn state(stage: Stage, wait: Option<Wait>, machine: Option<&MachineId>) -> wire:
     }
 }
 
+fn checked(Check { what, verdict, note }: Check) -> wire::Check {
+    let verdict = match verdict {
+        Checked::Passed => wire::Checked::Passed,
+        Checked::Failed => wire::Checked::Failed,
+        Checked::Untested => wire::Checked::Untested,
+    };
+    wire::Check { what, verdict, note }
+}
+
 fn attempt(attempt: Attempt) -> wire::AttemptView {
-    let checks = attempt.checks.into_iter().map(|Check { what, verdict, note }| wire::Check {
-        what,
-        verdict: match verdict {
-            Checked::Passed => wire::Checked::Passed,
-            Checked::Failed => wire::Checked::Failed,
-            Checked::Untested => wire::Checked::Untested,
-        },
-        note,
-    });
+    let checks = attempt.checks.into_iter().map(checked);
     wire::AttemptView {
         step: attempt.step.to_string(),
         number: attempt.number,
@@ -524,9 +529,35 @@ pub(crate) fn project_view(found: Summary, admin: bool) -> wire::ProjectView {
     }
 }
 
-fn lent(Lent { repo, project: state, pipelines }: Lent) -> wire::Lent {
+fn fit(Fit { skill: _, state, checks }: Fit) -> wire::FitView {
+    let (state, note, at_ms) = match state {
+        FitState::Checking { since_ms, .. } => (wire::FitKind::Checking, None, since_ms),
+        FitState::Fit { at_ms } => (wire::FitKind::Fit, None, at_ms),
+        FitState::Lacking { at_ms, note } => (wire::FitKind::Lacking, Some(note), at_ms),
+    };
+    wire::FitView { state, note, at_ms, checks: checks.into_iter().map(checked).collect() }
+}
+
+pub(crate) fn preview(front: Shopfront, ready_made: bool) -> wire::Preview {
+    let wire::Shop { pipelines, problem, .. } = shop(front);
+    wire::Preview { pipelines, ready_made, problem }
+}
+
+pub(crate) fn choices(offers: Offers, added: &[RepoId]) -> wire::Choices {
+    let Offers { known, repos, more_url } = offers;
+    let projects = repos.into_iter().map(|Offered { repo, private }| wire::Choice {
+        added: added.iter().any(|known| known.is_same(&repo)),
+        repo: repo.to_string(),
+        private,
+    });
+    let again = "退出再登录一次，才看得到你能加的项目".to_owned();
+    wire::Choices { projects: projects.collect(), more_url, problem: (!known).then_some(again) }
+}
+
+fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Lent {
     let pipelines = pipelines.map(|only| only.iter().map(ToString::to_string).collect());
-    wire::Lent { repo: repo.to_string(), project: state.map(project), pipelines }
+    let (repo, project, fit) = (repo.to_string(), state.map(project), known.map(fit));
+    wire::Lent { repo, fit, project, pipelines }
 }
 
 pub(crate) fn machine(Station { machine, online, lent: theirs, doing }: Station) -> wire::MachineView {

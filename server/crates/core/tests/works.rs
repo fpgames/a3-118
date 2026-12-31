@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use a3_core::{
-    Action, Ask, Config, Delivery, Draft, Event, Factory, Given, Kept, MachineId, Move, Order, OrderId,
-    OrderKey, Outcome, Person, PipelineId, Project, Receipt, Refusal, RepoId, RunId, SessionId, Site, Spec,
-    Stage, Tuning, Verdict, Wait, Works, Write,
+    Action, Ask, Check, Checked, Config, Delivery, Draft, Event, Factory, FitState, Given, Kept, MachineId,
+    Move, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Receipt, Refusal, RepoId, RunId,
+    SessionId, Site, Spec, Stage, Tuning, Verdict, Wait, Works, Write,
 };
 use proptest::prelude::*;
 
@@ -45,6 +45,12 @@ fn configured() -> Event {
     Event::Configured { config: Ok(config), commit: None }
 }
 
+fn preparing(skill: &str) -> Event {
+    let text = PIPELINES.replacen('{', r#"{"prepare":"tools","#, 1);
+    let skills = BTreeMap::from([("tools".to_owned(), skill.to_owned())]);
+    Event::Configured { config: Ok(Config::parse(&text, &skills).unwrap()), commit: None }
+}
+
 fn placed(number: usize, pipeline: &str) -> Event {
     let text = |text: &str| text.to_owned();
     let draft = Draft { title: text("灯"), want: text("亮"), skip: text("无"), done: text("会亮") };
@@ -57,15 +63,19 @@ struct Yard {
     runs: usize,
     keys: usize,
     started: Vec<(RepoId, u64, MachineId)>,
+    dropped: Vec<RunId>,
+    now_ms: u64,
 }
 
 impl Yard {
     fn new(slots: usize) -> Self {
         let mut works = Works::new([mac(), win()]);
         for repo in [game(), tool()] {
-            works.open(Site { repo, given: all(&[mac()]) }, Kept::default(), 0).unwrap();
+            works
+                .open(Site { repo, given: all(&[mac()]), fits: BTreeMap::new() }, Kept::default(), 0)
+                .unwrap();
         }
-        let mut site = Self { works, runs: 0, keys: 0, started: vec![] };
+        let mut site = Self { works, runs: 0, keys: 0, started: vec![], dropped: vec![], now_ms: 1 };
         let tuning = Tuning { slots, ..Tuning::default() };
         site.does(None, Event::Tuned { machine: mac(), tuning });
         for repo in [game(), tool()] {
@@ -84,7 +94,7 @@ impl Yard {
     }
 
     fn tries(&mut self, repo: Option<&RepoId>, event: Event) -> Result<Receipt, Refusal> {
-        let (receipt, moves) = self.works.apply(repo, event, 1)?;
+        let (receipt, moves) = self.works.apply(repo, event, self.now_ms)?;
         self.carry_out(moves);
         Ok(receipt)
     }
@@ -112,7 +122,14 @@ impl Yard {
                     let recorded = Event::Recorded { order, run: attempt.run };
                     waiting.extend(self.works.apply(repo.as_ref(), recorded, 1).unwrap().1);
                 }
-                Action::Write(_) | Action::Drop { .. } => {}
+                Action::Prepare { machine } => {
+                    self.runs += 1;
+                    let run = run(self.runs);
+                    let preparing = Event::Preparing { machine, run };
+                    waiting.extend(self.works.apply(repo.as_ref(), preparing, self.now_ms).unwrap().1);
+                }
+                Action::Drop { run, .. } => self.dropped.push(run),
+                Action::Write(_) => {}
             }
         }
     }
@@ -150,6 +167,25 @@ impl Yard {
         };
         let (run, machine) = (run.clone(), found.machine.clone());
         self.does(None, Event::Finished { run, machine, outcome: Outcome::Delivered(delivery) });
+    }
+
+    fn checking(&self, repo: &RepoId, machine: &MachineId) -> Option<RunId> {
+        match &self.works.at(repo).unwrap().fit(machine)?.state {
+            FitState::Checking { run, .. } => Some(run.clone()),
+            FitState::Fit { .. } | FitState::Lacking { .. } => None,
+        }
+    }
+
+    fn checked(&mut self, repo: &RepoId, machine: &MachineId, verdict: Verdict, note: &str) {
+        let run = self.checking(repo, machine).unwrap();
+        let session = self.works.run(&run).unwrap().session.clone().unwrap();
+        let checks =
+            vec![Check { what: "编译器".to_owned(), verdict: Checked::Passed, note: "23".to_owned() }];
+        let note = note.to_owned();
+        let delivery =
+            Delivery { session, verdict, note, checks, title: None, description: None, used: None };
+        let (machine, outcome) = (machine.clone(), Outcome::Delivered(delivery));
+        self.does(None, Event::Finished { run, machine, outcome });
     }
 
     fn is_working(&self, repo: &RepoId, number: u64) -> bool {
@@ -266,7 +302,8 @@ fn a_machine_leaves_only_when_no_project_needs_it() {
 #[test]
 fn a_project_joins_once_and_leaves_when_nothing_is_open() {
     let mut site = Yard::new(3);
-    let again = Site { repo: RepoId::parse("Someone/Game").unwrap(), given: Given::new() };
+    let again =
+        Site { repo: RepoId::parse("Someone/Game").unwrap(), given: Given::new(), fits: BTreeMap::new() };
     assert_eq!(site.works.open(again, Kept::default(), 1), Err(Refusal::RepeatedRepo(game())));
     site.orders(&game(), 1, "one");
     assert_eq!(site.works.shut(&game()), Err(Refusal::StillOpen(game(), 1)));
@@ -287,9 +324,11 @@ fn a_project_joins_once_and_leaves_when_nothing_is_open() {
 fn a_project_added_while_a_machine_is_connected_can_use_it() {
     let mut works = Works::new([mac()]);
     works.apply(None, Event::Connected { machine: mac(), version: None }, 1).unwrap();
-    works.open(Site { repo: game(), given: all(&[mac(), win()]) }, Kept::default(), 1).unwrap();
+    works
+        .open(Site { repo: game(), given: all(&[mac(), win()]), fits: BTreeMap::new() }, Kept::default(), 1)
+        .unwrap();
     assert_eq!(works.site(&game()).unwrap().given, all(&[mac()]), "已经移除的机器不算");
-    let mut site = Yard { works, runs: 0, keys: 0, started: vec![] };
+    let mut site = Yard { works, runs: 0, keys: 0, started: vec![], dropped: vec![], now_ms: 1 };
     site.does(Some(&game()), configured());
     site.does(Some(&game()), Event::Prepared { machine: mac(), project: Project::Ready });
     site.orders(&game(), 1, "one");
@@ -334,6 +373,57 @@ fn everything_kept_comes_back_in_its_own_project() {
     let (_, moves) = works.apply(None, Event::Connected { machine: mac(), version: None }, 6).unwrap();
     let sent = moves.iter().filter(|one| matches!(one.action, Action::Send { .. })).count();
     assert_eq!(sent, 2, "重新连上，两个项目手上的活都接着做");
+}
+
+#[test]
+fn a_machine_gets_no_work_until_it_has_what_the_project_needs() {
+    let mut site = Yard::new(3);
+    site.does(Some(&game()), preparing("要编译器"));
+    site.orders(&game(), 1, "one");
+    site.orders(&tool(), 1, "one");
+    assert_eq!(site.wait(&game(), 1), Some(Wait::Unready));
+    assert!(site.is_working(&tool(), 1), "别的项目没写要准备什么，不用等");
+    let run = site.checking(&game(), &mac()).unwrap();
+    let work = site.works.run(&run).unwrap();
+    assert!(work.text.contains("要编译器") && work.order.is_none());
+    let answered = Outcome::Answered { session: SessionId::parse("s").unwrap(), answer: "好了".to_owned() };
+    let refused = site.tries(None, Event::Finished { run: run.clone(), machine: mac(), outcome: answered });
+    assert_eq!(refused, Err(Refusal::NotDelivered));
+
+    site.checked(&game(), &mac(), Verdict::Rejected, "缺编译器");
+    let fit = site.works.at(&game()).unwrap().fit(&mac()).unwrap().clone();
+    assert!(matches!(&fit.state, FitState::Lacking { note, .. } if note == "缺编译器"));
+    assert_eq!((fit.checks.len(), site.wait(&game(), 1)), (1, Some(Wait::Unready)));
+    site.does(Some(&game()), Event::Rechecked { machine: mac() });
+    assert_ne!(site.checking(&game(), &mac()), Some(run), "再查一次是新的一次");
+    let again = Event::Rechecked { machine: mac() };
+    assert_eq!(site.tries(Some(&game()), again), Ok(Receipt::AlreadyDone));
+    site.checked(&game(), &mac(), Verdict::Passed, "都齐了");
+    assert!(site.is_working(&game(), 1));
+
+    site.does(None, Event::Disconnected { machine: mac() });
+    let runs = site.runs;
+    site.arrives(&mac());
+    assert_eq!(site.runs, runs, "查过的不用每次连上都再查");
+    site.does(Some(&game()), preparing("还要链接器"));
+    assert!(site.checking(&game(), &mac()).is_some(), "要的东西变了就重新查");
+}
+
+#[test]
+fn a_check_that_never_ends_is_given_up_and_does_not_hold_the_machine() {
+    let mut site = Yard::new(1);
+    site.does(Some(&game()), preparing("要编译器"));
+    let run = site.checking(&game(), &mac()).unwrap();
+    site.orders(&tool(), 1, "one");
+    assert!(site.is_working(&tool(), 1), "准备不占做活的位子");
+    site.now_ms += 60 * 60 * 1000;
+    site.does(None, Event::Ticked);
+    assert_eq!((site.checking(&game(), &mac()), site.dropped.clone()), (None, vec![run.clone()]));
+    let kept = site.works.site(&game()).unwrap();
+    assert!(matches!(kept.fits.get(&mac()).unwrap().state, FitState::Lacking { .. }));
+    site.does(Some(&game()), Event::Rechecked { machine: mac() });
+    site.works.give(&game(), Given::new(), 1).unwrap();
+    assert!(site.works.site(&game()).unwrap().fits.is_empty(), "收回机器时，正在查的不用等");
 }
 
 proptest! {

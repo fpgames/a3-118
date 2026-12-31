@@ -64,6 +64,7 @@ fn run(number: u64, state: RunState) -> Run {
         state,
         model: None,
         code: None,
+        prepares: false,
     }
 }
 
@@ -209,8 +210,9 @@ async fn projects_keep_the_same_numbers_apart() {
     let (one, two) = (run(1, RunState::Sent), run(2, RunState::Sent));
     let part = |repo, order, run| Part { repo, orders: vec![order], runs: vec![run], ..Part::default() };
     let parts = vec![part(Some(&game), &first, &one), part(Some(&tool), &second, &two)];
-    let sites =
-        [&game, &tool].map(|repo| (repo.clone(), Some(Site { repo: repo.clone(), given: BTreeMap::new() })));
+    let sites = [&game, &tool].map(|repo| {
+        (repo.clone(), Some(Site { repo: repo.clone(), given: BTreeMap::new(), fits: BTreeMap::new() }))
+    });
     let entries = [entry(1), Entry { repo: tool.clone(), ..entry(2) }];
     store.save(&Batch { parts, sites: &sites, entries: &entries, ..Batch::default() }).await.unwrap();
     let saved = store.load().await.unwrap();

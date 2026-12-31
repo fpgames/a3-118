@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Action, Changes, Event, Factory, Kept, Machine, MachineId, OrderId, PipelineId, Receipt, Refusal, RepoId,
-    Run, RunId, Tuning,
+    Action, Changes, Event, Factory, Fit, Kept, Machine, MachineId, OrderId, PipelineId, Receipt, Refusal,
+    RepoId, Run, RunId, Tuning,
 };
 
 pub type Given = BTreeMap<MachineId, Option<BTreeSet<PipelineId>>>;
@@ -13,6 +13,8 @@ pub type Given = BTreeMap<MachineId, Option<BTreeSet<PipelineId>>>;
 pub struct Site {
     pub repo: RepoId,
     pub given: Given,
+    #[serde(default)]
+    pub fits: BTreeMap<MachineId, Fit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +48,7 @@ impl Works {
     }
 
     pub fn open(&mut self, site: Site, kept: Kept, now_ms: u64) -> Result<Vec<Move>, Refusal> {
-        let Site { repo, given } = site;
+        let Site { repo, given, fits } = site;
         if let Some(known) = self.shops.keys().find(|known| known.is_same(&repo)) {
             return Err(Refusal::RepeatedRepo(known.clone()));
         }
@@ -54,6 +56,7 @@ impl Works {
         let mut factory = Factory::new([]);
         factory.needs_the_project();
         let machines = given.iter().filter_map(|(id, only)| self.lent(id, only.clone())).collect();
+        factory.recall_fits(fits);
         let actions = factory.restore(Kept { machines, ..kept }, now_ms);
         for id in given.keys().filter(|id| self.is_online(id)) {
             let version = self.yard.machine(id).and_then(|machine| machine.version.clone());
@@ -140,6 +143,8 @@ impl Works {
             | Event::WriteFailed { .. }
             | Event::Found { .. }
             | Event::Prepared { .. }
+            | Event::Preparing { .. }
+            | Event::Rechecked { .. }
             | Event::Chosen { .. } => {
                 let repo = repo.ok_or(Refusal::WhichRepo)?;
                 tagged(Some(repo), self.at_mut(Some(repo))?.advance(event, now_ms)?)
@@ -199,6 +204,10 @@ impl Works {
             }
             shop.factory.share(elsewhere);
             let going: usize = loads.get(repo).into_iter().flat_map(BTreeMap::values).sum();
+            let bare = shop.factory.unprepared().into_iter();
+            moves.extend(
+                bare.map(|machine| Move { repo: Some(repo.clone()), action: Action::Prepare { machine } }),
+            );
             let ready = shop.factory.ready().into_iter().enumerate();
             waiting.extend(ready.map(|(place, order)| (going + place, repo.clone(), order)));
         }
@@ -213,6 +222,9 @@ impl Works {
     pub fn take_changes(&mut self) -> Vec<(Option<RepoId>, Changes)> {
         let mut changes = vec![(None, self.yard.take_changes())];
         for (repo, shop) in &mut self.shops {
+            if shop.factory.take_refitted() {
+                self.resited.insert(repo.clone());
+            }
             let theirs = shop.factory.take_changes();
             changes.push((Some(repo.clone()), Changes { machines: BTreeSet::new(), ..theirs }));
         }
@@ -225,7 +237,11 @@ impl Works {
     }
 
     pub fn site(&self, repo: &RepoId) -> Option<Site> {
-        self.shops.get(repo).map(|shop| Site { repo: repo.clone(), given: shop.given.clone() })
+        self.shops.get(repo).map(|shop| Site {
+            repo: repo.clone(),
+            given: shop.given.clone(),
+            fits: shop.factory.fits().clone(),
+        })
     }
 
     pub fn repos(&self) -> impl Iterator<Item = &RepoId> {

@@ -12,7 +12,7 @@ pub use code::{CodeCall, CodeSource};
 pub use login::Surroundings;
 pub use request::{
     Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand, Following, HandedIn, InputLink, Lent,
-    Link, Listening, Local, Parcel, Request, Requests, Shopfront, Shown, Standing, Station, Summary, Ticket,
-    Told, Trouble, Upload,
+    Link, Listening, Local, Offered, Offers, Parcel, Request, Requests, Shopfront, Shown, Standing, Station,
+    Summary, Ticket, Told, Trouble, Upload,
 };
 pub use routes::router;

@@ -146,11 +146,11 @@ impl Shared {
             given.strip_prefix("Bearer ")?.to_owned()
         };
         let app = self.app.lock().unwrap();
-        if path == "/user" {
+        if path == "/user" || path.starts_with("/user/") {
             let person = app.people.get(&token).map(String::as_str).or_else(|| token.strip_prefix("pass-"));
             return Some(Writer(person?.to_owned()));
         }
-        if path.starts_with("/app/") || path.ends_with("/installation") {
+        if path == "/app" || path.starts_with("/app/") || path.ends_with("/installation") {
             return (app.on && token.starts_with("ey")).then(|| Writer(BOT.to_owned()));
         }
         if !app.on {
@@ -226,6 +226,9 @@ impl GitHub {
             .route("/login/oauth/access_token", post(pass))
             .route("/graphql", post(ready))
             .route("/app/installations/{id}/access_tokens", post(lend))
+            .route("/app", get(async || Json(json!({ "html_url": "https://github.com/apps/a3-118" }))))
+            .route("/user/installations", get(async || Json(json!({ "installations": [{ "id": 5 }] }))))
+            .route("/user/installations/{id}/repositories", get(shelf))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
             .with_state(shared.clone());
         let routes = common.merge(shared.routes()).merge(tool.routes());
@@ -496,7 +499,8 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
     };
     let mut request = request;
     request.extensions_mut().insert(writer);
-    if path == "/user" || path.starts_with("/login/") || path.starts_with("/app/") {
+    let about_people = ["/user", "/login/", "/app"].iter().any(|start| path.starts_with(start));
+    if about_people {
         return next.run(request).await;
     }
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
@@ -665,6 +669,17 @@ async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body):
 
 async fn user(Extension(Writer(person)): Extension<Writer>) -> Json<Value> {
     Json(json!({ "login": person, "id": person.len() }))
+}
+
+async fn shelf(State(shared): State<Shared>, Extension(Writer(person)): Extension<Writer>) -> Json<Value> {
+    let absent = shared.app.lock().unwrap().absent.clone();
+    let both = [Some(&shared), shared.beside.as_deref()].into_iter().flatten();
+    let listed = both.filter(|repo| !absent.contains(&repo.name)).filter_map(|repo| {
+        let role = repo.repo().people.get(&person).cloned()?;
+        let may = json!({ "admin": role == "admin" });
+        Some(json!({ "full_name": repo.name, "private": true, "permissions": may }))
+    });
+    Json(json!({ "repositories": listed.collect::<Vec<_>>() }))
 }
 
 async fn installation(State(shared): State<Shared>) -> Reply {
