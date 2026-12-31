@@ -154,7 +154,7 @@ impl Warehouse {
     async fn settle(&self, visit: &Visit, verify: Option<&Link>, big: &Big) -> Result<bool, CodeError> {
         let Some(Link { href, header, .. }) = verify else { return Ok(false) };
         let place = Url::parse(href).map_err(|_| refused("大文件存储给的核对地址不对"))?;
-        if !self.is_trusted(&place) && place.host_str() != visit.place.host_str() {
+        if !self.is_trusted(&place) && !is_theirs(&place, &visit.place) {
             return Err(refused("大文件存储让工厂去别的地方核对，没有照做"));
         }
         let mut request = self.http.post(place).header(ACCEPT, KIND).header(CONTENT_TYPE, KIND);
@@ -231,6 +231,12 @@ impl Warehouse {
     }
 }
 
+fn is_theirs(place: &Url, store: &Url) -> bool {
+    let (Some(host), Some(store_host)) = (place.host_str(), store.host_str()) else { return false };
+    let inside = host.strip_suffix(store_host).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
+    inside && place.scheme() == store.scheme()
+}
+
 fn host(place: &Url) -> String {
     let name = place.host_str().unwrap_or_default();
     place.port().map_or_else(|| name.to_owned(), |port| format!("{name}:{port}"))
@@ -266,7 +272,24 @@ fn lost(problem: &reqwest::Error) -> CodeError {
 
 #[cfg(test)]
 mod tests {
-    use super::setting;
+    use reqwest::Url;
+
+    use super::{is_theirs, setting};
+
+    #[test]
+    fn checking_happens_only_at_the_store_itself() {
+        let theirs = |place: &str| {
+            is_theirs(
+                &Url::parse(place).unwrap(),
+                &Url::parse("https://github.com/o/r.git/info/lfs").unwrap(),
+            )
+        };
+        assert!(theirs("https://github.com/verify") && theirs("https://lfs.github.com/o/r/verify"));
+        assert!(
+            !theirs("https://evil-github.com/verify") && !theirs("https://github.com.example.com/verify")
+        );
+        assert!(!theirs("http://lfs.github.com/verify"), "不加密的地方不去");
+    }
 
     #[test]
     fn the_place_is_read_from_the_lfs_section_only() {
