@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import type { Heard, Opened, Reply } from "../src/cindy/cindy.ts";
-import { AWAY, createLink, type Link, type LinkState } from "../src/link/link.ts";
+import { createHttpLink } from "../src/link/http.ts";
+import { AWAY, type Link, type LinkState } from "../src/link/link.ts";
 
 const SERVER = "a3-118.example.com";
 const GIVEN = { run: "r1", text: "你好", delivers: true, team: false };
@@ -8,6 +9,7 @@ const HELLO = 'event: hello\ndata: {"protocol":3,"machine":"mac","answer_limit_b
 const WORK = `event: work\nid: r1\ndata: ${JSON.stringify(GIVEN)}\n\n`;
 
 let now: number;
+let sample: number;
 let server: string | null;
 let opened: Opened;
 let reply: Reply;
@@ -19,6 +21,7 @@ let nap: () => Promise<void>;
 
 beforeEach(() => {
   now = 0;
+  sample = 1 - Number.EPSILON;
   nap = () => Promise.resolve();
   server = SERVER;
   opened = { kind: "open", connection: "c1" };
@@ -27,15 +30,20 @@ beforeEach(() => {
   calls = [];
   states = [];
   let cursor = 0;
-  link = createLink({
+  link = createHttpLink({
     version: "0.5.0",
     nowMs: () => now,
+    random: () => sample,
     sleep: (ms) => {
       now += ms;
       return nap();
     },
     report: (state) => states.push(state),
     cindy: {
+      uploadFile: (call, { url, ticket, field, about }) => {
+        calls.push([call, url, ticket, field, JSON.stringify(about)].join(" "));
+        return Promise.resolve(reply);
+      },
       server: () => Promise.resolve(server),
       open: (url) => {
         calls.push(`打开 ${url}`);
@@ -103,6 +111,24 @@ test("口令不对会说清楚，隔一会儿再试，越隔越久", async () =>
   });
   const gaps = triedAt.slice(1).map((at, index) => at - (triedAt[index] ?? 0));
   expect(gaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+});
+
+test("同一时间掉线的机器错开重连，收到报到确认后从第一档重新开始", async () => {
+  opened = { kind: "unreachable", reason: "断了" };
+  sample = 0;
+  await link.next(0);
+  sample = 0.5;
+  await link.next(0);
+  expect(now).toBe(500);
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(2_000);
+  opened = { kind: "open", connection: "c2" };
+  coming.push(HELLO, { kind: "lost", reason: "又断了" });
+  await link.next(0);
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(2_750);
 });
 
 test("新电脑等工厂同意时一直显示短号，同意了自己连上", async () => {
@@ -255,21 +281,19 @@ test("把会话的问题交给工厂，听得到答案，收到了说一声", as
 });
 
 test("代码包传到这一次执行的地址，回来的读成交了多少", async () => {
-  const urls: string[] = [];
-  const send =
-    (body: unknown, status = 200) =>
-    (url: string) => {
-      urls.push(url);
-      return Promise.resolve({ kind: "replied", status, body: JSON.stringify(body) } as const);
-    };
   const code = { commit: "a1", commits: 1, files: 1, added: 1, removed: 0 };
-  expect(await link.code("r1", send(code))).toMatchObject({ ok: false });
+  expect(await link.code("r1", "call", "s1", "ticket")).toMatchObject({ ok: false });
   coming.push(HELLO);
   await link.next(0);
-  expect(await link.code("r1", send(code))).toEqual({ ok: true, value: code });
-  expect(urls).toEqual([`https://${SERVER}/v1/runs/r1/code`]);
+  reply = { kind: "replied", status: 200, body: JSON.stringify(code) };
+  expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: true, value: code });
+  expect(calls).toEqual([
+    `打开 https://${SERVER}/v1/work?version=0.5.0`,
+    `call https://${SERVER}/v1/runs/r1/code ticket code {"session":"s1"}`,
+  ]);
   const refusal = { code: "bad_code", message: "没有改动" };
-  expect(await link.code("r1", send(refusal, 409))).toEqual({ ok: false, reason: "没有改动" });
+  reply = { kind: "replied", status: 409, body: JSON.stringify(refusal) };
+  expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: false, reason: "没有改动" });
 });
 
 test("工厂要看模型时，用它给的编号交回去", async () => {
@@ -344,4 +368,20 @@ test("Server 正在关掉或者还没起来，都算连不上，不当成拒绝"
   expect(await link.check("r1")).toEqual(away);
   reply = { kind: "replied", status: 403, body: "<html>403</html>" };
   expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 403" });
+});
+
+test("入口拥堵至少等一秒，稍后还能重交", async () => {
+  sample = 0;
+  opened = { kind: "refused", status: 503 };
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(1_000);
+  opened = { kind: "open", connection: "c2" };
+  coming.push(HELLO);
+  await link.next(0);
+  reply = { kind: "replied", status: 503, body: JSON.stringify({ code: "full", message: "正忙" }) };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: AWAY });
+  expect(await link.submit("r1", { kind: "answered", session: "s1", answer: "ok" })).toEqual({
+    kind: "later",
+  });
 });

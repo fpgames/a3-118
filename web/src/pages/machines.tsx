@@ -1,12 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { KnockView, MachineView, Tuning } from "../generated/protocol.ts";
-import { MOST_SLOTS, crew, modelText, standing } from "../model/factory.ts";
+import { USUAL_LIMIT, crew, modelText, slotsText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { isReady, readiness, short } from "../model/project.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
-import { Count, Field } from "../parts/field.tsx";
+import { Count, Field, Segments } from "../parts/field.tsx";
 import { within } from "../parts/here.ts";
 import { go, useNow } from "../parts/hooks.ts";
 import { Models } from "./models.tsx";
@@ -124,8 +124,8 @@ export function Machines({ api, machines, refresh }: MachinesProps) {
                   </a>
                 ))}
               </dd>
-              <dt>同时最多做</dt>
-              <dd>{machine.tuning.slots} 张</dd>
+              <dt>同时做几张</dt>
+              <dd>{slotsText(machine.tuning)}</dd>
               <dt>默认模型</dt>
               <dd>{modelText(machine.tuning.model) ?? "跟着 Cindy 的默认"}</dd>
               <dt>插件版本</dt>
@@ -331,6 +331,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
   const { tuning, machine: name } = machine;
   const [problem, setProblem] = useState("");
   const [choosing, setChoosing] = useState(false);
+  const capped = typeof tuning.slots === "number";
   const set = async (more: Partial<Tuning>): Promise<void> => {
     setProblem((await tune(more)) ?? "");
   };
@@ -351,14 +352,25 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
   return (
     <Dialog title={`${name} 的设置`} onClose={close}>
       <p class="hint">改了马上生效，不用保存。</p>
-      <Field name="同时最多做几张">
-        <Count
-          label="同时最多做几张"
-          value={tuning.slots}
-          from={1}
-          to={MOST_SLOTS}
-          change={(slots) => void set({ slots })}
+      <Field name="同时做几张" hint="不限就是有活马上做。这台电脑忙不过来，再设上限，多的会排队">
+        <Segments
+          label="同时做几张"
+          options={[
+            { id: "free", name: "不限" },
+            { id: "capped", name: "设个上限" },
+          ]}
+          chosen={capped ? "capped" : "free"}
+          choose={(id) => void set({ slots: id === "free" ? null : (tuning.slots ?? USUAL_LIMIT) })}
         />
+        {capped && (
+          <Count
+            label="最多几张"
+            value={tuning.slots ?? USUAL_LIMIT}
+            from={1}
+            to={Infinity}
+            change={(slots) => void set({ slots })}
+          />
+        )}
       </Field>
       <Field name="默认模型" hint="没有单独选模型的步骤，都用它">
         <button

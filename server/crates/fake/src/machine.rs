@@ -135,14 +135,15 @@ impl Hands {
                 .bearer_auth(&self.token);
             let Ok(reply) = request.send().await else { continue };
             let mut parts = pin!(reply.bytes_stream());
-            let mut heard = String::new();
+            let mut heard = Vec::new();
             while let Some(Ok(part)) = parts.next().await {
-                heard.push_str(str::from_utf8(&part).unwrap());
-                while let Some((block, rest)) = heard.split_once("\n\n") {
+                heard.extend_from_slice(&part);
+                while let Some(end) = heard.windows(2).position(|pair| pair == b"\n\n") {
+                    let rest = heard.split_off(end + 2);
+                    let block = String::from_utf8(std::mem::replace(&mut heard, rest)).unwrap();
                     let field = |name: &str| block.lines().find_map(|line| line.strip_prefix(name));
                     let event = field("event: ").unwrap_or_default().to_owned();
                     let data = serde_json::from_str(field("data: ").unwrap_or("null")).unwrap_or_default();
-                    heard = rest.to_owned();
                     match event.as_str() {
                         "work" => self.answer(&http, data).await,
                         "hello" => self.prepare(&http, &data).await,

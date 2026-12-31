@@ -32,7 +32,7 @@ const USUAL_PULL_TEMPLATE: &str = "pull_request_template.md";
 const OVERLAP_MS: u64 = 5 * 60 * 1000;
 const SETTLE_MS: u64 = 60 * 1000;
 const PAGE: usize = 100;
-const PROBE_LIMIT: u64 = 1000;
+const PROBE_LIMIT: usize = 1000;
 const READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})\
                      {pullRequest{isDraft}}}";
 const DRAFT: &str = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})\
@@ -390,8 +390,12 @@ impl Workspace {
         let oldest = listed.last().filter(|_| listed.len() >= PAGE).map(|entry| entry.number);
         let start = settled.or(oldest).unwrap_or_default();
         let last_listed = listed.first().map_or(start, |entry| entry.number);
-        let mut found = Vec::new();
-        for number in (start + 1..).take_while(|number| *number <= start + PROBE_LIMIT) {
+        let mut found: Vec<_> = listed.into_iter().filter(|entry| entry.number > start).collect();
+        let pulls = self.known.values().filter_map(|known| known.pull).map(|pull| pull.number);
+        let ours = self.known.keys().map(|OrderId(number)| *number).chain(pulls);
+        let seen: BTreeSet<_> = found.iter().map(|entry| entry.number).chain(ours).collect();
+        let missing = (start + 1..).filter(|number| !seen.contains(number));
+        for number in missing.take(PROBE_LIMIT) {
             match self.api.get::<Entry>(&format!("{path}/{number}")).await {
                 Ok(Some(entry)) if entry.number == number => found.push(entry),
                 Ok(None) if number > last_listed => break,

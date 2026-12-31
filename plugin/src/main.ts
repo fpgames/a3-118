@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { CHANNEL, Message } from "./channel.ts";
 import { realCindy, type RawHost } from "./cindy/real.ts";
-import { createLink, type LinkState } from "./link/link.ts";
+import { createHttpLink } from "./link/http.ts";
+import type { LinkState } from "./link/link.ts";
 import { useTool, type Push, type Save } from "./roles/hand-in.ts";
 import { createMachine } from "./roles/machine.ts";
 
@@ -27,7 +28,14 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const nowMs = (): number => Date.now();
 
 const host = realCindy(cindy, (path, init) => fetch(path, init));
-const link = createLink({ version: VERSION, cindy: host, nowMs, sleep, report: tell });
+const link = createHttpLink({
+  version: VERSION,
+  random: Math.random,
+  cindy: host,
+  nowMs,
+  sleep,
+  report: tell,
+});
 const machine = createMachine({ cindy: host, link, nowMs });
 
 channel.onmessage = ({ data }: MessageEvent<unknown>) => {
@@ -52,8 +60,7 @@ async function answer({ callId, tool, args }: z.infer<typeof ToolCall>): Promise
     await cindy.send({ type: "tool-progress", callId });
     return host.saveFile(callId, url, ticket, name);
   };
-  const push: Push = (run, session, ticket) =>
-    link.code(run, (url) => host.uploadFile(callId, { url, ticket, field: "code", about: { session } }));
+  const push: Push = (run, session, ticket) => link.code(run, callId, session, ticket);
   const needs = { link, session, save, push, inspect, sheet, wait, asking, settled, alive };
   const reply = await useTool(needs, tool, args).catch((error: unknown) => {
     console.error(`${tool} 出错了`, error);

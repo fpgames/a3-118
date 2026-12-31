@@ -200,7 +200,7 @@ pub enum Refusal {
     PlainMachine(MachineId),
     #[error("{0} 手上还有 {1} 张在做，先暂停接活，等它做完再移除")]
     StillWorking(MachineId, usize),
-    #[error("机器的设置不对：同时做 1 到 20 张，至少接一条流水线")]
+    #[error("机器的设置不对：要限就至少让它做 1 张，至少接一条流水线")]
     BadTuning,
     #[error("模型没选对，重新选一次")]
     BadModel,
@@ -889,7 +889,7 @@ impl Factory {
                 && suits(machine, order)
                 && self.online.contains(&machine.id)
                 && self.is_ready(&machine.id)
-                && taken(&machine.id) < machine.tuning.slots
+                && machine.tuning.has_room(taken(&machine.id))
         });
         free.map(|machine| &machine.id).min_by_key(|machine| taken(machine)).cloned()
     }

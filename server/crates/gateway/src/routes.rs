@@ -27,7 +27,7 @@ use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use tokio::{sync::oneshot, time::timeout};
-use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
+use tokio_stream::wrappers::BroadcastStream;
 use tower::{Layer, util::MapRequestLayer};
 use tower_http::{
     services::{ServeDir, ServeFile},
@@ -35,8 +35,8 @@ use tower_http::{
 };
 
 use crate::{
-    Access, Arrange, Call, Checkout, Directory, Following, Listening, Local, Request, Requests, Standing,
-    Surroundings, Told, Trouble,
+    Access, Arrange, Call, Checkout, Directory, Following, Local, Request, Requests, Standing, Surroundings,
+    Told, Trouble,
     code::{CodeCall, CodeSource, READ},
     convert,
     knocks::{Knock, Knocks, Unheard},
@@ -350,7 +350,15 @@ impl Gate {
 
     async fn ask<T>(&self, request: impl FnOnce(oneshot::Sender<T>) -> Request) -> Result<T, Problem> {
         let (reply, answer) = oneshot::channel();
-        self.requests.send(request(reply)).await.map_err(|_| Problem::Stopping)?;
+        let request = request(reply);
+        if matches!(request, Request::Pushed { .. }) {
+            self.requests.send(request).await.map_err(|_| Problem::Stopping)?;
+        } else {
+            self.requests.try_send(request).map_err(|error| match error {
+                tokio::sync::mpsc::error::TrySendError::Full(_) => Problem::Busy,
+                tokio::sync::mpsc::error::TrySendError::Closed(_) => Problem::Stopping,
+            })?;
+        }
         answer.await.map_err(|_| Problem::Stopping)
     }
 }
@@ -371,27 +379,24 @@ async fn listen(
     };
     let version = version.filter(plain);
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
-    let Listening { repos, backlog, replies, coming } =
-        gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
-    let link = |key: &String, Checkout { repo, name }: Checkout| {
+    let listening = gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
+    let link = |key: &String, Checkout { repo, name }: &Checkout| {
         let path = format!("/git/{key}/{name}.git");
-        wire::RepoLink { name, path, repo: Some(repo.to_string()) }
+        wire::RepoLink { name: name.clone(), path, repo: Some(repo.to_string()) }
     };
-    let repos = key.map(|key| repos.into_iter().map(|checkout| link(&key, checkout)).collect::<Vec<_>>());
+    let repos =
+        key.map(|key| listening.repos.iter().map(|checkout| link(&key, checkout)).collect::<Vec<_>>());
     let repos = repos.filter(|_| gate.code.is_some());
     let hello = wire::Hello {
         protocol: wire::PROTOCOL,
         machine: name,
         answer_limit_bytes: ANSWER_LIMIT,
-        open: backlog.iter().map(|parcel| parcel.work.run.to_string()).collect(),
+        open: listening.open().map(ToString::to_string).collect(),
         repo: repos.as_ref().and_then(|repos| repos.first().cloned()),
         repos,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
-    let backlog = backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel)));
-    let calls =
-        stream::iter(backlog.chain(replies.into_iter().map(Call::Reply))).chain(ReceiverStream::new(coming));
-    let calls = calls.map(|call| match call {
+    let calls = listening.calls().map(|call| match call {
         Call::Do(parcel) => {
             let work = convert::work(*parcel);
             Event::default().event(wire::event::WORK).id(work.run.clone()).json_data(work)
@@ -1097,4 +1102,48 @@ async fn objects(
 ) -> Result<Response, Problem> {
     let (code, repo) = gate.code_for(&key, &name).await?;
     Ok((code.fetch)(repo, CodeCall::new(&headers, Some(wanted))).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Access, Request, Surroundings, router};
+    use axum::{
+        body::Body,
+        http::{Request as HttpRequest, StatusCode},
+    };
+    use std::{sync::Arc, time::Duration};
+    use tokio::{
+        sync::{mpsc, oneshot},
+        time::timeout,
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn full_inbox_refuses_work_before_admission() {
+        let key = "m".repeat(40);
+        let access = Access::parse(&"a".repeat(40), &format!("worker={key}")).expect("配置");
+        let (requests, mut incoming) = mpsc::channel(1);
+        let (reply, _answer) = oneshot::channel();
+        requests.try_send(Request::Directory { reply }).expect("填满队列");
+        let surroundings = Surroundings {
+            now_ms: Arc::new(|| 0),
+            random: Arc::new(String::new),
+            web: None,
+            files: None,
+            code: None,
+        };
+        let service = router(access, requests, surroundings);
+        let request = HttpRequest::get("/v1/work")
+            .header("Authorization", format!("Bearer {key}"))
+            .body(Body::empty())
+            .expect("收活");
+        let response = timeout(Duration::from_secs(2), service.oneshot(request))
+            .await
+            .expect("不能无限排队")
+            .expect("响应");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers().get("retry-after").expect("提示重试"), "1");
+        assert!(matches!(incoming.try_recv(), Ok(Request::Directory { .. })));
+        assert!(incoming.try_recv().is_err());
+    }
 }

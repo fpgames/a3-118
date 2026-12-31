@@ -176,7 +176,7 @@ async fn machines_keep_their_settings_and_a_removed_one_stays_removed() {
     let (mac, win) = (id("mac-7"), id("win-1"));
     assert_eq!(store.adopt(&[(mac.clone(), "old".to_owned())]).await.unwrap(), std::slice::from_ref(&mac));
     let mut tuned = Machine::new(mac.clone());
-    tuned.tuning.slots = 1;
+    tuned.tuning.slots = Some(1);
     let added = Machine::new(win.clone());
     let machines = vec![(&mac, Some(&tuned)), (&win, Some(&added))];
     store.save(&Batch { machines, ..Batch::default() }).await.unwrap();

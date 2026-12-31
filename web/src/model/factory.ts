@@ -5,6 +5,7 @@ import type {
   Proposal,
   SkillText,
   StepView,
+  Tuning,
 } from "../generated/protocol.ts";
 import { ago } from "./order.ts";
 
@@ -38,7 +39,10 @@ const READY = {
 const NAME = /^[a-z0-9-]{1,32}$/u;
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 const MOST_STEPS = 20;
-export const MOST_SLOTS = 20;
+export const USUAL_LIMIT = 3;
+
+export const slotsText = ({ slots }: Tuning): string =>
+  typeof slots === "number" ? `最多 ${slots} 张` : "不限";
 export const MOST_BACK = 20;
 
 export const effortName = (id: string, name = id): string => (name === id ? (EFFORTS[id] ?? id) : name);
