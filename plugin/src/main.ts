@@ -28,7 +28,14 @@ const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const nowMs = (): number => Date.now();
 
 const host = realCindy(cindy, (path, init) => fetch(path, init));
-const link = createHttpLink({ version: VERSION, cindy: host, nowMs, sleep, report: tell });
+const link = createHttpLink({
+  version: VERSION,
+  random: Math.random,
+  cindy: host,
+  nowMs,
+  sleep,
+  report: tell,
+});
 const machine = createMachine({ cindy: host, link, nowMs });
 
 channel.onmessage = ({ data }: MessageEvent<unknown>) => {

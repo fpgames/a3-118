@@ -9,6 +9,7 @@ const HELLO = 'event: hello\ndata: {"protocol":3,"machine":"mac","answer_limit_b
 const WORK = `event: work\nid: r1\ndata: ${JSON.stringify(GIVEN)}\n\n`;
 
 let now: number;
+let sample: number;
 let server: string | null;
 let opened: Opened;
 let reply: Reply;
@@ -20,6 +21,7 @@ let nap: () => Promise<void>;
 
 beforeEach(() => {
   now = 0;
+  sample = 1 - Number.EPSILON;
   nap = () => Promise.resolve();
   server = SERVER;
   opened = { kind: "open", connection: "c1" };
@@ -31,6 +33,7 @@ beforeEach(() => {
   link = createHttpLink({
     version: "0.5.0",
     nowMs: () => now,
+    random: () => sample,
     sleep: (ms) => {
       now += ms;
       return nap();
@@ -108,6 +111,24 @@ test("口令不对会说清楚，隔一会儿再试，越隔越久", async () =>
   });
   const gaps = triedAt.slice(1).map((at, index) => at - (triedAt[index] ?? 0));
   expect(gaps).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+});
+
+test("同一时间掉线的机器错开重连，收到报到确认后从第一档重新开始", async () => {
+  opened = { kind: "unreachable", reason: "断了" };
+  sample = 0;
+  await link.next(0);
+  sample = 0.5;
+  await link.next(0);
+  expect(now).toBe(500);
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(2_000);
+  opened = { kind: "open", connection: "c2" };
+  coming.push(HELLO, { kind: "lost", reason: "又断了" });
+  await link.next(0);
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(2_750);
 });
 
 test("新电脑等工厂同意时一直显示短号，同意了自己连上", async () => {
@@ -334,4 +355,20 @@ test("Server 正在关掉或者还没起来，都算连不上，不当成拒绝"
   expect(await link.check("r1")).toEqual(away);
   reply = { kind: "replied", status: 403, body: "<html>403</html>" };
   expect(await link.check("r1")).toEqual({ ok: false, reason: "Server 回了 403" });
+});
+
+test("入口拥堵至少等一秒，稍后还能重交", async () => {
+  sample = 0;
+  opened = { kind: "refused", status: 503 };
+  await link.next(0);
+  await link.next(0);
+  expect(now).toBe(1_000);
+  opened = { kind: "open", connection: "c2" };
+  coming.push(HELLO);
+  await link.next(0);
+  reply = { kind: "replied", status: 503, body: JSON.stringify({ code: "full", message: "正忙" }) };
+  expect(await link.check("r1")).toEqual({ ok: false, reason: AWAY });
+  expect(await link.submit("r1", { kind: "answered", session: "s1", answer: "ok" })).toEqual({
+    kind: "later",
+  });
 });

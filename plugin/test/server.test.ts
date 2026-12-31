@@ -158,6 +158,7 @@ function plug(cindy: FakeCindy, token = MAC) {
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.min(ms, 20)));
   const link = createHttpLink({
     version: "0.5.0",
+    random: () => 0.5,
     cindy: network(token),
     nowMs: () => Date.now(),
     sleep,

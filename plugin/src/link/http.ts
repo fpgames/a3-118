@@ -19,6 +19,7 @@ import { AWAY, type Answer, type Heard, type Link, type LinkState } from "./link
 export interface LinkNeeds {
   readonly version: string;
   readonly cindy: Pick<Cindy, "server" | "open" | "read" | "close" | "post" | "uploadFile">;
+  readonly random: () => number;
   readonly nowMs: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly report: (state: LinkState) => void;
@@ -58,7 +59,7 @@ class NotYet extends Error {
   }
 }
 
-export function createHttpLink({ version, cindy, nowMs, sleep, report }: LinkNeeds): Link {
+export function createHttpLink({ version, cindy, nowMs, sleep, report, random }: LinkNeeds): Link {
   let state: LinkState = { kind: "unset" };
   let line: Line | undefined;
   let failures = 0;
@@ -78,7 +79,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report }: LinkNee
 
   const fail = async (server: string, reason: string): Promise<void> => {
     await hangUp();
-    retryAtMs = nowMs() + Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** Math.min(failures, 10));
+    const ceiling = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** Math.min(failures, 10));
+    retryAtMs = nowMs() + Math.ceil((ceiling / 2) * (1 + random()));
     failures += 1;
     become({ kind: "offline", server, reason });
   };
@@ -97,6 +99,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report }: LinkNee
         return;
       case "refused":
         if (opened.status === 401) await knock(server);
+        if (opened.status === 503) failures = Math.max(1, failures);
         throw new LinkDown(
           opened.status === 401
             ? "工厂不认识这台电脑，可能被移除了。断开再连一次，重新接入"
@@ -168,8 +171,11 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report }: LinkNee
     if (reply.kind === "unreachable") return OFFLINE;
     if (reply.status === 200) return { ok: true, value: read(shape, reply.body) };
     const failure = Complaint.safeParse(json(reply.body));
-    if (failure.success ? failure.data.code === STOPPING : reply.status >= 500) return OFFLINE;
-    return { ok: false, reason: failure.success ? failure.data.message : `Server 回了 ${reply.status}` };
+    if (!failure.success)
+      return reply.status >= 500 ? OFFLINE : { ok: false, reason: `Server 回了 ${reply.status}` };
+    if (failure.data.code === STOPPING || (reply.status === 503 && failure.data.code === "full"))
+      return OFFLINE;
+    return { ok: false, reason: failure.data.message };
   };
 
   const isOnline = (): boolean => state.kind === "online";

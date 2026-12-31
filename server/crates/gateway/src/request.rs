@@ -6,7 +6,9 @@ use a3_core::{
     Refusal, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
+use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_stream::wrappers::ReceiverStream;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Author {
@@ -31,8 +33,30 @@ pub enum Call {
 #[derive(Debug)]
 pub struct Listening {
     pub repos: Vec<Checkout>,
-    pub backlog: Vec<Parcel>,
-    pub coming: mpsc::Receiver<Call>,
+    backlog: Vec<Parcel>,
+    coming: mpsc::Receiver<Call>,
+    expired: oneshot::Receiver<()>,
+}
+
+impl Listening {
+    pub fn new(
+        repos: Vec<Checkout>,
+        backlog: Vec<Parcel>,
+        coming: mpsc::Receiver<Call>,
+        expired: oneshot::Receiver<()>,
+    ) -> Self {
+        Self { repos, backlog, coming, expired }
+    }
+
+    pub fn open(&self) -> impl Iterator<Item = &RunId> {
+        self.backlog.iter().map(|parcel| &parcel.work.run)
+    }
+
+    pub fn calls(self) -> impl Stream<Item = Call> {
+        stream::iter(self.backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
+            .chain(ReceiverStream::new(self.coming))
+            .take_until(self.expired)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -29,6 +29,8 @@ pub(crate) enum Problem {
     NoSkill,
     #[error("Server 正在停下")]
     Stopping,
+    #[error("工厂正忙，请稍后重试")]
+    Busy,
     #[error(transparent)]
     Name(#[from] NameError),
     #[error(transparent)]
@@ -49,6 +51,7 @@ impl Problem {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::NotAllowed | Self::ReadOnly => (StatusCode::FORBIDDEN, ErrorCode::NotAllowed),
             Self::AdminOnly | Self::OwnerOnly => (StatusCode::FORBIDDEN, ErrorCode::AdminOnly),
+            Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Full),
             Self::Crowded => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Full),
             Self::Gone => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
             Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
@@ -125,6 +128,12 @@ impl Problem {
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         let (status, code) = self.kind();
-        (status, Json(Failure { code, message: self.to_string() })).into_response()
+        let mut response = (status, Json(Failure { code, message: self.to_string() })).into_response();
+        if matches!(self, Self::Busy) {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+        }
+        response
     }
 }
