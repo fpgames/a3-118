@@ -594,7 +594,9 @@ impl Engine {
         let order = self.works.home(run).may_push(run, machine, session)?;
         let repo = self.works.home_of(run).cloned().ok_or(Refusal::NoCodeHere)?;
         let author = self.author(Some(&repo), Some(order)).await;
-        Ok(Push { repo, order, author })
+        let placed = self.works.at(&repo).ok().and_then(|factory| factory.order(order));
+        let person = placed.ok_or(Refusal::UnknownOrder(order))?.by.clone();
+        Ok(Push { repo, order, person, author })
     }
 
     async fn author(&mut self, repo: Option<&RepoId>, order: Option<OrderId>) -> Option<Author> {

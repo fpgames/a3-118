@@ -30,7 +30,8 @@ fn home(root: &str) -> String {
 fn git(folder: &Path, args: &[&str]) -> String {
     let who =
         ["-c", "user.name=someone", "-c", "user.email=someone@example.com", "-c", "core.autocrlf=false"];
-    let done = Command::new("git").current_dir(folder).args(who).args(args).output().unwrap();
+    let raw = ["-c", "filter.lfs.process=", "-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false"];
+    let done = Command::new("git").current_dir(folder).args(who).args(raw).args(args).output().unwrap();
     let said = String::from_utf8_lossy(&done.stdout).trim().to_owned();
     assert!(done.status.success(), "git {args:?}：{}", String::from_utf8_lossy(&done.stderr));
     said
@@ -54,6 +55,7 @@ impl Yard {
             web: "http://127.0.0.1:1".to_owned(),
             machines: vec!["mac-7".to_owned()],
             secrets: vec!["admin-token-123456".to_owned()],
+            lfs_hosts: Vec::new(),
         };
         let screen = Workspace::new(Config::parse(settings).unwrap()).unwrap().screen();
         let yard = Self { depot: Depot::local(remote, screen, root.join("depot")), root };
@@ -88,7 +90,7 @@ impl Yard {
     }
 
     async fn push(&self) -> Result<Code, CodeError> {
-        self.depot.push(OrderId(12), None, &self.bundle(&["HEAD", "--not", "--remotes=origin"])).await
+        self.depot.push(OrderId(12), None, &self.bundle(&["HEAD", "--not", "--remotes=origin"]), None).await
     }
 
     async fn refused(&self) -> String {
@@ -124,9 +126,9 @@ async fn commits_reach_only_the_branch_of_the_order() {
     yard.write("src/灯.rs", "fn lamp() {}\n");
     yard.commit("不要开关");
     let bundle = yard.bundle(&["HEAD", "--not", "origin/main"]);
-    let code = yard.depot.push(OrderId(12), None, &bundle).await.unwrap();
+    let code = yard.depot.push(OrderId(12), None, &bundle, None).await.unwrap();
     assert_eq!((code.commits, code.files, code.added, code.removed), (3, 2, 2, 1));
-    let again = yard.depot.push(OrderId(12), None, &bundle).await.unwrap();
+    let again = yard.depot.push(OrderId(12), None, &bundle, None).await.unwrap();
     assert_eq!(again, code, "同一个包再推一次，结果一样");
 }
 
@@ -260,7 +262,7 @@ async fn things_that_are_not_the_work_are_sent_back() {
         (".github/workflows/check.yml", "on: push\n", "要人自己改"),
         ("out/图.md", "一\n", "放东西的文件夹"),
         (".claude/skills/do", "一\n", "放东西的文件夹"),
-        ("big.png", "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n", "Git LFS"),
+        ("big.png", "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n", ".gitattributes"),
     ];
     for (path, text, why) in cases {
         yard.start_over();
@@ -273,7 +275,8 @@ async fn things_that_are_not_the_work_are_sent_back() {
     yard.start_over();
     yard.git(&["commit", "-q", "--allow-empty", "-m", "什么都没改"]);
     assert!(yard.refused().await.contains("没有改动"));
-    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, b"not a bundle").await else {
+    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, b"not a bundle", None).await
+    else {
         panic!("乱写的包不该收")
     };
     assert!(reason.contains("包打不开"), "{reason}");
@@ -283,7 +286,7 @@ async fn things_that_are_not_the_work_are_sent_back() {
     yard.write("a.txt", "二\n");
     yard.commit("二");
     let partial = yard.bundle(&["HEAD~1..HEAD"]);
-    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, &partial).await else {
+    let Err(CodeError::Refused(reason)) = yard.depot.push(OrderId(12), None, &partial, None).await else {
         panic!("缺提交的包不该收")
     };
     assert!(reason.contains("缺前面的提交"), "{reason}");
@@ -295,7 +298,7 @@ async fn an_order_without_a_branch_gets_nothing() {
     yard.write("a.txt", "一\n");
     yard.commit("一");
     let bundle = yard.bundle(&["HEAD", "--not", "--remotes=origin"]);
-    assert!(matches!(yard.depot.push(OrderId(13), None, &bundle).await, Err(CodeError::Down(_))));
+    assert!(matches!(yard.depot.push(OrderId(13), None, &bundle, None).await, Err(CodeError::Down(_))));
     let told = Command::new("git").current_dir(yard.root.join("remote")).args(["branch", "--list"]).output();
     assert!(!String::from_utf8_lossy(&told.unwrap().stdout).contains("a3-118/13"));
 }
@@ -368,7 +371,7 @@ async fn commits_are_written_by_whoever_placed_the_order() {
     let writer = Author { name: "writer".to_owned(), email };
     let pushed = async || {
         let bundle = yard.bundle(&["HEAD", "--not", "--remotes=origin"]);
-        yard.depot.push(OrderId(12), Some(&writer), &bundle).await
+        yard.depot.push(OrderId(12), Some(&writer), &bundle, None).await
     };
     yard.write("灯.txt", "亮\n");
     yard.commit("加一盏灯");
@@ -385,4 +388,27 @@ async fn commits_are_written_by_whoever_placed_the_order() {
     assert_eq!(pushed().await.unwrap().commits, 1);
     let last = yard.there("a3-118/12");
     assert_eq!(yard.git(&["log", "-1", "--format=%an %cn", &last]), "writer someone");
+}
+
+#[tokio::test]
+async fn files_that_go_to_lfs_must_really_be_pointers() {
+    let yard = Yard::new();
+    let pointer = |size: &str| {
+        let oid = "ab".repeat(32);
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {size}\n")
+    };
+    yard.write(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+    yard.write("图 一.png", &pointer("7"));
+    yard.commit("加一张图");
+    let reason = yard.refused().await;
+    assert!(reason.contains("没有放大文件的地方"), "{reason}");
+    for text in ["真的图".to_owned(), "真的图".repeat(600), pointer("很大"), pointer("7") + "多一行\n"]
+    {
+        yard.start_over();
+        yard.write(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+        yard.write("图 一.png", &text);
+        yard.commit("加一张图");
+        let reason = yard.refused().await;
+        assert!(reason.contains("图 一.png 该走 Git LFS") && reason.contains("git lfs install"), "{reason}");
+    }
 }

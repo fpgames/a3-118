@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use a3_core::{Code, RepoId};
+use a3_core::{Code, RepoId, RunId, SessionId};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, header::CONTENT_ENCODING},
@@ -21,15 +21,26 @@ pub struct CodeCall {
     pub wanted: Option<Body>,
 }
 
-type Take = dyn Fn(Errand, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
+type Take = dyn Fn(Package, Bytes) -> BoxFuture<'static, Result<Code, Trouble>> + Send + Sync;
 type Page = dyn Fn(&RepoId) -> String + Send + Sync;
 type Fetch = dyn Fn(RepoId, CodeCall) -> BoxFuture<'static, Result<Response, Trouble>> + Send + Sync;
+
+type Lend =
+    dyn Fn(RepoId, Option<Errand>, Bytes) -> BoxFuture<'static, Result<String, Trouble>> + Send + Sync;
+
+#[derive(Debug)]
+pub struct Package {
+    pub errand: Errand,
+    pub run: RunId,
+    pub session: SessionId,
+}
 
 #[derive(Clone)]
 pub struct CodeSource {
     pub page: Arc<Page>,
     pub fetch: Arc<Fetch>,
     pub take: Arc<Take>,
+    pub lend: Arc<Lend>,
 }
 
 impl fmt::Debug for CodeSource {

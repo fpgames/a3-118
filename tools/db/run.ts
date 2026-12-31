@@ -20,8 +20,17 @@ function ready(): boolean {
   return docker(["exec", NAME, "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]).status === 0;
 }
 
+function sweep(): void {
+  const unused = `SELECT format('DROP DATABASE IF EXISTS %I;', datname) FROM pg_database d WHERE datname LIKE 't\\_%'
+    AND NOT EXISTS (SELECT FROM pg_stat_activity a WHERE a.datname = d.datname) \\gexec`;
+  psql("postgres", unused);
+}
+
 function start(): void {
-  if (ready()) return;
+  if (ready()) {
+    sweep();
+    return;
+  }
   docker(["rm", "-f", NAME]);
   const made = docker([
     ...["run", "-d", "--name", NAME, "-p", `127.0.0.1:${PORT}:5432`, "-e", `POSTGRES_PASSWORD=${PASSWORD}`],

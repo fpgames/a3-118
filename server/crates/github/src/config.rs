@@ -35,6 +35,7 @@ pub struct Settings {
     pub web: String,
     pub machines: Vec<String>,
     pub secrets: Vec<String>,
+    pub lfs_hosts: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -46,6 +47,7 @@ pub struct Config {
     pub(crate) web: String,
     pub(crate) machines: Vec<String>,
     pub(crate) secrets: Vec<String>,
+    pub(crate) lfs_hosts: Vec<String>,
 }
 
 impl fmt::Debug for Config {
@@ -56,7 +58,8 @@ impl fmt::Debug for Config {
 
 impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
-        let Settings { repo, token, app_id, app_key, sign_key, api, web, machines, mut secrets } = settings;
+        let Settings { repo, token, app_id, app_key, sign_key, api, web, machines, mut secrets, lfs_hosts } =
+            settings;
         let repo = RepoId::parse(&repo).map_err(|_| ConfigError::Repo)?;
         let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
         let has_app = !app_id.is_empty() || !app_key.is_empty();
@@ -90,7 +93,7 @@ impl Config {
         };
         secrets.extend([token, app_key, sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
-        Ok(Self { repo, keyring, sign_key, api, web, machines, secrets })
+        Ok(Self { repo, keyring, sign_key, api, web, machines, secrets, lfs_hosts })
     }
 
     pub fn repo(&self) -> &RepoId {
@@ -122,6 +125,7 @@ mod tests {
             web: "https://github.com".to_owned(),
             machines: vec!["mac-7".to_owned()],
             secrets: vec![],
+            lfs_hosts: vec![],
         }
     }
 

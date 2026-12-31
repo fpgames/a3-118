@@ -1,15 +1,16 @@
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
     time::Duration,
 };
 
-use a3_core::{Code, OrderId, RepoId};
+use a3_core::{Code, OrderId, Person, RepoId};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use tokio::{fs, process::Command, sync::Mutex, time::timeout};
 
-use crate::{Author, Config, Screen, keyring::Keyring};
+use crate::{Author, Config, Screen, Warehouse, keyring::Keyring, warehouse::Big};
 
 const GIT_LIMIT: Duration = Duration::from_secs(240);
 const PATCH_LIMIT: usize = 30_000_000;
@@ -17,6 +18,13 @@ const COMMITS_LIMIT: u32 = 200;
 const MAIN: &str = "refs/a3-118/main";
 const CHECKS: &str = ".github/workflows/";
 const POINTER: &str = "version https://git-lfs.github.com/spec/";
+const POINTER_DIGITS: usize = 4;
+const POINTER_LINES: usize = 3;
+const PATHS_AT_ONCE: usize = 200;
+const NAMES_SHOWN: usize = 5;
+const OBJECTS_SHOWN: usize = 50;
+const NOT_POINTED: &str = "该走 Git LFS，交上来的却是原文件，多半是这台电脑没有装 Git LFS。\
+                           装好后运行 git lfs install 和 git add --renormalize，";
 const LEFTOVERS: [&str; 3] = ["out", "in", ".claude"];
 const HOSTS: [&str; 5] = [".local", ".lan", ".internal", ".localdomain", ".(none)"];
 const NAMELESS: &str = "提交的作者邮箱是 git 拿电脑名凑的，会带出机器名。先在这个仓库里配上 \
@@ -43,6 +51,14 @@ pub struct Depot {
     keyring: Option<(Keyring, RepoId)>,
     screen: Screen,
     door: Arc<Mutex<()>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Store<'a> {
+    pub warehouse: &'a Warehouse,
+    pub person: Option<&'a Person>,
+    pub run: &'a str,
+    pub session: &'a str,
 }
 
 struct Told {
@@ -79,12 +95,13 @@ impl Depot {
         order: OrderId,
         author: Option<&Author>,
         bundle: &[u8],
+        store: Option<Store<'_>>,
     ) -> Result<Code, CodeError> {
         let turn = self.door.lock().await;
         let name = branch(order);
         let (tip, coming) = (format!("refs/{name}/tip"), format!("refs/{name}/coming"));
         self.catch_up(&name, &tip).await?;
-        let pushed = self.take((&name, &tip, &coming), author, bundle).await;
+        let pushed = self.take((&name, &tip, &coming), author, bundle, store).await;
         for old in [&tip, &coming] {
             self.git(&["update-ref", "-d", old]).await?;
         }
@@ -105,6 +122,7 @@ impl Depot {
         (name, tip, coming): (&str, &str, &str),
         author: Option<&Author>,
         bundle: &[u8],
+        store: Option<Store<'_>>,
     ) -> Result<Code, CodeError> {
         let file = self.home.join(format!("{}.bundle", name.replace('/', "-")));
         fs::write(&file, bundle).await.map_err(|problem| CodeError::Broken(problem.to_string()))?;
@@ -120,7 +138,9 @@ impl Depot {
         self.look_at_places(coming).await?;
         self.look_at_authors(tip, coming, author).await?;
         self.look_at_messages(tip, coming).await?;
-        self.look_at_lines(tip, coming).await?;
+        let bigs = self.look_at_bigs(tip, coming).await?;
+        self.look_at_lines(tip, coming, &bigs).await?;
+        look_at_store(&bigs, store).await?;
         let to = format!("{coming}:refs/heads/{name}");
         self.must(&["push", "-q", &self.remote, &to], |said| {
             if said.contains("rejected") {
@@ -237,7 +257,36 @@ impl Depot {
         })
     }
 
-    async fn look_at_lines(&self, tip: &str, coming: &str) -> Result<(), CodeError> {
+    async fn look_at_bigs(&self, tip: &str, coming: &str) -> Result<BTreeMap<String, Vec<Big>>, CodeError> {
+        let (old, main, source) = (format!("^{tip}"), format!("^{MAIN}"), format!("--source={coming}"));
+        let added = ["rev-list", "--objects", "--filter=object:type=blob", coming, &old, &main];
+        let added = self.must(&added, CodeError::Broken).await?;
+        let added = String::from_utf8_lossy(&added);
+        let files: Vec<_> = added.lines().filter_map(|line| line.split_once(' ')).collect();
+        let mut bigs = BTreeMap::<String, Vec<Big>>::new();
+        for some in files.chunks(PATHS_AT_ONCE) {
+            let ask = ["check-attr", "-z", &source, "filter", "--"];
+            let paths: Vec<_> = some.iter().map(|(_, path)| *path).collect();
+            let told = self.must(&[&ask[..], &paths].concat(), CodeError::Broken).await?;
+            let told = String::from_utf8_lossy(&told);
+            let filters = told.split('\0').skip(2).step_by(3);
+            for ((blob, path), _) in some.iter().zip(filters).filter(|(_, filter)| *filter == "lfs") {
+                let is_small = self.text(&["cat-file", "-s", blob]).await?.len() < POINTER_DIGITS;
+                let text =
+                    if is_small { self.text(&["cat-file", "blob", blob]).await? } else { String::new() };
+                let big = pointed(&text).ok_or_else(|| refused(format!("{path} {NOT_POINTED}{REDO}")))?;
+                bigs.entry((*path).to_owned()).or_default().push(big);
+            }
+        }
+        Ok(bigs)
+    }
+
+    async fn look_at_lines(
+        &self,
+        tip: &str,
+        coming: &str,
+        bigs: &BTreeMap<String, Vec<Big>>,
+    ) -> Result<(), CodeError> {
         let (old, main) = (format!("^{tip}"), format!("^{MAIN}"));
         let show = ["log", "--format=", "--patch", "--unified=0", "--remerge-diff", "--no-renames"];
         let plain = ["--no-color", "--no-ext-diff", "--no-textconv", coming, &old, &main];
@@ -249,9 +298,12 @@ impl Depot {
             return Err(refused("改动太大了，查不过来。拆成几张订单"));
         }
         for Added { path, number, line } in added(&String::from_utf8_lossy(&told.said)) {
+            if bigs.contains_key(path) {
+                continue;
+            }
             if line.starts_with(POINTER) {
                 return Err(refused(format!(
-                    "{path} 走的是 Git LFS，工厂现在还推不了大文件。去掉它，在说明里写清楚少了什么"
+                    "{path} 是 Git LFS 的指针，可是 .gitattributes 里没有写它走 Git LFS。{REDO}"
                 )));
             }
             if let Err(leak) = self.screen.check_code(line) {
@@ -305,6 +357,40 @@ impl Depot {
     }
 }
 
+async fn look_at_store(bigs: &BTreeMap<String, Vec<Big>>, store: Option<Store<'_>>) -> Result<(), CodeError> {
+    let all: BTreeMap<_, _> = bigs.values().flatten().map(|big| (big.oid.as_str(), big)).collect();
+    if all.is_empty() {
+        return Ok(());
+    }
+    let Store { warehouse, person, run, session } =
+        store.ok_or_else(|| refused("这里没有放大文件的地方，走 Git LFS 的文件交不了"))?;
+    let all: Vec<_> = all.into_values().cloned().collect();
+    let missing = warehouse.missing(person, &all).await?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let lacks = |(_, bigs): &(&String, &Vec<Big>)| bigs.iter().any(|big| missing.contains(&big.oid));
+    let names: Vec<_> = bigs.iter().filter(lacks).map(|(path, _)| path.as_str()).take(NAMES_SHOWN).collect();
+    let place = format!("$(git remote get-url origin)/info/lfs/{run}/{session}");
+    let some = missing.iter().take(OBJECTS_SHOWN).map(String::as_str).collect::<Vec<_>>().join(" ");
+    Err(refused(format!(
+        "有 {} 个走 Git LFS 的大文件还没传，比如 {}。在项目里原样运行下面这条，要联网。\
+         传完用原来的包再交一次，还有没传的会接着告诉你：\n\
+         git -c \"lfs.url={place}\" -c \"lfs.pushurl={place}\" -c lfs.locksverify=false \
+         lfs push --object-id origin {some}",
+        missing.len(),
+        names.join("、"),
+    )))
+}
+
+fn pointed(text: &str) -> Option<Big> {
+    let rest = text.strip_prefix(POINTER).filter(|rest| rest.lines().count() == POINTER_LINES)?;
+    let read = |name: &str| rest.lines().find_map(|line| line.strip_prefix(name));
+    let oid =
+        read("oid sha256:").filter(|oid| oid.len() == 64 && oid.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    Some(Big { oid: oid.to_owned(), size: read("size ")?.parse().ok()? })
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Added<'a> {
     path: &'a str,
@@ -327,7 +413,7 @@ fn added(shown: &str) -> impl Iterator<Item = Added<'_>> {
             return None;
         }
         if let Some(name) = line.strip_prefix("+++ ") {
-            path = name.trim_matches('"').strip_prefix("b/").unwrap_or(name);
+            path = name.trim_end_matches('\t').trim_matches('"').strip_prefix("b/").unwrap_or(name);
         } else if let Some(hunk) = line.strip_prefix("@@ ") {
             let mut sides = hunk.split(' ').map(span);
             old = sides.next().flatten().map_or(0, |(_, count)| count);
