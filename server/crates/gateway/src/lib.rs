@@ -6,6 +6,7 @@ mod login;
 mod reply;
 mod request;
 mod routes;
+mod transport;
 
 pub use access::{Access, AccessError, Keys, Secret, fingerprint};
 pub use code::{CodeCall, CodeSource};
@@ -15,3 +16,4 @@ pub use request::{
     Local, Request, Requests, Shopfront, Shown, Standing, Station, Summary, Ticket, Told, Trouble, Upload,
 };
 pub use routes::router;
+pub use transport::{Http, Transport};

@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "vitest";
 import type { Heard, Opened, Reply } from "../src/cindy/cindy.ts";
-import { AWAY, createLink, type Link, type LinkState } from "../src/link/link.ts";
+import { createHttpLink } from "../src/link/http.ts";
+import { AWAY, type Link, type LinkState } from "../src/link/link.ts";
 
 const SERVER = "a3-118.example.com";
 const GIVEN = { run: "r1", text: "你好", delivers: true, team: false };
@@ -27,7 +28,7 @@ beforeEach(() => {
   calls = [];
   states = [];
   let cursor = 0;
-  link = createLink({
+  link = createHttpLink({
     version: "0.5.0",
     nowMs: () => now,
     sleep: (ms) => {
@@ -36,6 +37,10 @@ beforeEach(() => {
     },
     report: (state) => states.push(state),
     cindy: {
+      uploadFile: (call, { url, ticket, field, about }) => {
+        calls.push([call, url, ticket, field, JSON.stringify(about)].join(" "));
+        return Promise.resolve(reply);
+      },
       server: () => Promise.resolve(server),
       open: (url) => {
         calls.push(`打开 ${url}`);
@@ -242,21 +247,19 @@ test("会话在等人时说一声，不等了也说一声", async () => {
 });
 
 test("代码包传到这一次执行的地址，回来的读成交了多少", async () => {
-  const urls: string[] = [];
-  const send =
-    (body: unknown, status = 200) =>
-    (url: string) => {
-      urls.push(url);
-      return Promise.resolve({ kind: "replied", status, body: JSON.stringify(body) } as const);
-    };
   const code = { commit: "a1", commits: 1, files: 1, added: 1, removed: 0 };
-  expect(await link.code("r1", send(code))).toMatchObject({ ok: false });
+  expect(await link.code("r1", "call", "s1", "ticket")).toMatchObject({ ok: false });
   coming.push(HELLO);
   await link.next(0);
-  expect(await link.code("r1", send(code))).toEqual({ ok: true, value: code });
-  expect(urls).toEqual([`https://${SERVER}/v1/runs/r1/code`]);
+  reply = { kind: "replied", status: 200, body: JSON.stringify(code) };
+  expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: true, value: code });
+  expect(calls).toEqual([
+    `打开 https://${SERVER}/v1/work?version=0.5.0`,
+    `call https://${SERVER}/v1/runs/r1/code ticket code {"session":"s1"}`,
+  ]);
   const refusal = { code: "bad_code", message: "没有改动" };
-  expect(await link.code("r1", send(refusal, 409))).toEqual({ ok: false, reason: "没有改动" });
+  reply = { kind: "replied", status: 409, body: JSON.stringify(refusal) };
+  expect(await link.code("r1", "call", "s1", "ticket")).toEqual({ ok: false, reason: "没有改动" });
 });
 
 test("工厂要看模型时，用它给的编号交回去", async () => {

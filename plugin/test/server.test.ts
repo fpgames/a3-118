@@ -7,7 +7,8 @@ import { afterEach, expect, test } from "vitest";
 import { z } from "zod";
 import type { Cindy } from "../src/cindy/cindy.ts";
 import { FileLink, RunView, SayReply, type FileKind } from "../src/generated/protocol.ts";
-import { createLink, type Link, type LinkState } from "../src/link/link.ts";
+import { createHttpLink } from "../src/link/http.ts";
+import type { Link, LinkState } from "../src/link/link.ts";
 import { useTool } from "../src/roles/hand-in.ts";
 import { createMachine } from "../src/roles/machine.ts";
 import { FakeCindy } from "./fake-cindy.ts";
@@ -104,11 +105,12 @@ const say = async (text: string, continues?: string, expects: FileKind[] = []): 
   return (await admin(SayReply, "/v1/admin/say", body)).run;
 };
 
-function network(token: string): Pick<Cindy, "server" | "open" | "read" | "close" | "post"> {
+function network(token: string): Pick<Cindy, "server" | "open" | "read" | "close" | "post" | "uploadFile"> {
   const lines = new Map<string, { text: string; closed: boolean; stop: AbortController }>();
   const plain = (url: string) => url.replace("https://", "http://");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   return {
+    uploadFile: () => Promise.reject(new Error("用不到")),
     server: () => Promise.resolve(SERVER),
     open: async (url) => {
       const line = { text: "", closed: false, stop: new AbortController() };
@@ -154,7 +156,7 @@ function network(token: string): Pick<Cindy, "server" | "open" | "read" | "close
 function plug(cindy: FakeCindy, token = MAC) {
   const states: LinkState[] = [];
   const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, Math.min(ms, 20)));
-  const link = createLink({
+  const link = createHttpLink({
     version: "0.5.0",
     cindy: network(token),
     nowMs: () => Date.now(),
