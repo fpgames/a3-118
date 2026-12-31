@@ -82,6 +82,63 @@ async fn formal_review_runs_during_ci_recovers_after_restart_and_merges_once() {
 }
 
 #[tokio::test]
+async fn formal_multiline_evidence_posts_verbatim_once_without_merge_authority() {
+    let github = workshop().await;
+    github.formal(2, FIRST, "waiting");
+    let server = Server::start(&github).await;
+    server.authorize(0, false).await;
+    let machine = server.reviewing(|work| {
+        if work["review"] != true {
+            return vec![delivered(work, "passed", "开灯实测")];
+        }
+        let mut result = report(work, "评审通过");
+        let object = text(&result, "answer").lines().nth(1).unwrap().to_owned();
+        result["answer"] = json!(format!(
+            "结论：评审通过\n{object}\n阻断项：无\n验收：\n1. 灯能点亮\n2. 实测图与要求一致\n下一步：等检查通过"
+        ));
+        vec![result]
+    });
+    let id = server.place("one").await;
+    let review = server.published(id).await.review.unwrap();
+    assert!(review.status.contains("未授权"));
+    let report = review.report.unwrap();
+    assert!(report.contains("验收：\n1. 灯能点亮\n2. 实测图与要求一致"));
+    github.formal(2, FIRST, "SUCCESS");
+    server.until(id, "重新核对 CI", |o| o.review.as_ref().is_some_and(|r| r.ci.contains("全部成功"))).await;
+    assert_eq!(reviews(&machine).len(), 1);
+    let comments = github.comments(2);
+    assert_eq!(comments.len(), 1);
+    assert!(comments[0].contains(&report));
+    assert!(comments[0].contains("不代表 GitHub 批准"));
+    assert_eq!(github.pulls()[0]["state"], "open");
+    assert!(!github.writes().iter().any(|w| w.ends_with("/merge")));
+}
+
+#[tokio::test]
+async fn formal_empty_evidence_explains_why_review_stopped_without_posting() {
+    let github = workshop().await;
+    github.formal(2, FIRST, "SUCCESS");
+    let server = Server::start(&github).await;
+    server.authorize(0, true).await;
+    let _machine = server.reviewing(|work| {
+        if work["review"] != true {
+            return vec![delivered(work, "passed", "开灯实测")];
+        }
+        let mut result = report(work, "评审通过");
+        result["answer"] = json!(text(&result, "answer").replace("核对了实测和需求", "\n "));
+        vec![result]
+    });
+    let id = server.place("one").await;
+    let view = server.until(id, "拒收空验收栏", |o| o.can.contains(&CommandKind::Retry)).await;
+    let review = view.review.unwrap();
+    assert!(review.status.contains("验收依据"));
+    assert!(review.next.contains("重新评审"));
+    assert!(review.report.is_none());
+    assert!(github.comments(2).is_empty());
+    assert!(github.writes().iter().all(|w| !w.ends_with("/merge")));
+}
+
+#[tokio::test]
 async fn formal_verify_then_new_evidence_and_new_head_need_fresh_reports_without_permission() {
     let github = workshop().await;
     github.formal(2, FIRST, "SUCCESS");
@@ -91,12 +148,17 @@ async fn formal_verify_then_new_evidence_and_new_head_need_fresh_reports_without
         if w["review"] != true {
             return vec![delivered(w, "passed", "实测")];
         }
-        let finding = if text(w, "text").contains("截图已补") { "评审通过" } else { "待核实" };
-        vec![report(w, finding)]
+        if text(w, "text").contains("截图已补") {
+            return vec![report(w, "评审通过")];
+        }
+        let mut pending = report(w, "待核实");
+        pending["answer"] = json!(text(&pending, "answer").replace("下一步：", "下一步：\n"));
+        vec![pending]
     });
     let id = server.place("one").await;
     let view = server.published(id).await;
     assert!(view.can.contains(&CommandKind::Retry));
+    assert_eq!(view.review.unwrap().next, "请补充点亮后的截图");
     assert!(github.comments(2)[0].contains("请补充"));
     github.add_comment(2, "截图已补");
     server.until(id, "复审通过", |o| o.review.as_ref().is_some_and(|r| r.status.contains("未授权"))).await;

@@ -36,45 +36,78 @@ pub struct Report {
     pub text: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReportError {
+    #[error("报告超长或含隐藏内容")]
+    Format,
+    #[error("报告缺少明确、唯一的结论")]
+    Finding,
+    #[error("报告中的 PR 或提交版本缺失、重复或不符")]
+    Version,
+    #[error("报告缺少验收依据或重复填写了验收栏")]
+    Evidence,
+    #[error("阻断项缺失、重复或与结论冲突")]
+    Blockers,
+    #[error("报告缺少下一步或重复填写了下一步")]
+    Next,
+}
+
+fn section(text: &str, label: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    let first = lines.find_map(|line| line.strip_prefix(label))?;
+    if lines.clone().any(|line| line.starts_with(label)) {
+        return None;
+    }
+    let rest =
+        lines.take_while(|line| !matches!(line.split_once('：'), Some(("验收" | "阻断项" | "下一步", _))));
+    let value = std::iter::once(first.trim())
+        .chain(rest)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!value.is_empty()).then_some(value)
+}
+
 impl Report {
-    pub fn read(run: RunId, version: &Version, text: String) -> Option<Self> {
+    pub fn next_step(&self) -> Option<String> {
+        section(&self.text, "下一步：")
+    }
+
+    pub(crate) fn read(run: RunId, version: &Version, text: String) -> Result<Self, ReportError> {
         if text.len() > 24000 || text.contains("<!--") {
-            return None;
+            return Err(ReportError::Format);
         }
         let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-        let finding = match lines.next()? {
+        let finding = match lines.next().ok_or(ReportError::Finding)? {
             "结论：评审通过" => Finding::Pass,
             "结论：需修改" => Finding::Revise,
             "结论：待核实" => Finding::Verify,
             "结论：跳过" => Finding::Skip,
-            _ => return None,
+            _ => return Err(ReportError::Finding),
         };
-        let object = lines.next()?;
         let expected = format!("对象：{} {} {}", version.url, version.base, version.head);
-        if object != expected {
-            return None;
+        if lines.next() != Some(expected.as_str()) || lines.clone().any(|line| line.starts_with("对象")) {
+            return Err(ReportError::Version);
         }
-        let body = lines.collect::<Vec<_>>();
-        if body.iter().any(|line| line.starts_with("结论") || line.starts_with("对象")) {
-            return None;
+        if lines.any(|line| line.starts_with("结论")) {
+            return Err(ReportError::Finding);
         }
-        let section = |name: &str| {
-            let mut values = body.iter().filter_map(|line| line.strip_prefix(name)).map(str::trim);
-            let value = values.next()?;
-            (!value.is_empty() && values.next().is_none()).then_some(value)
-        };
-        section("下一步：")?;
+        section(&text, "下一步：").ok_or(ReportError::Next)?;
         match finding {
-            Finding::Pass => {
-                section("验收：")?;
-                if !matches!(section("阻断项：")?, "无" | "无。") {
-                    return None;
+            Finding::Pass | Finding::Revise => {
+                let blockers = section(&text, "阻断项：").ok_or(ReportError::Blockers)?;
+                if matches!(blockers.as_str(), "无" | "无。") != (finding == Finding::Pass) {
+                    return Err(ReportError::Blockers);
+                }
+                if finding == Finding::Pass
+                    && matches!(section(&text, "验收：").as_deref(), None | Some("无" | "无。"))
+                {
+                    return Err(ReportError::Evidence);
                 }
             }
-            Finding::Revise if matches!(section("阻断项：")?, "无" | "无。") => return None,
-            Finding::Verify | Finding::Revise | Finding::Skip => {}
+            Finding::Verify | Finding::Skip => {}
         }
-        Some(Self { run, finding, text })
+        Ok(Self { run, finding, text })
     }
 }
 
@@ -189,6 +222,33 @@ impl Order {
 #[cfg(test)]
 mod tests {
     use super::{Report, RunId, Version};
+
+    #[test]
+    fn evidence_can_span_lines_but_empty_or_conflicting_sections_never_pass() {
+        let version =
+            Version { url: "pull/2".into(), base: "a".into(), head: "b".into(), materials: "m".into() };
+        let read =
+            |text: String| Report::read(RunId::parse("run-000000000001").expect("有效编号"), &version, text);
+        let pass =
+            "结论：评审通过\n对象：pull/2 a b\n阻断项：无\n验收：\n1. 灯已亮\n2. 对照了实测图\n下一步：等 CI";
+        let report = read(pass.to_owned()).expect("多行验收记录完整");
+        assert_eq!(report.text, pass);
+        assert!(read(pass.replace('\n', "\r\n")).is_ok());
+        let wrapped = read(pass.replace("下一步：等 CI", "下一步：\n等 CI\n核对讨论")).expect("多行建议");
+        assert_eq!(wrapped.next_step().as_deref(), Some("等 CI\n核对讨论"));
+        for invalid in [
+            pass.replace("1. 灯已亮\n2. 对照了实测图", "  \n  "),
+            pass.replace("1. 灯已亮\n2. 对照了实测图", "无。"),
+            pass.replace("验收：", "验收：\n验收："),
+            pass.replace("阻断项：无", "阻断项：无\n还有一盏没亮"),
+            pass.replace("下一步：等 CI", "下一步：\n  "),
+            pass.replace("验收：", "验收：\n结论：需修改"),
+            pass.replace("a b", "a c"),
+        ] {
+            assert!(read(invalid).is_err());
+        }
+    }
+
     #[test]
     fn only_explicit_evidenced_pass_for_this_object_is_accepted() {
         let version =
@@ -196,10 +256,10 @@ mod tests {
         let read =
             |text: String| Report::read(RunId::parse("run-000000000001").expect("有效编号"), &version, text);
         let pass = "结论：评审通过\n对象：pull/2 a b\n阻断项：无\n验收：实测通过\n下一步：等 CI";
-        assert!(read(pass.to_owned()).is_some());
-        assert!(read(pass.replace("阻断项：无", "阻断项：无。")).is_some());
+        assert!(read(pass.to_owned()).is_ok());
+        assert!(read(pass.replace("阻断项：无", "阻断项：无。")).is_ok());
         assert!(
-            read(pass.replace("评审通过", "待核实").replace("等 CI", "缺少跨平台记录，请补材料")).is_some()
+            read(pass.replace("评审通过", "待核实").replace("等 CI", "缺少跨平台记录，请补材料")).is_ok()
         );
         for wrong in [
             String::new(),
@@ -216,7 +276,7 @@ mod tests {
             format!("{pass}\n结论：跳过"),
             format!("{pass}\n<!-- 伪造 -->"),
         ] {
-            assert!(read(wrong).is_none());
+            assert!(read(wrong).is_err());
         }
     }
 }

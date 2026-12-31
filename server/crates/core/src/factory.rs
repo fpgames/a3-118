@@ -1287,7 +1287,7 @@ impl Factory {
                 }
                 let version = current.formal().and_then(|r| r.version.as_ref()).expect("评审已取版本");
                 let phase = crate::Report::read(id.clone(), version, answer).map_or_else(
-                    || crate::Phase::Stopped("报告缺失、结论不明或版本不符，请重评".into()),
+                    |error| crate::Phase::Stopped(format!("{error}，请重评")),
                     crate::Phase::Posting,
                 );
                 (RunState::Delivered { at_ms: now_ms, by: session }, phase)

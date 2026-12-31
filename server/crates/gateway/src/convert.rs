@@ -207,11 +207,7 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
     } else if let Some(r) = report
         && r.finding != Finding::Pass
     {
-        r.text
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("下一步："))
-            .unwrap_or("请核对报告")
-            .to_owned()
+        r.next_step().unwrap_or_else(|| "请核对报告".to_owned())
     } else if review.block.is_empty() && report.is_some() && !review.policy.auto_merge {
         "请到 GitHub 核对报告，决定是否合并".to_owned()
     } else {
