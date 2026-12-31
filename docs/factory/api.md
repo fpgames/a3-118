@@ -37,6 +37,8 @@
 | 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |
 | 仓库里有哪些 Skill、看一个的全文 | `GET /v1/workshop/skills`、`GET /v1/workshop/skills/{name}` |
 
+项目管理员先从 `GET /v1/workshop` 读取 `review`，保存时带上看到的 `revision`、`enabled`、`skill` 和 `auto_merge`。操作者由 Server 认定。设置已被别人改过时返回冲突，刷新后再保存。订单转正后看 `review` 中的状态、检查、下一步、版本和报告。评审任务带 `review: true`，只接受绑定的新会话交回 `answered`。详见[正式 PR 评审](review.md)。
+
 **工厂里有几个项目时，路径里要写明是哪个：** 把 `/v1/orders` 写成 `/v1/projects/{主人}/{仓库}/orders`，流水线、事件和机器也一样。没写会收到 `which_project`。只有一个项目时可以不写。
 
 流水线的改动只有这个项目的管理员能用，加项目和管机器只有[工厂的主人](overview.md#身份)能用，别人会收到 `admin_only`。没有权限的项目一律回 `not_allowed`，不说它在不在。
@@ -91,6 +93,7 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 | `asking` `stopped` | 等人看，停下来等人处理 |
 | `questioned` | 会话有事想问 |
 | `commanded` | 有人操作了 |
+| `review` | 正式 PR 评审、CI 和合并条件变化 |
 | `finished` `merged` `cancelled` | 做完、合并、撤销 |
 
 - 重连时带上最后一个编号，写在 `Last-Event-ID` 或 `?after=` 里，漏掉的会补发。

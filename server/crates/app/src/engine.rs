@@ -649,6 +649,16 @@ impl Engine {
     }
 
     fn doing(&self, repo: RepoId, order: &Order, machine: &MachineId) -> Option<Doing> {
+        if let Some(a3_core::Phase::Working { since_ms, .. }) = order.formal().map(|review| &review.phase) {
+            return Some(Doing {
+                repo,
+                order: order.id,
+                title: order.spec.title().to_owned(),
+                step: "正式 PR 独立评审".into(),
+                since_ms: *since_ms,
+                prompted: false,
+            });
+        }
         let Stage::Working { step, run, since_ms, held, asked, .. } = &order.stage else { return None };
         self.works.run(run).filter(|run| run.machine == *machine)?;
         let step = order.pipeline.step(step).map(|step| step.name.clone()).unwrap_or_default();

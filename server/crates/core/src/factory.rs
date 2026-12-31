@@ -834,7 +834,13 @@ impl Factory {
         for order in stuck {
             self.orders.overdue(order, AWAY, now_ms);
         }
-        let late:Vec<_>=self.orders().filter(|o|matches!(o.formal().map(|r|&r.phase),Some(crate::Phase::Working{since_ms,..}) if now_ms.saturating_sub(*since_ms)>=STEP_LIMIT_MS)).map(|o|o.id).collect();
+        let late: Vec<_> = self
+            .orders()
+            .filter_map(|order| {
+                let crate::Phase::Working { since_ms, .. } = order.formal()?.phase else { return None };
+                (now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS).then_some(order.id)
+            })
+            .collect();
         for id in late {
             self.orders.overdue(id, TOO_LONG, now_ms);
         }

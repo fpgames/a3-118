@@ -116,6 +116,21 @@ fn runs(pr: &Value, rules: &mut Rules) -> Result<BTreeSet<u64>> {
     Ok(ids)
 }
 
+fn latest(list: &Value, pr: &Value, id: u64) -> bool {
+    let Some(history) = list["workflow_runs"].as_array() else { return false };
+    if list["total_count"].as_u64() != u64::try_from(history.len()).ok() {
+        return false;
+    }
+    let Some(run) = history.iter().find(|r| r["id"] == id) else { return false };
+    let Some(workflow) = run["workflow_id"].as_u64() else { return false };
+    let Some(number) = run["run_number"].as_u64() else { return false };
+    official(run, pr, id)
+        && history
+            .iter()
+            .filter(|r| r["workflow_id"] == workflow)
+            .all(|r| r["run_number"].as_u64().is_some_and(|n| n <= number))
+}
+
 fn official(run: &Value, pr: &Value, id: u64) -> bool {
     let belongs = run["pull_requests"].as_array().is_some_and(|pulls| {
         pulls.iter().any(|p| {
@@ -190,13 +205,11 @@ impl Workspace {
         let branch: Vec<Value> = self.api.list(&path).await?;
         let mut rules = Rules::read(pr, &branch)?;
         let ids = runs(pr, &mut rules)?;
+        let head = pr["headRefOid"].as_str().ok_or(GitHubError::Conflict)?;
+        let path = format!("{}/actions/runs?head_sha={head}&event=pull_request&per_page=100", home.path);
+        let list: Value = self.api.get(&path).await?.ok_or(invalid("看不到 CI 执行记录"))?;
         for id in ids {
-            let run: Value = self
-                .api
-                .get(&format!("{}/actions/runs/{id}", home.path))
-                .await?
-                .ok_or(invalid("看不到 CI 执行记录"))?;
-            if !official(&run, pr, id) {
+            if !latest(&list, pr, id) {
                 return Err(invalid("请核对最新 CI 是否对应当前正式 PR 和版本"));
             }
         }
@@ -241,7 +254,7 @@ fn reason(error: &GitHubError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rules, discussion, official, runs};
+    use super::{Rules, discussion, latest, official, runs};
     use serde_json::{Value, json};
 
     const PATH: &str = "/commits/nodes/0/commit/statusCheckRollup/contexts/nodes/0";
@@ -285,6 +298,11 @@ mod tests {
         assert!(!passed(&edited));
         let mut rerun = json!({"id":9,"head_sha":"head","event":"pull_request","conclusion":"success","status":"completed","run_attempt":2,
             "pull_requests":[{"number":7,"head":{"sha":"head"},"base":{"sha":"base"}}]});
+        rerun["workflow_id"] = json!(5);
+        rerun["run_number"] = json!(10);
+        let pending = json!({"workflow_id":5,"run_number":11,"status":"queued"});
+        assert!(latest(&json!({"total_count":1,"workflow_runs":[rerun]}), &request(), 9));
+        assert!(!latest(&json!({"total_count":2,"workflow_runs":[pending,rerun]}), &request(), 9));
         assert!(official(&rerun, &request(), 9));
         rerun["run_attempt"] = json!(3);
         assert!(!official(&rerun, &request(), 9));

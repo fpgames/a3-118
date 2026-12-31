@@ -89,6 +89,7 @@ struct Repo {
     only_way: Option<&'static str>,
     code: Option<PathBuf>,
     review: review::Trial,
+    lose_comment: Option<u64>,
 }
 
 #[derive(Default)]
@@ -197,7 +198,7 @@ impl Shared {
             .route(&api("/issues/{number}/comments"), get(comments).post(comment))
             .route(&api("/rules/branches/{*branch}"), get(review::rules))
             .route(&api("/compare/{range}"), get(review::compare))
-            .route(&api("/actions/runs/{id}"), get(review::run))
+            .route(&api("/actions/runs"), get(review::run))
             .route(&api("/pulls"), get(pulls).post(open_pull))
             .route(&api("/pulls/{number}"), get(pull).patch(edit))
             .route(&api("/git/ref/heads/{*branch}"), get(branch))
@@ -280,6 +281,10 @@ impl GitHub {
         let repo = self.shared.repo();
         let ours = repo.comments.iter().filter(|comment| comment.issue == issue);
         ours.map(|comment| comment.author.clone()).collect()
+    }
+
+    pub fn lose_comment_reply(&self, number: u64) {
+        self.shared.repo().lose_comment = Some(number);
     }
 
     pub fn fail(&self, write: usize, fault: Fault) {
@@ -615,7 +620,12 @@ async fn comment(
 ) -> Reply {
     let made = Comment::new(&by, number, text(&body, "body"));
     let reply = made.shown();
-    shared.repo().comments.push(made);
+    let mut repo = shared.repo();
+    repo.comments.push(made);
+    if repo.lose_comment == Some(number) {
+        repo.lose_comment = None;
+        return Err(refuse(StatusCode::BAD_GATEWAY, "lost comment reply"));
+    }
     Ok(Json(reply))
 }
 

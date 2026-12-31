@@ -90,8 +90,7 @@ pub(super) async fn compare() -> Json<Value> {
 pub(super) async fn run(State(shared): State<Shared>) -> Json<Value> {
     let repo = shared.repo();
     let trial = &repo.review;
-    Json(
-        json!({"id":9,"event":"pull_request","head_sha":trial.head,"status":"completed","conclusion":"success","run_attempt":1,
-        "pull_requests":[{"number":trial.pull,"head":{"sha":trial.head},"base":{"sha":BASE}}]}),
-    )
+    let run = json!({"id":9,"workflow_id":5,"run_number":10,"event":"pull_request","head_sha":trial.head,"status":"completed","conclusion":"success","run_attempt":1,
+        "pull_requests":[{"number":trial.pull,"head":{"sha":trial.head},"base":{"sha":BASE}}]});
+    Json(json!({"total_count":1,"workflow_runs":[run]}))
 }

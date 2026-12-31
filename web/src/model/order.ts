@@ -43,6 +43,7 @@ const KINDS: Readonly<Record<string, string>> = {
 const SHOWN_AFTER_MERGE = 6;
 export const QUEUE = "queue";
 export const DONE = "done";
+const FORMAL = "pr/review";
 
 export function mood({ state, review }: OrderView): Mood {
   switch (state.kind) {
@@ -190,6 +191,7 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
   const known = new Set(pipeline.steps.map((step) => step.id));
   const place = (order: OrderView): string => {
     const feeling = mood(order);
+    if (order.state.kind === "ready" && order.review) return FORMAL;
     if (feeling === "gone" || feeling === "done" || order.state.kind === "finishing") return DONE;
     if (feeling === "waiting" && order.attempts.length === 0) return QUEUE;
     return order.step !== undefined && order.step !== null && known.has(order.step) ? order.step : QUEUE;
@@ -199,6 +201,7 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
     (placed.get(id) ?? []).toSorted(
       (one, other) => Number(needsYou(other)) - Number(needsYou(one)) || one.number - other.number,
     );
+  const formal = inOrder(FORMAL);
   const finished = inOrder(DONE).toReversed();
   const open = finished.filter((order) => mood(order) !== "gone");
   const merged = finished.filter((order) => order.state.kind === "merged").slice(0, SHOWN_AFTER_MERGE);
@@ -211,6 +214,9 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
       human: step.human,
       orders: inOrder(step.id),
     })),
+    ...(formal.length
+      ? [{ id: FORMAL, name: "正式评审", about: "看报告和合并条件", human: false, orders: formal }]
+      : []),
     { id: DONE, name: "做完", about: "等你合并", human: false, orders: [...open, ...merged] },
   ];
 }

@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
-
 use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
 
 use crate::{Order, Person, RunId, SessionId, Stage, StepId};
 
@@ -71,7 +71,7 @@ impl Report {
                     return None;
                 }
             }
-            Finding::Revise | Finding::Verify if section("阻断项：")? == "无" => return None,
+            Finding::Revise if section("阻断项：")? == "无" => return None,
             Finding::Verify | Finding::Revise | Finding::Skip => {}
         }
         Some(Self { run, finding, text })
@@ -197,6 +197,9 @@ mod tests {
             |text: String| Report::read(RunId::parse("run-000000000001").expect("有效编号"), &version, text);
         let pass = "结论：评审通过\n对象：pull/2 a b\n阻断项：无\n验收：实测通过\n下一步：等 CI";
         assert!(read(pass.to_owned()).is_some());
+        assert!(
+            read(pass.replace("评审通过", "待核实").replace("等 CI", "缺少跨平台记录，请补材料")).is_some()
+        );
         for wrong in [
             String::new(),
             pass.replace("通过", "大概通过"),

@@ -850,7 +850,9 @@ impl Orders {
                     review.previous.clone_from(&report.text);
                     review.phase = Phase::Posted(report.clone());
                     if report.finding == Finding::Revise {
-                        let code=order.pipeline.steps.iter().rev().find(|step|matches!(&step.kind,StepKind::Session{output,..} if output.contains(&crate::FileKind::Code)));
+                        let code=order.pipeline.steps.iter().rev().find(|step|{
+                            matches!(&step.kind, StepKind::Session {output,..} if output.contains(&crate::FileKind::Code))
+                        });
                         if let Some(code) = code {
                             review.generation += 1;
                             let step = code.id.clone();

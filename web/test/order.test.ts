@@ -38,6 +38,25 @@ function where(one: OrderView): readonly string[] {
 }
 
 describe("卡片放在哪条泳道", () => {
+  test("正式评审独立展示，待核实的先让人看，未启用的仍等手动合并", () => {
+    const state = { kind: "ready" } as const;
+    const review = {
+      status: "评审通过，等待合并条件",
+      ci: "运行中",
+      next: "等 CI",
+      needs_help: false,
+      auto_merge: true,
+    };
+    const waiting = order(1, { state, review });
+    const verify = order(2, { state, review: { ...review, status: "待核实", needs_help: true } });
+    const manual = order(3, { state });
+    const all = lanes(PIPELINE, [waiting, manual, verify]);
+    expect(all.at(-2)?.orders).toEqual([verify, waiting]);
+    expect(all.at(-1)?.orders).toEqual([manual]);
+    expect(status(verify, 0)).toBe("待核实");
+    expect(needsYou(verify)).toBe(true);
+    expect(needsYou(waiting)).toBe(false);
+  });
   const passed = [attempt("sketch", 1)];
   test.each<[string, Partial<OrderView>, string[]]>([
     ["正在开工", { state: { kind: "opening" } }, [QUEUE]],

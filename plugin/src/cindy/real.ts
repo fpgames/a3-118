@@ -105,7 +105,7 @@ const Team = z.object({
     }),
   ),
 });
-const Greeted = z.object({ taskId: z.string() });
+const Greeted = z.object({ taskId: z.string(), worktreeBaseStaleReason: z.string().nullish() });
 const Made = z.object({ project_path: z.string() });
 const Projects = z.object({
   projects: z.array(
@@ -284,7 +284,15 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
           permissionMode: place.review === true ? "ask" : "auto",
         };
         const request = { target, ...greeting, ...apart, ...route };
-        const { taskId } = await ask(raw.targets.send, request, Greeted, "在项目里开会话");
+        const { taskId, worktreeBaseStaleReason } = await ask(
+          raw.targets.send,
+          request,
+          Greeted,
+          "在项目里开会话",
+        );
+        if (place.review === true && worktreeBaseStaleReason) {
+          throw new CindyError("STALE_REVIEW", "更新评审主线失败，请检查连接后重试", false);
+        }
         const task = await ask(raw.tasks.get, { taskId }, Task, "找会话");
         return { id: task.taskId, revision: task.revision };
       }

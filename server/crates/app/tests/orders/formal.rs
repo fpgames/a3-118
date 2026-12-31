@@ -169,3 +169,50 @@ async fn formal_developer_and_old_head_cannot_post_and_skip_never_merges() {
     assert!(github.comments(2)[0].contains(NEXT));
     assert_eq!(github.pulls()[0]["state"], "open");
 }
+
+#[tokio::test]
+async fn formal_report_reconciles_a_lost_comment_reply_after_restart() {
+    let (github, db) = (workshop().await, Database::new().await);
+    github.formal(2, FIRST, "SUCCESS");
+    github.lose_comment_reply(2);
+    let server = Server::with(&github, &db).await;
+    server.authorize(0, true).await;
+    let machine = reviewer(&server, "待核实");
+    let id = server.place("one").await;
+    timeout(SOON, async {
+        while github.comments(2).is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(machine);
+    drop(server);
+    let server = Server::with(&github, &db).await;
+    let view = server.published(id).await;
+    assert!(view.review.unwrap().status.contains("待核实"));
+    assert_eq!(github.comments(2).len(), 1);
+    assert_eq!(github.writes().iter().filter(|w| w.ends_with("/issues/2/comments")).count(), 1);
+    assert_eq!(github.pulls()[0]["state"], "open");
+}
+
+#[tokio::test]
+async fn formal_report_is_never_published_with_private_details() {
+    let github = workshop().await;
+    github.formal(2, FIRST, "SUCCESS");
+    let server = Server::start(&github).await;
+    server.authorize(0, true).await;
+    let _machine = server.reviewing(|w| {
+        if w["review"] != true {
+            return vec![delivered(w, "passed", "实测")];
+        }
+        let mut wrong = report(w, "评审通过");
+        wrong["answer"] = json!(format!("{}\n机器 mac-7", text(&wrong, "answer")));
+        vec![wrong]
+    });
+    let id = server.place("one").await;
+    let view = server.until(id, "隐藏敏感内容", |o| o.can.contains(&CommandKind::Retry)).await;
+    assert!(!view.review.unwrap().status.contains("mac-7"));
+    assert!(github.comments(2).is_empty());
+    assert_eq!(github.pulls()[0]["state"], "open");
+}
