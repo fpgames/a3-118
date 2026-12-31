@@ -45,7 +45,7 @@ impl Server {
         self.done(Method::PUT, &format!("/v1/machines/{name}"), tuning).await;
     }
 
-    async fn station(&self, name: &str) -> Value {
+    pub(crate) async fn station(&self, name: &str) -> Value {
         let all = self.done(Method::GET, "/v1/machines", Value::Null).await;
         let all = all.as_array().cloned().unwrap();
         all.into_iter().find(|machine| text(machine, "machine") == name).unwrap_or_default()

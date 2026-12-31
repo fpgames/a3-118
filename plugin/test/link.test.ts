@@ -216,9 +216,9 @@ test("报文件和核对：说得清为什么不行", async () => {
 
 test("报到时知道哪些还没做完，之后听得到哪些不用做了", async () => {
   coming.push(HELLO + 'event: dropped\ndata: {"run":"r9"}\n\n');
-  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], looks: [], open: ["r1"] });
+  expect(await link.next(0)).toEqual({ works: [], dropped: ["r9"], looks: [], replies: [], open: ["r1"] });
   coming.push(WORK);
-  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [] });
+  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [], replies: [] });
 });
 
 test("说清是哪个会话在做，没说成就返回 false", async () => {
@@ -239,6 +239,19 @@ test("会话在等人时说一声，不等了也说一声", async () => {
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/prompt ${body}`);
   expect(await link.prompted("r1", undefined)).toBe(true);
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/prompt {}`);
+});
+
+test("把会话的问题交给工厂，听得到答案，收到了说一声", async () => {
+  coming.push(HELLO + 'event: reply\ndata: {"run":"r1","number":2,"by":"someone","text":"暖光"}\n\n');
+  const told = { run: "r1", number: 2, by: "someone", text: "暖光" };
+  expect((await link.next(0)).replies).toEqual([told]);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
+  expect(await link.question("r1", { question: "暖光还是冷光" })).toMatchObject({ ok: true });
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/question {"question":"暖光还是冷光"}`);
+  expect(await link.heard("r1", 2)).toBe(true);
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/replies/2 {}`);
+  reply = { kind: "replied", status: 409, body: JSON.stringify({ code: "not_ready", message: "还没答" }) };
+  expect(await link.question("r1", { question: "多高" })).toEqual({ ok: false, reason: "还没答" });
 });
 
 test("代码包传到这一次执行的地址，回来的读成交了多少", async () => {

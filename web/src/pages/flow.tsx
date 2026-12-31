@@ -78,7 +78,7 @@ export function Flow({ order, nowMs, chosen, choose }: FlowProps) {
 
 function say(order: OrderView, id: string, human: boolean, team: boolean, nowMs: number): string {
   const [last, who] = [lastOf(order, id), human ? "你" : team ? "协同会话" : "主会话"];
-  if (order.step === id && order.state.kind === "working" && !order.state.prompt) {
+  if (order.step === id && order.state.kind === "working" && mood(order) === "working") {
     const number = order.attempts.filter((attempt) => attempt.step === id).length + 1;
     return `第 ${number} 次 · 在做 ${clock(nowMs - order.state.since_ms)}`;
   }

@@ -258,6 +258,7 @@ fn failed(write: Write, problem: &GitHubError) -> Event {
         Write::Issue(_) => "建 Issue",
         Write::Pull { .. } => "开 PR",
         Write::Attempt { .. } => "记结果",
+        Write::Answer { .. } => "记答案",
         Write::Ready { .. } => "PR 转正",
         Write::Cancel { .. } => "撤销",
     };

@@ -20,7 +20,7 @@
 | 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
 | 所有订单的变化，发生一个推一个 | `GET /v1/events` |
 | 下单 | `POST /v1/orders` |
-| 操作一张订单：满意、退回、重试、暂停、继续、撤销 | `POST /v1/orders/{id}/commands` |
+| 操作一张订单：满意、退回、重试、回答、暂停、继续、撤销 | `POST /v1/orders/{id}/commands` |
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
@@ -53,6 +53,8 @@
 | 工厂问有哪些模型，交回去 | `POST /v1/looks/{id}` |
 | 开好会话了，报上编号 | `POST /v1/runs/{id}/session` |
 | 会话弹出了卡片在等人，或者有人点掉了 | `POST /v1/runs/{id}/prompt` |
+| 会话有事要下单的人定，交上问题和能选的做法 | `POST /v1/runs/{id}/question` |
+| 答案送到会话里了 | `POST /v1/runs/{id}/replies/{number}` |
 | 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
@@ -86,6 +88,7 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 | `delivered` | 交了结论：`passed` `rejected` `blocked` |
 | `returned` | 退回到前面的节点 |
 | `asking` `stopped` | 等人看，停下来等人处理 |
+| `questioned` | 会话有事想问 |
 | `commanded` | 有人操作了 |
 | `finished` `merged` `cancelled` | 做完、合并、撤销 |
 
@@ -100,5 +103,5 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 - **重复发不会出事。** 每次操作带一个编号，同样的编号只生效一次。下单等 Issue 建好才回复，没等到就带着同一个编号再发一次。
 - **不能做的就拒绝。** 订单已经往前走了，再点「重试」会回一句为什么不行。
 - **锁过期就不收。** 执行编号就是锁。机器交结果时带着它，已经被收回的不算。
-- **断线能补上。** 界面重连时带上最后一个事件的编号，漏掉的会补发。机器重连时，没做完的活全部重发。
+- **断线能补上。** 界面重连时带上最后一个事件的编号，漏掉的会补发。机器重连时，没做完的活和没送到的答案全部重发。
 - **只加不改。** `v1` 里不改名、不删除。必须改时出 `v2`，两版同时保留一段时间。

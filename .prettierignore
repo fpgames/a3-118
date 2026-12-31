@@ -1,5 +1,6 @@
 *.md
 .cindy/
+.cindy-worktrees/
 .claude/
 .agents/
 .github/pull_request_template.md

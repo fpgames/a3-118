@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use a3_core::{
     Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Fit, Given, Machine, MachineId,
-    Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Receipt,
-    Refusal, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Question,
+    Receipt, Refusal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -25,6 +25,7 @@ pub struct Parcel {
 pub enum Call {
     Do(Box<Parcel>),
     Drop(RunId),
+    Reply(Reply),
     Look(String),
 }
 
@@ -32,6 +33,7 @@ pub enum Call {
 pub struct Listening {
     pub repos: Vec<Checkout>,
     pub backlog: Vec<Parcel>,
+    pub replies: Vec<Reply>,
     pub coming: mpsc::Receiver<Call>,
 }
 
@@ -385,6 +387,18 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         prompt: Option<Prompt>,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Questioned {
+        run: RunId,
+        machine: MachineId,
+        question: Question,
+        reply: oneshot::Sender<Result<Receipt, Trouble>>,
+    },
+    Heard {
+        run: RunId,
+        machine: MachineId,
+        number: u32,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     MayPush {

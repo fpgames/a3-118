@@ -1,8 +1,9 @@
 use a3_core::{
-    App, Ask, Attempt, Check, Checked, Code, Command, CommandKind, Config, Delivery, Draft, Engine, Entry,
-    Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId, Md5, Model, NameError, NewsKind, Offer,
-    OrderId, Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind, Proposal, Receipt, RepoId, Run,
-    RunId, RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
+    Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Code, Command, CommandKind, Config, Delivery,
+    Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId, Md5, Model,
+    NameError, NewsKind, Offer, OrderId, Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind,
+    Proposal, Question, Receipt, Reply, RepoId, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId,
+    StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
@@ -146,6 +147,7 @@ pub(crate) fn command(command: wire::Command) -> Result<Command, NameError> {
         wire::Command::Approve { note } => Command::Approve { note },
         wire::Command::Back { to, note } => Command::Back { to: StepId::parse(&to)?, note },
         wire::Command::Retry { note } => Command::Retry { note },
+        wire::Command::Answer { number, note } => Command::Answer { number, note },
         wire::Command::Pause => Command::Pause,
         wire::Command::Resume => Command::Resume,
         wire::Command::Cancel => Command::Cancel,
@@ -157,6 +159,7 @@ fn command_kind(kind: CommandKind) -> wire::CommandKind {
         CommandKind::Approve => wire::CommandKind::Approve,
         CommandKind::Back => wire::CommandKind::Back,
         CommandKind::Retry => wire::CommandKind::Retry,
+        CommandKind::Answer => wire::CommandKind::Answer,
         CommandKind::Pause => wire::CommandKind::Pause,
         CommandKind::Resume => wire::CommandKind::Resume,
         CommandKind::Cancel => wire::CommandKind::Cancel,
@@ -204,6 +207,7 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
         paused: order.paused,
         can: can.into_iter().map(command_kind).collect(),
         attempts: order.attempts.into_iter().map(attempt).collect(),
+        answers: order.answers.into_iter().map(answer).collect(),
         placed_at_ms: order.placed_at_ms,
     }
 }
@@ -223,13 +227,17 @@ fn state(stage: Stage, wait: Option<Wait>, machine: Option<&MachineId>) -> wire:
     match stage {
         Stage::Opening => wire::OrderState::Opening,
         Stage::Queued { .. } => wire::OrderState::Queued { wait: wait.map(waiting) },
-        Stage::Working { run, since_ms, held, .. } => {
+        Stage::Working { run, since_ms, held, asked, .. } => {
             let machine = machine.map(ToString::to_string).unwrap_or_default();
             wire::OrderState::Working {
                 run: run.to_string(),
                 machine,
                 since_ms,
                 prompt: held.map(|held| shown_prompt(held.prompt)),
+                asked: asked.map(|Asked { number, question, since_ms }| {
+                    let wire::Question { question, choices } = shown_question(question);
+                    wire::Asked { number, question, choices, since_ms }
+                }),
             }
         }
         Stage::Asking { .. } => wire::OrderState::Asking,
@@ -270,6 +278,26 @@ fn attempt(attempt: Attempt) -> wire::AttemptView {
     }
 }
 
+fn answer(answer: Answer) -> wire::AnswerView {
+    let Answer { number, step, question, by, text, at_ms, .. } = answer;
+    let wire::Question { question, .. } = shown_question(question);
+    wire::AnswerView { number, step: step.to_string(), question, by: by.to_string(), text, at_ms }
+}
+
+fn shown_question(Question { text, choices }: Question) -> wire::Question {
+    let choices = choices.into_iter().map(|Choice { label, about }| wire::Pick { label, about });
+    wire::Question { question: text, choices: choices.collect() }
+}
+
+pub(crate) fn question(wire::Question { question, choices }: wire::Question) -> Question {
+    let choices = choices.into_iter().map(|wire::Pick { label, about }| Choice { label, about });
+    Question { text: question, choices: choices.collect() }
+}
+
+pub(crate) fn reply(Reply { run, number, by, text }: Reply) -> wire::Reply {
+    wire::Reply { run: run.to_string(), number, by: by.to_string(), text }
+}
+
 fn verdict(verdict: Verdict) -> wire::Verdict {
     match verdict {
         Verdict::Passed => wire::Verdict::Passed,
@@ -295,6 +323,9 @@ pub(crate) fn event(Entry { seq, news, .. }: Entry) -> wire::EventView {
         }
         NewsKind::Pushed { step, commits, files } => {
             wire::NewsView::Pushed { step: text(step), commits, files }
+        }
+        NewsKind::Questioned { step, text: question } => {
+            wire::NewsView::Questioned { step: text(step), question }
         }
         NewsKind::Answered { step } => wire::NewsView::Answered { step: text(step) },
         NewsKind::Stopped { reason } => wire::NewsView::Stopped { reason },

@@ -22,6 +22,7 @@ const use = (link: Link, tool: string, args: unknown) =>
       sheet: () => Promise.reject(new Error("用不到")),
       wait: () => Promise.resolve("nobody"),
       push: () => Promise.reject(new Error("用不到")),
+      asking: () => Promise.reject(new Error("用不到")),
       settled: () => undefined,
       alive: () => undefined,
     },

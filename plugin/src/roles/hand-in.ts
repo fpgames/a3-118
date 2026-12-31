@@ -3,11 +3,13 @@ import {
   type Author,
   Check,
   Offer,
+  Pick,
   Verdict,
   type FileKind,
   type HandedIn,
   type Input,
   type Pushed,
+  type Reply,
   type Ticket,
   type Work,
 } from "../generated/protocol.ts";
@@ -27,6 +29,7 @@ const KIND_NAMES: Readonly<Record<FileKind, string>> = {
 const HandIn = z.object({ run: z.string(), files: z.array(Offer).min(1) });
 const About = z.object({ run: z.string() });
 const Fetching = About.extend({ save_deposit: z.object({ token: z.string() }).optional() });
+const Asking = About.extend({ question: z.string().min(1), choices: z.array(Pick).optional() });
 const Deliver = z.object({
   run: z.string(),
   verdict: Verdict,
@@ -52,6 +55,7 @@ export interface ToolNeeds {
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly wait: (run: string) => Promise<Waited>;
+  readonly asking: (run: string, session: string | undefined) => Promise<boolean>;
   readonly settled: (run: string) => void;
   readonly alive: (run: string) => void;
 }
@@ -67,6 +71,11 @@ const HOLD_ON: Readonly<Record<Exclude<Waited, "nobody">, string>> = {
     "你的命令没返回，是在等人点确认，工厂已经叫人了。工作区没有坏，这不算做不了。不要结束，也不要另开命令：接着等那条命令返回，每次等久一点，等到有结果再往下做",
   gone: "那张确认卡片没了，看那条命令的结果。成了就接着做。超时了是还没人来得及点，把同一条命令再跑一次，不算做不了。明说不允许，又没有别的办法，再交做不了",
 };
+
+const ASKED =
+  "问题给下单的人了。现在就结束这一轮，不要等，也不要轮询。答案来了会发到这个会话里，收到再接着做";
+const ASKED_FOR_MAIN =
+  "问题给下单的人了。现在就停下，回报主会话一句「在等下单的人答」，不要等，也不要轮询。答案会先到主会话，由它转给你，收到再接着做";
 
 const names = (kinds: readonly FileKind[]): string => kinds.map((kind) => KIND_NAMES[kind]).join("、");
 
@@ -105,19 +114,27 @@ const delivering = (run: string): string => `
 - checks：查过的每一项和结论，passed、failed 或 untested。没查的写 untested 和原因，不能当成通过。
 - title、pull：PR 的标题和说明。任务单里要的时候才写，写完整的。
 
-它不收就照原因改好再交。还没做完、在等协同时，不用交。命令只读写当前目录里的东西，碰外面的会停下来等人点确认，后面的命令都跟着卡住。命令一直不返回，多半就是在等人点，工厂会去叫人，接着等，不算做不了。
+它不收就照原因改好再交。还没做完、在等协同时，不用交。命令只读写当前目录里的东西，碰外面的会停下来等人点确认，后面的命令都跟着卡住。能换不用确认的做法就换。命令一直不返回，多半就是在等人点，工厂会去叫人，接着等，不算做不了。
 
 前面的节点交过文件时，这样拿：${WHERE}。run 也填 ${run}。
 
 工作目录里没跟踪的 in、out 和 .claude 文件夹是工厂和 Cindy 放的，不算改了仓库，不用清理。`;
 
-export function briefing({ run, expects, delivers, author }: Work): string {
+const asking = (run: string): string => `
+任务单没说清、几种做法差别很大、要删东西或者要花钱，就问下单的人，不要自己猜。小事自己定，在 note 里说一声就行。
+
+用 ghost_call 调 A3-118 插件的 ask_orderer，run 填 ${run}，question 写清要定什么、为什么，choices 给两三个能选的。一次只问一件。不要用 Cindy 自己的提问卡片，下单的人看不到。
+
+问完就结束这一轮，不要等，也不要轮询。答案来了会发给你，收到再接着做。没听到答案，不能交结论。`;
+
+export function briefing({ run, branch, expects, delivers, author }: Work): string {
   const parts: string[] = [];
   const files = (expects ?? []).filter((kind) => kind !== "code");
   if (expects?.includes("code") === true) parts.push(`## 怎么交代码\n${committing(run, author)}`);
   if (files.length > 0)
     parts.push(`这件活必须交：${names(files)}。每样至少一个，做完后这样交：\n${uploading(run)}`);
   if (delivers) parts.push(`## 怎么交结论\n${delivering(run)}`);
+  if (delivers && branch !== "HEAD") parts.push(`## 有事要下单的人定\n${asking(run)}`);
   return parts.map((part) => `\n\n---\n\n${part}`).join("");
 }
 
@@ -129,6 +146,8 @@ export function handing(run: string): string {
 不用转述，它自己来取。协同会话的第一条任务只写这一句：
 
 > 用 ghost_call 调 A3-118 插件的 get_task，run 填 ${run}，照它给的任务单做。
+
+协同会话回报「在等下单的人答」，就先别结束协同，直接结束这一轮，什么都不用交。答案会发给你，一字不改转给它，不替下单的人答。
 
 协同会话开不了，或者出错停下，才由主会话调用同一个插件的 deliver：run 填 ${run}，verdict 写 blocked，note 写报错的原话。在等协同时，不用交。`;
 }
@@ -143,6 +162,13 @@ export function nudge(run: string): string {
 
 export function resume(run: string): string {
   return `${run} 还没做完。你刚才有条命令在等人点确认，还没点你就停下了，工作区没有坏。成了就接着做，没成就把同一条命令再跑一次，让确认卡片重新弹出来，然后一直等它返回，不要自己结束。做完调用 A3-118 插件的 deliver。`;
+}
+
+export function told({ run, by, text }: Reply, team: boolean): string {
+  const next = team
+    ? `把上面的话一字不改转给协同会话，让它接着做 ${run}。你不替它做，也不替它交。`
+    : `照这个接着做 ${run}。做完调用 A3-118 插件的 deliver。`;
+  return `${by} 答了你问的：\n\n${text}\n\n---\n\n${next}`;
 }
 
 function upload({ upload }: Ticket): string {
@@ -188,7 +214,7 @@ function received(delivery: Delivery): ToolReply {
 }
 
 export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Promise<ToolReply> {
-  const { link, session, save, push, inspect, sheet, wait, settled, alive } = needs;
+  const { link, session, save, push, inspect, sheet, wait, asking, settled, alive } = needs;
   if (tool !== "not_yet" && !(await link.ready())) return { ok: false, message: AWAY };
   switch (tool) {
     case "hand_in": {
@@ -251,6 +277,14 @@ export async function useTool(needs: ToolNeeds, tool: string, args: unknown): Pr
       const delivery = await link.submit(run, { kind: "delivered", session, ...result, ...used });
       if (delivery.kind === "taken") settled(run);
       return received(delivery);
+    }
+    case "ask_orderer": {
+      const asked = Asking.safeParse(args);
+      if (!asked.success) return { ok: false, message: z.prettifyError(asked.error) };
+      const { run, question, choices } = asked.data;
+      const answer = await link.question(run, { question, ...(choices ? { choices } : {}) });
+      if (!answer.ok) return { ok: false, message: answer.reason };
+      return { ok: true, result: { note: (await asking(run, session)) ? ASKED : ASKED_FOR_MAIN } };
     }
     case "not_yet": {
       const asked = About.safeParse(args);

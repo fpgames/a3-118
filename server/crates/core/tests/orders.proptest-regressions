@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e2f9ce6793c0ebd821d5beb79d5c3f8044ad6b27235435d986a1b3d9b7e26933 # shrinks to turns = [Write, Write, Write, Ask, Order(Answer), Work(Passed), CrashAfterWriting { keeping: true }], orders = 1
+cc 1e9d724324e6980b1330ba8584a9e8e08458f7fcfd477762449fed9d86d1841e # shrinks to turns = [Write, CrashAfterWriting { keeping: false }, Write, Write, Work(Passed), Ask, Order(Answer), CrashAfterWriting { keeping: true }], orders = 2
+cc 2a40a25ab854374b8484c95e5bfb82e0af64cc430f693227dab2ac5438efa6f7 # shrinks to turns = [Write, Write, Write, Write, Work(Passed), Write, Work(Passed), Ask, Write, Order(Answer), Write, CrashLosingData, Write, Write, Write, Work(Rejected), Write, Write, Ask], orders = 2
