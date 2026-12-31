@@ -145,6 +145,7 @@ impl Shop {
                 }
                 Action::Write(write) => self.writes.push(write),
                 Action::Drop { run, .. } => self.dropped.push(run),
+                Action::Prepare { .. } => {}
             }
         }
         Ok(receipt)
@@ -911,6 +912,7 @@ impl Trial {
             match action {
                 Action::Write(write) => self.waiting.push(write),
                 Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
+                Action::Prepare { .. } => {}
                 Action::Send { work, .. } => {
                     let main = work.session.clone().unwrap_or_else(|| session("main"));
                     self.sent.retain(|sent| sent.run != work.run);

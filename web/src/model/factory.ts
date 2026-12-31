@@ -5,7 +5,6 @@ import type {
   Proposal,
   SkillText,
   StepView,
-  Tuning,
 } from "../generated/protocol.ts";
 import { ago } from "./order.ts";
 
@@ -57,31 +56,11 @@ export function standing(machine: MachineView, nowMs: number): string {
   return `离线，${ago(machine.seen_at_ms, nowMs)}还在`;
 }
 
-export function projectText({ online, project }: MachineView): string {
-  if (!online) return "连上以后才知道";
-  switch (project?.kind) {
-    case undefined:
-      return "还没回话";
-    case "preparing":
-      return "正在拉下来";
-    case "ready":
-      return "准备好了";
-    case "broken":
-      return `${project.reason}。它会自己再试`;
-  }
-}
-
 export function crew(machines: readonly MachineView[]): string {
   const online = machines.filter((machine) => machine.online).length;
   const doing = machines.reduce((sum, machine) => sum + machine.doing.length, 0);
   if (machines.length === 0) return "还没有机器，加一台才能干活";
   return `${online} 台在线${doing > 0 ? `，正在做 ${doing} 张` : "，都闲着"}`;
-}
-
-export function takes({ pipelines }: Tuning, known: readonly PipelineView[]): string {
-  if (!pipelines) return "全部";
-  const names = pipelines.map((id) => known.find((pipeline) => pipeline.id === id)?.name ?? `${id}（已删）`);
-  return names.join("、");
 }
 
 export function freshId(prefix: "p" | "s"): string {

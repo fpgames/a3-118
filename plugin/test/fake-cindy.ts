@@ -119,6 +119,7 @@ export class FakeCindy implements Sessions {
     });
 
   readonly projects = new Map<string, string>();
+  readonly titles = new Map<string, string>();
   readonly places = new Map<string, Place>();
   readonly cloned: string[] = [];
   readonly cloneTroubles: CindyError[] = [];
@@ -145,7 +146,7 @@ export class FakeCindy implements Sessions {
 
   readonly createSession = (
     requestKey: string,
-    _title?: string,
+    title?: string,
     chosen?: Model,
     place?: Place,
   ): Promise<{ id: string; revision: number }> =>
@@ -154,6 +155,7 @@ export class FakeCindy implements Sessions {
       this.created.set(requestKey, id);
       if (chosen) this.use(id, chosen);
       if (place) this.places.set(id, place);
+      if (title) this.titles.set(id, title);
       const session = this.sessions.get(id) ?? { id, revision: 1 };
       this.sessions.set(id, session);
       return { ...session };

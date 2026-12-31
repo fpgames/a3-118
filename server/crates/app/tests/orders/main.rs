@@ -4,6 +4,7 @@ mod app;
 mod code;
 mod control;
 mod many;
+mod ready;
 
 use std::{
     collections::BTreeSet,
@@ -692,7 +693,7 @@ async fn only_people_who_can_write_to_the_repository_get_in() {
     let (to, writer) = enter("writer-1").await;
     assert_eq!(to, "/");
     let me: Value = get("/v1/me", &writer).await.json().await.unwrap();
-    assert_eq!(me, json!({ "login": "writer-1", "admin": false, "owner": false }));
+    assert_eq!(me, json!({ "login": "writer-1", "admin": false, "owner": false, "known": true }));
     let boss: Value = get("/v1/me", &enter("boss").await.1).await.json().await.unwrap();
     assert_eq!(boss.get("admin"), Some(&json!(true)));
 

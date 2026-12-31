@@ -15,6 +15,7 @@ import {
   worthTelling,
 } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
+import { useHere } from "../parts/here.ts";
 import { go, useNow, usePhone } from "../parts/hooks.ts";
 import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
@@ -32,6 +33,7 @@ interface DetailProps {
 }
 
 export function Detail({ api, order, repo, heard, put }: DetailProps) {
+  const here = useHere();
   const nowMs = useNow(1_000);
   const [question, setQuestion] = useState<Question>();
   const [picked, setPicked] = useState<string>();
@@ -51,7 +53,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
           type="button"
           class="back"
           onClick={() => {
-            go(`/p/${pipeline.id}`);
+            go(here(`/p/${pipeline.id}`));
           }}
         >
           ‹ 看板

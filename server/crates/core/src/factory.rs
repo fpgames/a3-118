@@ -4,10 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
-    FILES_PER_RUN, File, FileKind, FileName, Found, Machine, MachineId, MainSession, Model, NOTE_LIMIT, News,
-    ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId, Placing, Project,
-    Prompt, RUN_LIMIT, RepoId, RunId, SessionId, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict,
-    Wait, Write, order::sheet, orders::Orders,
+    FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Machine, MachineId, MainSession, Model,
+    NOTE_LIMIT, News, ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId,
+    Placing, Project, Prompt, RUN_LIMIT, RepoId, RunId, SessionId, Skill, Spec, Stage, StepId, StepKind,
+    TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -50,6 +50,8 @@ pub struct Run {
     pub model: Option<Model>,
     #[serde(default)]
     pub code: Option<Code>,
+    #[serde(default)]
+    pub prepares: bool,
 }
 
 impl RunState {
@@ -122,6 +124,8 @@ pub enum Event {
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
     Prepared { machine: MachineId, project: Project },
+    Preparing { machine: MachineId, run: RunId },
+    Rechecked { machine: MachineId },
     Joined { machine: MachineId },
     Tuned { machine: MachineId, tuning: Tuning },
     Left { machine: MachineId },
@@ -133,6 +137,7 @@ pub enum Action {
     Send { machine: MachineId, work: Work },
     Drop { machine: MachineId, run: RunId },
     Start { order: OrderId },
+    Prepare { machine: MachineId },
     Write(Write),
 }
 
@@ -242,6 +247,14 @@ pub enum Refusal {
     NoReason,
 }
 
+const PREPARE_LIMIT_MS: u64 = 60 * 60 * 1000;
+const PREPARE_TOO_LONG: &str = "一个小时还没查完。去那台电脑的会话里看看卡在哪，再查一次";
+const PREPARE: &str = "这台电脑要开始给这个项目干活。照下面装好、查齐，这次不用改代码。";
+const PREPARED: &str = "---\n\n- 只装上面写到的。要管理员权限、要登录、要花钱的不装，写进缺什么。\n\
+- 仓库里的文件不改，也不提交。\n\
+- 查完调用 deliver。都齐了 verdict 写 passed，缺东西写 rejected。\n\
+- checks 里每样工具一条，写清现在是什么版本，缺的写要什么、怎么装。note 用一两句话说缺什么，写给要去装的人看。";
+
 type Change = Result<(Receipt, Vec<Action>), Refusal>;
 
 #[derive(Debug)]
@@ -249,6 +262,9 @@ pub struct Factory {
     machines: BTreeMap<MachineId, Machine>,
     models: BTreeMap<StepKey, Model>,
     projects: Option<BTreeMap<MachineId, Project>>,
+    prepare: Option<Skill>,
+    fits: BTreeMap<MachineId, Fit>,
+    refitted: bool,
     online: BTreeSet<MachineId>,
     away_since: BTreeMap<MachineId, u64>,
     elsewhere: BTreeMap<MachineId, usize>,
@@ -277,6 +293,9 @@ impl Factory {
             machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
             models: BTreeMap::new(),
             projects: None,
+            prepare: None,
+            fits: BTreeMap::new(),
+            refitted: false,
             online: BTreeSet::new(),
             away_since: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
@@ -300,7 +319,39 @@ impl Factory {
     }
 
     fn is_ready(&self, machine: &MachineId) -> bool {
-        self.projects.is_none() || self.project(machine) == Some(&Project::Ready)
+        let there = self.projects.is_none() || self.project(machine) == Some(&Project::Ready);
+        there && self.is_fit(machine)
+    }
+
+    fn is_fit(&self, machine: &MachineId) -> bool {
+        let Some(prepare) = &self.prepare else { return true };
+        let known = self.fits.get(machine).filter(|fit| fit.skill == prepare.text);
+        known.is_some_and(|fit| matches!(fit.state, FitState::Fit { .. }))
+    }
+
+    pub fn fit(&self, machine: &MachineId) -> Option<&Fit> {
+        let prepare = self.prepare.as_ref()?;
+        self.fits.get(machine).filter(|fit| fit.skill == prepare.text)
+    }
+
+    pub(crate) fn fits(&self) -> &BTreeMap<MachineId, Fit> {
+        &self.fits
+    }
+
+    pub(crate) fn recall_fits(&mut self, fits: BTreeMap<MachineId, Fit>) {
+        self.fits = fits;
+    }
+
+    pub(crate) fn take_refitted(&mut self) -> bool {
+        std::mem::take(&mut self.refitted)
+    }
+
+    pub(crate) fn unprepared(&self) -> Vec<MachineId> {
+        let Some(prepare) = &self.prepare else { return Vec::new() };
+        let there = |id: &MachineId| self.project(id) == Some(&Project::Ready) && self.online.contains(id);
+        let known = |id: &MachineId| self.fits.get(id).is_some_and(|fit| fit.skill == prepare.text);
+        let machines = self.machines.values().filter(|machine| machine.tuning.enabled);
+        machines.map(|machine| &machine.id).filter(|id| there(id) && !known(id)).cloned().collect()
     }
 
     pub fn restore(&mut self, kept: Kept, now_ms: u64) -> Vec<Action> {
@@ -405,6 +456,7 @@ impl Factory {
 
     pub fn apply(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.advance(event, now_ms)?;
+        actions.extend(self.unprepared().into_iter().map(|machine| Action::Prepare { machine }));
         actions.extend(self.ready().into_iter().map(|order| Action::Start { order }));
         Ok((receipt, actions))
     }
@@ -432,7 +484,8 @@ impl Factory {
     }
 
     pub(crate) fn busy(&self, machine: &MachineId) -> usize {
-        self.runs.values().filter(|run| run.machine == *machine && run.state.is_open()).count()
+        let theirs = self.runs.values().filter(|run| run.machine == *machine && !run.prepares);
+        theirs.filter(|run| run.state.is_open()).count()
     }
 
     fn change(&mut self, event: Event, now_ms: u64) -> Change {
@@ -467,6 +520,9 @@ impl Factory {
             Event::Pushed { run, machine, code } => self.pushed(&run, &machine, code, now_ms),
             Event::Finished { run, machine, outcome } => self.finish(&run, &machine, outcome, now_ms),
             Event::Configured { config, commit } => {
+                if let Ok(config) = &config {
+                    self.prepare.clone_from(&config.prepare);
+                }
                 (self.config, self.commit) = (Some(config), commit);
                 Ok(done())
             }
@@ -494,11 +550,67 @@ impl Factory {
                 }
                 Ok(done())
             }
+            Event::Preparing { machine, run } => self.start_preparing(machine, run, now_ms),
+            Event::Rechecked { machine } => {
+                if !self.machines.contains_key(&machine) {
+                    return Err(Refusal::UnknownMachine(machine));
+                }
+                let checking =
+                    self.fit(&machine).is_none_or(|fit| matches!(fit.state, FitState::Checking { .. }));
+                if checking {
+                    return Ok((Receipt::AlreadyDone, Vec::new()));
+                }
+                self.fits.remove(&machine);
+                self.refitted = true;
+                Ok(done())
+            }
             Event::Joined { machine } => self.join(machine, now_ms),
             Event::Tuned { machine, tuning } => self.tune(machine, tuning),
             Event::Left { machine } => self.leave(machine),
             Event::Chosen { step, model } => self.choose(step, model),
         }
+    }
+
+    fn start_preparing(&mut self, machine: MachineId, run: RunId, now_ms: u64) -> Change {
+        let (Some(prepare), true) = (&self.prepare, self.unprepared().contains(&machine)) else {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        };
+        let skill = prepare.text.clone();
+        let started = Run {
+            id: run.clone(),
+            machine: machine.clone(),
+            order: None,
+            team: false,
+            text: format!("{PREPARE}\n\n{skill}\n\n{PREPARED}"),
+            session: None,
+            expects: BTreeSet::new(),
+            files: Vec::new(),
+            asked_at_ms: now_ms,
+            state: RunState::Sent,
+            model: self.machines.get(&machine).and_then(|machine| machine.tuning.model.clone()),
+            code: None,
+            prepares: true,
+        };
+        let send = Action::Send { machine: machine.clone(), work: work(&started) };
+        self.add(started)?;
+        let state = FitState::Checking { run, since_ms: now_ms };
+        self.fits.insert(machine, Fit { skill, state, checks: Vec::new() });
+        self.refitted = true;
+        Ok((Receipt::Applied, vec![send]))
+    }
+
+    fn prepared(&mut self, run: &RunId, machine: &MachineId, delivery: Delivery, now_ms: u64) {
+        let Some(fit) = self.fits.get_mut(machine) else { return };
+        if !matches!(&fit.state, FitState::Checking { run: current, .. } if current == run) {
+            return;
+        }
+        fit.state = if delivery.verdict == Verdict::Passed {
+            FitState::Fit { at_ms: now_ms }
+        } else {
+            FitState::Lacking { at_ms: now_ms, note: delivery.note }
+        };
+        fit.checks = delivery.checks;
+        self.refitted = true;
     }
 
     fn join(&mut self, machine: MachineId, now_ms: u64) -> Change {
@@ -538,6 +650,7 @@ impl Factory {
         self.online.remove(&machine);
         self.away_since.remove(&machine);
         self.orders.lost_machine(&machine);
+        self.refitted |= self.fits.remove(&machine).is_some();
         self.retuned.insert(machine);
         Ok(done())
     }
@@ -588,6 +701,14 @@ impl Factory {
     }
 
     fn tick(&mut self, now_ms: u64) {
+        for fit in self.fits.values_mut() {
+            if let FitState::Checking { since_ms, .. } = fit.state
+                && now_ms.saturating_sub(since_ms) >= PREPARE_LIMIT_MS
+            {
+                fit.state = FitState::Lacking { at_ms: now_ms, note: PREPARE_TOO_LONG.to_owned() };
+                self.refitted = true;
+            }
+        }
         let away = |machine: &MachineId| {
             self.away_since.get(machine).is_some_and(|since| now_ms.saturating_sub(*since) >= AWAY_LIMIT_MS)
         };
@@ -613,8 +734,15 @@ impl Factory {
     fn abandon(&mut self, now_ms: u64) -> Vec<Action> {
         let mut dropped = Vec::new();
         for run in self.runs.values_mut().filter(|run| run.state.is_open()) {
-            let Some(order) = run.order.and_then(|id| self.orders.get(id)) else { continue };
-            let still = matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id);
+            let still = if run.prepares {
+                let fit = self.fits.get(&run.machine);
+                fit.is_some_and(
+                    |fit| matches!(&fit.state, FitState::Checking { run: current, .. } if *current == run.id),
+                )
+            } else {
+                let Some(order) = run.order.and_then(|id| self.orders.get(id)) else { continue };
+                matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id)
+            };
             if !still {
                 run.state = RunState::Failed { at_ms: now_ms, reason: ABANDONED.to_owned() };
                 self.touched.insert(run.id.clone());
@@ -725,6 +853,7 @@ impl Factory {
             state: RunState::Sent,
             model,
             code: None,
+            prepares: false,
         };
         let send = Action::Send { machine, work: work(&started) };
         self.add(started)?;
@@ -772,6 +901,7 @@ impl Factory {
             state,
             model: None,
             code: None,
+            prepares: false,
         };
         let actions = if online { vec![Action::Send { machine, work: work(&run) }] } else { Vec::new() };
         self.add(run)?;
@@ -884,12 +1014,18 @@ impl Factory {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
         if let Outcome::Unfit { reason } = outcome {
-            return self.unfit(id, machine, &clip(&reason, NOTE_LIMIT), now_ms);
+            let reason = clip(&reason, NOTE_LIMIT);
+            if run.prepares {
+                let failed = Outcome::Failed { session: None, reason };
+                return self.finish(id, machine, failed, now_ms);
+            }
+            return self.unfit(id, machine, &reason, now_ms);
         }
+        let prepares = run.prepares;
         let (order, missing, code) = (run.order, run.missing(), run.code.clone());
         let stored: Vec<_> = run.latest().filter(|file| file.stored).cloned().collect();
         let (state, session, delivery) = match outcome {
-            Outcome::Answered { .. } if order.is_some() => return Err(Refusal::NotDelivered),
+            Outcome::Answered { .. } if order.is_some() || prepares => return Err(Refusal::NotDelivered),
             Outcome::Answered { answer, .. } if answer.len() > ANSWER_LIMIT => {
                 return Err(Refusal::AnswerTooLong);
             }
@@ -917,12 +1053,16 @@ impl Factory {
             }
             Outcome::Unfit { .. } => unreachable!("上面已经处理了"),
             Outcome::Delivered(delivery) => {
-                let Some(order) = order else { return Err(Refusal::NothingToDeliver) };
+                if order.is_none() && !prepares {
+                    return Err(Refusal::NothingToDeliver);
+                }
                 if delivery.verdict == Verdict::Passed && !missing.is_empty() {
                     return Err(Refusal::MissingFiles(missing));
                 }
                 check(&delivery)?;
-                self.orders.check(order, id, &delivery)?;
+                if let Some(order) = order {
+                    self.orders.check(order, id, &delivery)?;
+                }
                 (RunState::Delivered { at_ms: now_ms, by: delivery.session.clone() }, None, Some(delivery))
             }
         };
@@ -931,7 +1071,13 @@ impl Factory {
         run.state = state;
         run.session = session.or_else(|| run.session.take().filter(|_| !lost));
         self.touched.insert(id.clone());
-        let (Some(order), Some(delivery)) = (order, delivery) else { return Ok(done()) };
+        let Some(delivery) = delivery else { return Ok(done()) };
+        let Some(order) = order else {
+            if prepares {
+                self.prepared(id, machine, delivery, now_ms);
+            }
+            return Ok(done());
+        };
         if lost {
             self.orders.lost_session(order);
         }
@@ -985,7 +1131,7 @@ fn work(run: &Run) -> Work {
         text: run.text.clone(),
         sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
-        delivers: run.order.is_some(),
+        delivers: run.order.is_some() || run.prepares,
         team: run.team,
         model: run.model.clone(),
         order: run.order,

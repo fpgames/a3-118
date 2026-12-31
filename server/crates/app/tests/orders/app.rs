@@ -147,3 +147,45 @@ async fn only_projects_the_app_is_installed_on_can_be_added() {
     let number = server.place("one").await;
     server.ready(number).await;
 }
+
+#[tokio::test]
+async fn the_owner_picks_from_the_projects_they_run_and_the_app_reaches() {
+    let (github, database) = (workshop().await, Database::new().await);
+    github.tool().put_pipelines(PIPELINES, &["do", "review"]);
+    for person in ["boss", "helper"] {
+        github.allow(person, "admin");
+    }
+    github.tool().allow("boss", "admin");
+    github.tool().allow("helper", "write");
+    github.use_app();
+    let opening =
+        Opening { database: Some(&database), app_key: &KEY, owner: "boss,helper", ..Opening::new(&github) };
+    let server = opening.open().await;
+    let (_, boss) = server.enter(&github, "boss").await;
+    let (_, helper) = server.enter(&github, "helper").await;
+    let choices =
+        async |cookie: &str| server.as_someone(cookie, Method::GET, "/v1/choices", Value::Null).await;
+    let seen = choices(&boss).await;
+    let listed = json!([
+        { "repo": REPO, "private": true, "added": true },
+        { "repo": TOOL, "private": true, "added": false },
+    ]);
+    assert_eq!(seen.get("projects"), Some(&listed));
+    assert_eq!(text(&seen, "more_url"), "https://github.com/apps/a3-118/installations/new");
+    assert_eq!(choices(&helper).await.pointer("/projects/1"), None, "不是管理员的项目不列");
+
+    let preview = server.as_someone(&boss, Method::GET, &format!("/v1/choices/{TOOL}"), Value::Null).await;
+    assert_eq!(preview.get("ready_made"), Some(&json!(true)));
+    assert_eq!(preview.get("pipelines").and_then(Value::as_array).unwrap().len(), 4);
+    github.tool().put_file(".a3-118/config.json", "{ 写错了");
+    let broken = server.as_someone(&boss, Method::GET, &format!("/v1/choices/{TOOL}"), Value::Null).await;
+    assert!(text(&broken, "problem").contains("JSON"), "{broken}");
+
+    let me = async |cookie: &str| server.as_someone(cookie, Method::GET, "/v1/me", Value::Null).await;
+    assert_eq!(me(&boss).await.get("known"), Some(&json!(true)));
+    github.passes_last(0);
+    let (_, boss) = server.enter(&github, "boss").await;
+    github.leave("boss");
+    assert_eq!(text(&choices(&boss).await, "problem"), "退出再登录一次，才看得到你能加的项目");
+    assert_eq!(me(&boss).await.get("known"), Some(&json!(false)));
+}

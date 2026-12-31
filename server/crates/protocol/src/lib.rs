@@ -650,6 +650,7 @@ pub struct Me {
     pub login: String,
     pub admin: bool,
     pub owner: bool,
+    pub known: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -675,8 +676,28 @@ pub struct Doing {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FitView {
+    pub state: FitKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FitKind {
+    Checking,
+    Fit,
+    Lacking,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Lent {
     pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<FitView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -699,14 +720,46 @@ pub struct MachineView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiting {
+    pub order: u64,
+    pub title: String,
+    pub step: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectView {
     pub repo: String,
     pub repo_url: String,
     pub admin: bool,
     pub working: usize,
     pub asking: usize,
+    pub waiting: Vec<Waiting>,
     pub machines: Vec<String>,
     pub pipelines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Choice {
+    pub repo: String,
+    pub private: bool,
+    pub added: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Choices {
+    pub projects: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Preview {
+    pub pipelines: Vec<PipelineView>,
+    pub ready_made: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
 }
@@ -881,6 +934,8 @@ pub struct Protocol {
     pub me: Me,
     pub project_view: ProjectView,
     pub add_project: AddProject,
+    pub choices: Choices,
+    pub preview: Preview,
     pub give_machines: GiveMachines,
     pub project_state: ProjectState,
     pub look: Look,

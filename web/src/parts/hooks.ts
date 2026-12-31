@@ -31,8 +31,8 @@ export function usePhone(): boolean {
   return phone;
 }
 
-export function go(path: string): void {
-  if (path !== location.pathname) history.pushState(null, "", path);
+export function go(path: string, instead = false): void {
+  if (path !== location.pathname) history[instead ? "replaceState" : "pushState"](null, "", path);
   dispatchEvent(new Event(MOVED));
 }
 

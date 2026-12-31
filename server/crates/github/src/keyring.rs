@@ -14,7 +14,10 @@ use base64::{
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::{sync::Mutex, time::Instant};
+use tokio::{
+    sync::{Mutex, OnceCell},
+    time::Instant,
+};
 
 use crate::{ConfigError, GitHubError, api::Api};
 
@@ -35,11 +38,17 @@ struct App {
     pair: KeyPair,
     base: String,
     known: Mutex<BTreeMap<RepoId, (String, Instant)>>,
+    page: OnceCell<String>,
 }
 
 #[derive(Deserialize)]
 struct Installation {
     id: u64,
+}
+
+#[derive(Deserialize)]
+struct About {
+    html_url: String,
 }
 
 #[derive(Deserialize)]
@@ -60,12 +69,21 @@ impl Keyring {
 
     pub fn app(id: String, key: &str, base: String) -> Result<Self, ConfigError> {
         let pair = read(key).ok_or(ConfigError::AppKey)?;
-        let app = App { id, pair, base, known: Mutex::default() };
+        let app = App { id, pair, base, known: Mutex::default(), page: OnceCell::new() };
         Ok(Self(Arc::new(Source::App(Box::new(app)))))
     }
 
     pub fn is_app(&self) -> bool {
         matches!(*self.0, Source::App(_))
+    }
+
+    pub async fn page(&self) -> Result<Option<String>, GitHubError> {
+        let Source::App(app) = &*self.0 else { return Ok(None) };
+        let look = async || {
+            let about: Option<About> = Api::person(app.base.clone(), app.badge()?)?.get("/app").await?;
+            Ok::<_, GitHubError>(about.ok_or(GitHubError::Unauthorized)?.html_url)
+        };
+        Ok(Some(format!("{}/installations/new", app.page.get_or_try_init(look).await?)))
     }
 
     pub async fn token(&self, repo: &RepoId) -> Result<String, GitHubError> {

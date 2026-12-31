@@ -1170,6 +1170,151 @@ nav.pages a[aria-current] {
 .machine h2 {
   font: 700 20px/28px var(--text);
 }
+.machine .whole {
+  display: block;
+}
+.machine .whole:hover h2 {
+  color: var(--primary);
+}
+.prepared {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 14px 20px 18px;
+  list-style: none;
+}
+.prepared li {
+  position: relative;
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+.prepared li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: var(--success);
+}
+.prepared .going::before {
+  background: var(--primary);
+}
+.prepared .bad::before {
+  background: var(--warning);
+}
+.prepared .later::before {
+  background: var(--disabled);
+}
+.prepared small {
+  display: block;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--soft);
+}
+.only {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 20px 12px;
+  border-top: 1px solid var(--glass-edge);
+  font-size: 15px;
+}
+.only span {
+  color: var(--spark);
+}
+.lent {
+  display: block;
+}
+.lent:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lent i {
+  margin-left: 8px;
+  font-size: 14px;
+  font-style: normal;
+  color: var(--warning);
+}
+.ticks {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.ticks h3 {
+  font: 700 14px/22px var(--text);
+  color: var(--spark);
+}
+.tick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 9px 13px;
+  background: var(--glass-row);
+  border: 1px solid var(--glass-shine);
+  text-align: left;
+}
+.tick b {
+  overflow-wrap: anywhere;
+}
+.tick small,
+.told small {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--soft);
+}
+.tick i {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+  font: 700 14px/20px var(--text);
+  color: var(--primary);
+}
+.tick.on {
+  background: var(--glass-hot);
+  border-color: var(--secondary-edge);
+}
+.tick:hover:not(:disabled) {
+  border-color: var(--secondary-edge);
+}
+.offers {
+  max-height: 46vh;
+  margin: 12px 0;
+  overflow-y: auto;
+}
+.gap {
+  flex: 1;
+}
+.switch .picked {
+  height: 24px;
+  padding: 0;
+  gap: 6px;
+  background: none;
+  border: 0;
+}
+.switch .picked b {
+  flex: 0 1 auto;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--spark);
+}
+.switch .picked:hover b {
+  color: var(--white);
+}
+.switch .down {
+  width: 13px;
+  height: 13px;
+}
+.switch .picker {
+  position: static;
+}
+.switch .options {
+  z-index: 20;
+  top: 78px;
+  width: 360px;
+}
 .machine.knock {
   border-color: var(--primary);
 }

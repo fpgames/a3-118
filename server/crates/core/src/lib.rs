@@ -12,7 +12,7 @@ pub use factory::{
     Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Run, RunState, StepKey, Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
-pub use machine::{Engine, Fast, Machine, Model, Project, Tuning, Wait};
+pub use machine::{Engine, Fast, Fit, FitState, Machine, Model, Project, Tuning, Wait};
 pub use name::{
     CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RepoId, RunId, SessionId, StepId,
 };
