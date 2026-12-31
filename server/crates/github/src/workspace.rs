@@ -328,6 +328,10 @@ impl Workspace {
                 self.cancel(*order, *pull).await?;
                 Event::Cancelled { order: *order }
             }
+            Write::Merge { order, pull, commit, by } => {
+                self.merge(*order, *pull, commit.as_deref(), by).await?;
+                Event::Merged { order: *order }
+            }
         })
     }
 

@@ -59,6 +59,7 @@ fn order(stage: Stage) -> Order {
         questions: 0,
         answers: vec![],
         placed_at_ms: 1,
+        merging: None,
     }
 }
 

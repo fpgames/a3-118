@@ -28,6 +28,7 @@ pub enum NewsKind {
     Commanded { by: Person, command: CommandKind, step: Option<StepId>, note: String },
     Review { status: String },
     Finished,
+    Unmerged { reason: String },
     Merged,
     Cancelled,
 }

@@ -13,15 +13,16 @@ fn pointer(letter: &str) -> String {
     format!("version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 6\n", oid(letter))
 }
 
-struct Job<'a> {
+pub(crate) struct Job<'a> {
     server: &'a Server,
-    desk: Desk,
+    pub(crate) desk: Desk,
     path: String,
     run: String,
+    number: u64,
 }
 
 impl<'a> Job<'a> {
-    async fn start(server: &'a Server, github: &GitHub, cookie: Option<&str>) -> Self {
+    pub(crate) async fn start(server: &'a Server, github: &GitHub, cookie: Option<&str>) -> Self {
         let desk = Desk::new(github);
         let path = control::code_path(server).await;
         let number = match cookie {
@@ -36,10 +37,20 @@ impl<'a> Job<'a> {
         server.call_as(&machine, "", Method::POST, &format!("/v1/runs/{run}/session"), told).await;
         desk.clone(format!("{}{path}", server.url), format!("a3-118/{number}")).await;
         desk.commit(".gitattributes", PATTERNS);
-        Self { server, desk, path, run }
+        Self { server, desk, path, run, number }
     }
 
-    async fn hand_in(&self) -> (StatusCode, Value) {
+    pub(crate) async fn finish(&self) -> u64 {
+        let pull = format!("## 做了什么\n\n一盏灯\n\nCloses #{}", self.number);
+        let passed = json!({ "kind": "delivered", "session": "s-main", "verdict": "passed", "note": "好了", "pull": pull });
+        let machine = format!("Bearer {}", machine_token());
+        let path = format!("/v1/runs/{}/result", self.run);
+        let (status, reply) = self.server.call_as(&machine, "", Method::POST, &path, passed).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        self.number
+    }
+
+    pub(crate) async fn hand_in(&self) -> (StatusCode, Value) {
         self.server.hand_code(&machine_token(), &self.run, "s-main", &self.desk.bundle()).await
     }
 
@@ -142,7 +153,7 @@ async fn a_store_of_their_own_must_be_trusted_first() {
         let server = opening.open().await;
         let _machine = server.acting(|_| Vec::new());
         let path = control::code_path(&server).await;
-        let job = Job { server: &server, desk: Desk::new(&github), path, run: String::new() };
+        let job = Job { server: &server, desk: Desk::new(&github), path, run: String::new(), number: 0 };
         let (status, reply) = job.ask("", "download", &oid("a")).await;
         if trusted {
             assert_eq!(status, StatusCode::OK, "{reply}");

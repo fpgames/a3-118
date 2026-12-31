@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Action, Answer, Asked, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held,
-    MachineId, MainSession, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person, Pipeline,
-    PipelineId, Placing, Prompt, Pull, PullState, Question, Receipt, Refusal, RunId, Spec, Stage, Step,
-    StepId, StepKind, Verdict, Write, order::brief, order::closes,
+    MachineId, MainSession, Merging, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person,
+    Pipeline, PipelineId, Placing, Prompt, Pull, PullState, Question, Receipt, Refusal, RunId, Spec, Stage,
+    Step, StepId, StepKind, Verdict, Write, order::brief, order::closes,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -111,6 +111,7 @@ impl Orders {
             questions: 0,
             answers: Vec::new(),
             placed_at_ms: now_ms,
+            merging: None,
         };
         self.known.insert(id, order);
         self.follow(id)
@@ -430,6 +431,16 @@ impl Orders {
         Ok(self.follow(id))
     }
 
+    pub fn merged(&mut self, id: OrderId, now_ms: u64) -> Result<Change, Refusal> {
+        let order = self.find(id)?;
+        if order.stage != Stage::Ready {
+            return Ok(ignored());
+        }
+        order.stage = Stage::Merged;
+        self.tell(id, now_ms, NewsKind::Merged);
+        Ok(self.follow(id))
+    }
+
     pub fn cancelled(&mut self, id: OrderId, now_ms: u64) -> Result<Change, Refusal> {
         let order = self.find(id)?;
         if matches!(order.stage, Stage::Cancelled | Stage::Merged) {
@@ -452,6 +463,7 @@ impl Orders {
             Write::Answer { .. } => return Ok(ignored()),
             Write::Ready { order, .. } => (*order, Stage::Finishing),
             Write::Cancel { order, .. } => (*order, Stage::Cancelling),
+            Write::Merge { order, .. } => return self.unmerged(*order, reason, now_ms),
         };
         let order = self.find(id)?;
         if order.stage != stuck {
@@ -459,6 +471,17 @@ impl Orders {
         }
         order.stage = Stage::Stopped { resume: Box::new(stuck), reason: reason.clone() };
         self.tell(id, now_ms, NewsKind::Stopped { reason });
+        Ok(self.follow(id))
+    }
+
+    fn unmerged(&mut self, id: OrderId, reason: String, now_ms: u64) -> Result<Change, Refusal> {
+        let order = self.find(id)?;
+        if !order.is_merging() {
+            return Ok(ignored());
+        }
+        let Some(merging) = &mut order.merging else { return Ok(ignored()) };
+        merging.problem = Some(reason.clone());
+        self.tell(id, now_ms, NewsKind::Unmerged { reason });
         Ok(self.follow(id))
     }
 
@@ -526,6 +549,7 @@ impl Orders {
                 code: None,
             }
         };
+        order.merging = None;
         let attempt = match command {
             Command::Approve { .. } => Some(human(order, Verdict::Passed, None)),
             Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to))),
@@ -548,6 +572,10 @@ impl Orders {
             Command::Cancel => {
                 order.stage = Stage::Cancelling;
                 order.paused = false;
+                None
+            }
+            Command::Merge => {
+                order.merging = Some(Merging { by: by.clone(), problem: None });
                 None
             }
         };
@@ -667,6 +695,11 @@ fn pending(order: &Order) -> Option<Action> {
         }
         (Stage::Finishing, Some(pull)) => Some(Action::Write(Write::Ready { order: id, pull })),
         (Stage::Cancelling, pull) => Some(Action::Write(Write::Cancel { order: id, pull })),
+        (Stage::Ready, Some(pull)) if order.is_merging() => {
+            let by = order.merging.as_ref()?.by.clone();
+            let commit = order.handed_in().map(ToOwned::to_owned);
+            Some(Action::Write(Write::Merge { order: id, pull, commit, by }))
+        }
         _ => None,
     }
 }
@@ -781,6 +814,7 @@ fn rebuild(found: Found) -> Order {
         questions: answers.iter().map(|answer| answer.number).max().unwrap_or_default(),
         answers,
         placed_at_ms: at_ms,
+        merging: None,
     }
 }
 

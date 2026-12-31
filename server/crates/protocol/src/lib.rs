@@ -493,6 +493,7 @@ pub enum Command {
     Pause,
     Resume,
     Cancel,
+    Merge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -505,6 +506,7 @@ pub enum CommandKind {
     Pause,
     Resume,
     Cancel,
+    Merge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -666,6 +668,15 @@ pub struct OrderView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<AnswerView>,
     pub placed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merging: Option<MergingView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MergingView {
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -736,6 +747,9 @@ pub enum NewsView {
         status: String,
     },
     Finished,
+    Unmerged {
+        reason: String,
+    },
     Merged,
     Cancelled,
 }

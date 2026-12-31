@@ -904,6 +904,7 @@ async fn entries(
 }
 
 async fn command(
+    visitor: Visitor,
     member: Member,
     State(gate): State<Gate>,
     Path(number): Path<u64>,
@@ -911,6 +912,9 @@ async fn command(
 ) -> Result<Json<wire::OrderView>, Problem> {
     let Json(wire::CommandOrder { key, command }) = body?;
     let (order, key, by) = (OrderId(number), CommandKey::parse(&key)?, member.person);
+    if matches!(command, wire::Command::Merge) && !gate.is_owner(&visitor).await? {
+        return Err(Problem::OwnerOnly);
+    }
     let command = convert::command(command)?;
     let order = gate.at(member.repo, |reply| Local::Command { order, key, by, command, reply }).await??;
     Ok(Json(convert::order(order)))

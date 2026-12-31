@@ -194,6 +194,7 @@ pub(crate) fn command(command: wire::Command) -> Result<Command, NameError> {
         wire::Command::Pause => Command::Pause,
         wire::Command::Resume => Command::Resume,
         wire::Command::Cancel => Command::Cancel,
+        wire::Command::Merge => Command::Merge,
     })
 }
 
@@ -206,6 +207,7 @@ fn command_kind(kind: CommandKind) -> wire::CommandKind {
         CommandKind::Pause => wire::CommandKind::Pause,
         CommandKind::Resume => wire::CommandKind::Resume,
         CommandKind::Cancel => wire::CommandKind::Cancel,
+        CommandKind::Merge => wire::CommandKind::Merge,
     }
 }
 
@@ -294,6 +296,9 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
         attempts: order.attempts.into_iter().map(attempt).collect(),
         answers: order.answers.into_iter().map(answer).collect(),
         placed_at_ms: order.placed_at_ms,
+        merging: order
+            .merging
+            .map(|merging| wire::MergingView { by: merging.by.to_string(), problem: merging.problem }),
     }
 }
 
@@ -422,6 +427,7 @@ pub(crate) fn event(Entry { seq, news, .. }: Entry) -> wire::EventView {
         }
         NewsKind::Review { status } => wire::NewsView::Review { status },
         NewsKind::Finished => wire::NewsView::Finished,
+        NewsKind::Unmerged { reason } => wire::NewsView::Unmerged { reason },
         NewsKind::Merged => wire::NewsView::Merged,
         NewsKind::Cancelled => wire::NewsView::Cancelled,
     };
