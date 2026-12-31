@@ -8,6 +8,7 @@
 | `public/` | 公开检查 | 密钥、本机路径、真实的 IP 地址、内网域名 |
 | `comments/` | 注释检查 | 代码里的注释 |
 | `release/` | `run.ts` 查插件的版本号，`publish.ts` 发布新版 | 改了插件却没改版本号，装过的人收不到 |
+| `update/` | 决定主机能否切换 Server 和网页，失败时退回 | 版本不兼容、备份失败、主线变化、原本在线的机器没连回来 |
 | `types/` | 从 Server 生成 TypeScript 类型 | 两边对不上 |
 | `db/` | 用 Docker 起一个测试用的 Postgres，更新 `server/.sqlx` | 写错的 SQL |
 
