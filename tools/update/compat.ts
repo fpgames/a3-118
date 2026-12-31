@@ -2,9 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { manifestIn } from "../release/git.ts";
-import { revision } from "./rollout.ts";
+import { revision, field, meets, version } from "./rollout.ts";
 import { parse, run } from "./commands.ts";
-import { field } from "./rollout.ts";
 
 function baseline(): string | undefined {
   const path = process.env["GITHUB_EVENT_PATH"];
@@ -53,7 +52,7 @@ function compare(room: string, base: string) {
   const work = room.replaceAll("\\", "/");
   const archive = join(room, "source.tar");
   const sources: readonly [string, string, string[]][] = [
-    ["before", base, ["plugin", "server"]],
+    ["before", base, ["plugin", "server", "deploy"]],
     ["after", "HEAD", ["plugin"]],
   ];
   for (const [name, commit, paths] of sources) {
@@ -63,6 +62,15 @@ function compare(room: string, base: string) {
     run("tar", ["-xf", archive, "-C", dir]);
   }
   const old = join(room, "before");
+  const policy = parse(readFileSync("deploy/compatibility.json", "utf8"));
+  const minimum = field(policy, "minimumPlugin");
+  const before = manifestIn(readFileSync(join(old, "plugin", "ghost.json"), "utf8")).version;
+  const after = manifestIn(readFileSync("plugin/ghost.json", "utf8")).version;
+  if (
+    !version(after) ||
+    (minimum !== null && (!version(minimum) || !meets(before, minimum) || !meets(after, minimum)))
+  )
+    throw new Error("先发布兼容新旧 Server 的过渡插件，再提高最低版本");
   const previous = join(target, "compat");
   check("cargo", [
     "build",

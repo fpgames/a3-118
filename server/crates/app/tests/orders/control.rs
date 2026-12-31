@@ -90,6 +90,42 @@ fn hold() -> impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static {
     |_| Vec::new()
 }
 
+#[tokio::test]
+async fn only_admin_announces_an_upgrade_to_connected_and_reconnecting_machines() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let path = "/v1/admin/plugin-update";
+    let machine = format!("Bearer {}", machine_token());
+    assert_eq!(
+        server.call_as(&machine, "", Method::PUT, path, json!("0.16.0")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(server.call(Method::PUT, path, json!("1.0.0-x")).await.0, StatusCode::BAD_REQUEST);
+    for first in [true, false] {
+        let mut connection = browser()
+            .get(format!("{}/v1/work?version=0.15.0", server.url))
+            .bearer_auth(machine_token())
+            .send()
+            .await
+            .unwrap();
+        let mut received = String::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !received.contains("hello") {
+                received.push_str(&String::from_utf8_lossy(&connection.chunk().await.unwrap().unwrap()));
+            }
+            if first {
+                assert!(server.client().announce_plugin("0.16.0").await.unwrap());
+            }
+            while !received.contains("0.16.0") {
+                received.push_str(&String::from_utf8_lossy(&connection.chunk().await.unwrap().unwrap()));
+            }
+        })
+        .await
+        .unwrap();
+        assert!(received.contains("plugin_update") && received.contains("\"required\":false"));
+    }
+}
+
 fn two_steps(id: &str, name: &str) -> Value {
     json!({ "id": id, "name": name, "when": "", "max_back": 3, "steps": [
         { "id": "write", "name": "写", "human": false, "team": false, "skill": "write" },

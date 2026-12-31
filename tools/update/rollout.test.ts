@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { readState, release, update, type Host, type Release, type State } from "./rollout.ts";
+import {
+  checkMachines,
+  readState,
+  release,
+  update,
+  WaitingForPlugins,
+  type Host,
+  type Release,
+  type State,
+} from "./rollout.ts";
 
 const original = release({
   revision: "a".repeat(40),
@@ -8,6 +17,7 @@ const original = release({
   storage: 1,
   protocol: 1,
   plugin: "0.13.0",
+  minimumPlugin: null,
 });
 const next = release({
   ...original,
@@ -18,6 +28,12 @@ const next = release({
 const initial: State = { kind: "ready", current: original };
 
 class Trial implements Host {
+  published() {
+    this.steps.push("published");
+  }
+  plugins(): unknown {
+    return [];
+  }
   current: Release = original;
   saved: State = initial;
   head = next.revision;
@@ -50,6 +66,64 @@ class Trial implements Host {
     this.saved = readState(JSON.parse(JSON.stringify(state)));
   }
 }
+
+const modern = { ...next, minimumPlugin: "0.14.0" };
+const ok = { machine: "one", online: true, version: "0.14.0", needed: true };
+test("最低版本必须明确，按数字比较，不把缺失、预发布和离线当通过", () => {
+  for (const minimumPlugin of [undefined, "1.0.0", "0.14", "0.14.0-beta", "0.014.0", 0])
+    expect(() => release({ ...next, minimumPlugin })).toThrow();
+  for (const version of ["0.9.99", "0.14.0-beta", "bad", "0.014.0", undefined, null, "4294967296.0.0"])
+    expect(() => {
+      checkMachines([{ ...ok, version }], "0.14.0");
+    }).toThrow(WaitingForPlugins);
+  expect(() => {
+    checkMachines([{ ...ok, online: false }], "0.14.0");
+  }).toThrow(WaitingForPlugins);
+  expect(() => {
+    checkMachines([ok, ok], "0.14.0");
+  }).toThrow();
+  expect(() => {
+    checkMachines([{}], "0.14.0");
+  }).toThrow();
+  checkMachines(
+    [
+      ok,
+      { ...ok, machine: "two", version: "0.100.0" },
+      { ...ok, machine: "three", needed: false, online: false },
+    ],
+    "0.14.0",
+  );
+});
+
+test("安装包未发布、清单读取失败或机器版本过低，都不备份或切换", () => {
+  const host = new Trial();
+  host.published = () => {
+    throw new Error("未发布");
+  };
+  expect(() => update(host, initial, modern)).toThrow("未发布");
+  host.published = () => {
+    host.steps.push("published");
+  };
+  host.plugins = () => {
+    throw new Error("未取到");
+  };
+  expect(() => update(host, initial, modern)).toThrow("未取到");
+  host.plugins = () => [{ ...ok, version: "0.13.0" }];
+  expect(() => update(host, initial, modern)).toThrow(WaitingForPlugins);
+  expect(host.steps).toEqual(["published", "published"]);
+});
+
+test("备份后复核，重连后再核对。切换后版本不符就退回，满足要求才上线", () => {
+  for (const changed of [2, 3, 4]) {
+    const host = new Trial();
+    let times = 0;
+    host.plugins = () => [++times === changed ? { ...ok, version: null } : ok];
+    if (changed === 2) expect(() => update(host, initial, modern)).toThrow(WaitingForPlugins);
+    else expect(update(host, initial, modern)).toContain(changed === 3 ? "已退回" : "已上线");
+    expect(host.current).toBe(changed === 4 ? modern : original);
+    expect(host.steps.includes("start 0.14.0")).toBe(changed !== 2);
+  }
+});
 
 test("先留备份和切换记录，成功后同一版本不再动", () => {
   const host = new Trial();

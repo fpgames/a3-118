@@ -5,6 +5,57 @@ export interface Release {
   readonly protocol: number;
   readonly storage: number;
   readonly plugin: string;
+  readonly minimumPlugin: string | null;
+}
+
+export function version(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}$/u.test(value) &&
+    value.split(".").every((part) => Number(part) <= 4294967295)
+  );
+}
+
+export function meets(actual: unknown, minimum: string): boolean {
+  if (!version(actual) || !version(minimum)) return false;
+  const wanted = minimum.split(".").map(Number);
+  for (const [i, part] of actual.split(".").entries()) {
+    const delta = Number(part) - Number(wanted[i]);
+    if (delta !== 0) return delta > 0;
+  }
+  return true;
+}
+
+export class WaitingForPlugins extends Error {
+  readonly machines: readonly string[];
+  readonly minimum: string;
+  constructor(minimum: string, machines: readonly string[]) {
+    super(`等待接单机器连上并更新到插件 ${minimum} 或更新版本，共 ${machines.length} 台`);
+    this.minimum = minimum;
+    this.machines = machines;
+  }
+}
+
+export function checkMachines(data: unknown, minimum: string) {
+  if (!Array.isArray(data) || !version(minimum)) throw new Error("缺少机器版本清单");
+  const names = new Set<string>();
+  const waiting: string[] = [];
+  for (const row of data) {
+    const name = field(row, "machine");
+    const online = field(row, "online");
+    const needed = field(row, "needed");
+    if (
+      typeof name !== "string" ||
+      !/^[a-z0-9-]{1,32}$/u.test(name) ||
+      names.has(name) ||
+      typeof online !== "boolean" ||
+      typeof needed !== "boolean"
+    )
+      throw new Error("机器清单不完整");
+    names.add(name);
+    if (needed && (!online || !meets(field(row, "version"), minimum))) waiting.push(name);
+  }
+  if (waiting.length) throw new WaitingForPlugins(minimum, waiting.sort());
 }
 
 export function field(value: unknown, key: string): unknown {
@@ -22,7 +73,10 @@ export function release(value: unknown): Release {
   const protocol = field(value, "protocol");
   const storage = field(value, "storage");
   if (typeof digest !== "string" || !/^sha256:[a-f0-9]{64}$/u.test(digest)) throw new Error("镜像摘要不对");
-  if (typeof plugin !== "string" || !/^\d+\.\d+\.\d+$/u.test(plugin)) throw new Error("插件版本不对");
+  if (!version(plugin)) throw new Error("插件版本不对");
+  const minimumPlugin = field(value, "minimumPlugin");
+  if (minimumPlugin !== null && (!version(minimumPlugin) || !meets(plugin, minimumPlugin)))
+    throw new Error("最低插件版本缺失、错误或超过随附版本");
   if (typeof protocol !== "number" || !Number.isSafeInteger(protocol) || protocol < 1)
     throw new Error("通讯版本不对");
   if (typeof storage !== "number" || !Number.isSafeInteger(storage) || storage < 1)
@@ -31,6 +85,7 @@ export function release(value: unknown): Release {
     revision: revision(field(value, "revision")),
     digest,
     plugin,
+    minimumPlugin,
     protocol,
     storage,
     migrations: revision(field(value, "migrations")),
@@ -71,6 +126,8 @@ export function readState(value: unknown): State {
 }
 
 export interface Host {
+  plugins(minimum: string): unknown;
+  published(plugin: string): void;
   live(): string | undefined;
   healthy(online: readonly string[]): readonly string[];
   prepare(target: Release): void;
@@ -104,10 +161,16 @@ export function update(host: Host, state: State, target?: Release): string {
   }
   if (from.protocol !== to.protocol || from.storage !== to.storage || from.migrations !== to.migrations)
     throw new Error("通讯、存储或数据库结构变化，需人工升级");
+  const verify = () => {
+    if (to.minimumPlugin !== null) checkMachines(host.plugins(to.minimumPlugin), to.minimumPlugin);
+  };
+  if (target && to.minimumPlugin !== null) host.published(to.plugin);
+  verify();
   host.prepare(to);
   host.prepare(from);
   host.backup();
   const online = host.healthy([]);
+  verify();
   if (host.live() !== from.digest || (target && host.latest() !== to.revision))
     throw new Error("备份期间版本已变，取消切换");
   const action: Switching = { kind: "switching", from, to, online };
@@ -116,6 +179,7 @@ export function update(host: Host, state: State, target?: Release): string {
     host.start(to);
     if (host.live() !== to.digest) throw new Error("镜像不符");
     host.healthy(online);
+    verify();
   } catch {
     return restore(host, action);
   }

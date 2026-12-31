@@ -22,8 +22,18 @@ export type LinkState =
   | { readonly kind: "unset" }
   | { readonly kind: "connecting"; readonly server: string }
   | { readonly kind: "knocking"; readonly server: string; readonly number: string }
-  | { readonly kind: "online"; readonly server: string; readonly machine: string }
-  | { readonly kind: "offline"; readonly server: string; readonly reason: string };
+  | {
+      readonly kind: "online";
+      readonly server: string;
+      readonly machine: string;
+      readonly minimum?: string | undefined;
+    }
+  | {
+      readonly kind: "offline";
+      readonly server: string;
+      readonly reason: string;
+      readonly minimum?: string | undefined;
+    };
 
 export type Delivery =
   { readonly kind: "taken" | "later" } | { readonly kind: "refused" | "incomplete"; readonly reason: string };

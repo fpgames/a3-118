@@ -5,6 +5,7 @@ pub const PROTOCOL: u32 = 3;
 
 pub mod event {
     pub const HELLO: &str = "hello";
+    pub const PLUGIN_UPDATE: &str = "plugin_update";
     pub const WORK: &str = "work";
     pub const DROPPED: &str = "dropped";
     pub const REPLY: &str = "reply";
@@ -13,6 +14,12 @@ pub mod event {
     pub const LOOK: &str = "look";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PluginUpdate {
+    pub minimum: String,
+    pub required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1048,6 +1055,7 @@ pub struct Failure {
 
 #[derive(JsonSchema)]
 pub struct Protocol {
+    pub plugin_update: PluginUpdate,
     pub hello: Hello,
     pub dropped: Dropped,
     pub work: Work,

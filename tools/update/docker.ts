@@ -2,6 +2,7 @@ import { closeSync, fsyncSync, openSync, renameSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { parse, run, type Options } from "./commands.ts";
 import { field, type Host, type Release } from "./rollout.ts";
+import { published } from "./github.ts";
 
 const image = "ghcr.io/fpgames/a3-118-server@";
 const pg = "postgres:17-alpine";
@@ -133,6 +134,9 @@ function prepare(target: Release) {
 export function host(dir: string, save: Host["save"], latest: Host["latest"]): Host {
   return {
     live,
+    published,
+    plugins: (minimum) =>
+      parse(docker(["exec", container(), "a3-118", "machines", "--prepare-plugin", minimum])),
     healthy,
     prepare,
     backup: () => {

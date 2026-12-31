@@ -71,6 +71,20 @@ beforeEach(() => {
 
 const last = (): LinkState | undefined => states.at(-1);
 
+test("预告不打断接单，过期后消失，强制升级时给出版本并停止接单", async () => {
+  const event = (minimum: string, required = false) =>
+    `event: plugin_update\ndata: ${JSON.stringify({ minimum, required })}\n\n`;
+  coming.push(HELLO + event("0.16.0") + WORK, event("坏版本"), event(""), event("0.16.0", true) + WORK);
+  expect((await link.next(0)).works).toEqual([GIVEN]);
+  expect(last()).toMatchObject({ kind: "online", minimum: "0.16.0" });
+  await link.next(0);
+  expect(last()).toMatchObject({ kind: "online", minimum: "0.16.0" });
+  await link.next(0);
+  expect(last()).toEqual({ kind: "online", server: SERVER, machine: "mac" });
+  expect((await link.next(0)).works).toEqual([]);
+  expect(last()).toMatchObject({ kind: "offline", minimum: "0.16.0" });
+});
+
 test("连上，报到，收活；一条消息分几次到也不会丢", async () => {
   coming.push(HELLO.slice(0, 20), HELLO.slice(20) + WORK.slice(0, 30), `${WORK.slice(30)}:\n\n`);
   expect((await link.next(0)).works).toEqual([]);

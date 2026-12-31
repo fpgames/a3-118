@@ -98,6 +98,8 @@ enum Command {
     Machines {
         #[command(flatten)]
         server: Server,
+        #[arg(long, help = "预告升级所需的最低插件版本，输出核对清单")]
+        prepare_plugin: Option<String>,
     },
 }
 
@@ -420,13 +422,32 @@ async fn start(command: Command) -> Result<(), Failure> {
             }
             Ok(())
         }
-        Command::Machines { server } => {
-            for view in server.connect()?.machines().await? {
-                writeln!(stdout(), "{}\t{}", view.machine, if view.online { "在线" } else { "不在线" })?;
-            }
-            Ok(())
-        }
+        Command::Machines { server, prepare_plugin } => machines(&server.connect()?, prepare_plugin).await,
     }
+}
+
+async fn machines(client: &Client, prepare_plugin: Option<String>) -> Result<(), Failure> {
+    if let Some(minimum) = prepare_plugin {
+        if !client.announce_plugin(&minimum).await? {
+            return Err("未能预告插件版本".into());
+        }
+        let views = client.machines().await?;
+        let rows: Vec<_> = views
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "machine": v.machine, "version": v.version, "online": v.online,
+                    "needed": v.online || v.tuning.enabled || !v.doing.is_empty(),
+                })
+            })
+            .collect();
+        writeln!(stdout(), "{}", serde_json::to_string(&rows)?)?;
+        return Ok(());
+    }
+    for view in client.machines().await? {
+        writeln!(stdout(), "{}\t{}", view.machine, if view.online { "在线" } else { "不在线" })?;
+    }
+    Ok(())
 }
 
 async fn handed_in(client: &Client, run: &str) -> Result<Vec<FileView>, Failure> {

@@ -6,8 +6,18 @@ const LinkState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unset") }),
   z.object({ kind: z.literal("connecting"), server: z.string() }),
   z.object({ kind: z.literal("knocking"), server: z.string(), number: z.string() }),
-  z.object({ kind: z.literal("online"), server: z.string(), machine: z.string() }),
-  z.object({ kind: z.literal("offline"), server: z.string(), reason: z.string() }),
+  z.object({
+    kind: z.literal("online"),
+    server: z.string(),
+    machine: z.string(),
+    minimum: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("offline"),
+    server: z.string(),
+    reason: z.string(),
+    minimum: z.string().optional(),
+  }),
 ]);
 
 export const Message = z.discriminatedUnion("type", [

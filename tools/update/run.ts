@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { host } from "./docker.ts";
 import { parse } from "./commands.ts";
 import { latest, resolveRelease } from "./github.ts";
-import { update, readState, revision, type State } from "./rollout.ts";
+import { update, readState, revision, WaitingForPlugins, type State } from "./rollout.ts";
+import { record } from "./notice.ts";
 
 const dir = ".a3-update";
 function operate(db: DatabaseSync): string {
@@ -45,7 +46,11 @@ function operate(db: DatabaseSync): string {
     throw new Error("请使用 status、adopt、apply、rollback 或 resume");
   if (state.kind !== "ready" || action === "rollback") {
     if (state.kind === "switching") process.exitCode = 1;
-    return update(machine, state);
+    const result = update(machine, state);
+    if (state.kind === "switching") record(dir, { kind: "restored", revision: state.from.revision });
+    else if (state.kind === "ready" && state.previous)
+      record(dir, { kind: "restored", revision: state.previous.revision });
+    return result;
   }
   const head = latest();
   if (head === state.current.revision) {
@@ -54,7 +59,22 @@ function operate(db: DatabaseSync): string {
   }
   const target = resolveRelease(head);
   if (!target) return "等待主线构建完成";
-  const result = update(machine, state, target);
+  let result: string;
+  try {
+    result = update(machine, state, target);
+  } catch (error) {
+    if (error instanceof WaitingForPlugins) {
+      record(dir, { kind: "waiting", revision: head, minimum: error.minimum, machines: error.machines });
+      return error.message;
+    }
+    throw error;
+  }
+  record(
+    dir,
+    result === "新版已上线"
+      ? { kind: "online", revision: head }
+      : { kind: "restored", revision: state.current.revision },
+  );
   if (result !== "新版已上线") process.exitCode = 1;
   return result + " " + target.revision;
 }

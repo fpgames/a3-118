@@ -1,5 +1,34 @@
 import { expect, test } from "vitest";
-import { imageJob, pushed } from "./github.ts";
+import { imageJob, pushed, verifyPlugin } from "./github.ts";
+
+test("最低版本生效前必须有正式可下载的插件，拒绝草稿、预发布和错包", () => {
+  const asset = {
+    name: "a3-118-0.15.0.cindy",
+    state: "uploaded",
+    digest: "sha256:" + "1".repeat(64),
+    size: 1024,
+  };
+  const info = {
+    tag_name: "v0.15.0",
+    draft: false,
+    prerelease: false,
+    published_at: "2026-06-01T00:00:00Z",
+    assets: [asset],
+  };
+  verifyPlugin("0.15.0", info);
+  for (const change of [
+    { draft: true },
+    { prerelease: true },
+    { tag_name: "v0.14.0" },
+    { assets: [] },
+    { assets: [asset, asset] },
+    { assets: [{ ...asset, digest: "" }] },
+    { assets: [{ ...asset, name: "other.cindy" }] },
+  ])
+    expect(() => {
+      verifyPlugin("0.15.0", { ...info, ...change });
+    }).toThrow();
+});
 
 const sha = "a".repeat(40);
 const run = {

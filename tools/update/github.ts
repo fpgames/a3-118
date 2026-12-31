@@ -1,5 +1,5 @@
 import { parse, run } from "./commands.ts";
-import { field, release, revision, type Release } from "./rollout.ts";
+import { field, release, revision, version, type Release } from "./rollout.ts";
 
 const repo = "fpgames/a3-118";
 function api(path: string): unknown {
@@ -8,6 +8,33 @@ function api(path: string): unknown {
 
 export function latest(): string {
   return revision(field(api("commits/main"), "sha"));
+}
+
+export function verifyPlugin(plugin: string, info: unknown) {
+  const assets = list(field(info, "assets")).filter(
+    (a) => field(a, "name") === "a3-118-" + plugin + ".cindy",
+  );
+  const asset = assets[0];
+  const digest = field(asset, "digest");
+  const size = field(asset, "size");
+  if (
+    !version(plugin) ||
+    field(info, "tag_name") !== "v" + plugin ||
+    field(info, "draft") !== false ||
+    field(info, "prerelease") !== false ||
+    !field(info, "published_at") ||
+    assets.length !== 1 ||
+    field(asset, "state") !== "uploaded" ||
+    typeof digest !== "string" ||
+    !/^sha256:[a-f0-9]{64}$/u.test(digest) ||
+    typeof size !== "number" ||
+    size <= 0
+  )
+    throw new Error("等待正式插件安装包发布");
+}
+
+export function published(plugin: string) {
+  verifyPlugin(plugin, api("releases/tags/v" + plugin));
 }
 
 function list(value: unknown): readonly unknown[] {
@@ -91,6 +118,7 @@ export function resolveRelease(commit: string, adopt = false): Release | undefin
     digest,
     migrations: field(migrations, "sha"),
     plugin: field(file("plugin/ghost.json", sha), "version"),
+    minimumPlugin: hasPolicy ? field(policy, "minimumPlugin") : null,
     protocol: hasPolicy ? field(policy, "protocol") : 1,
     storage: hasPolicy ? field(policy, "storage") : 1,
   });

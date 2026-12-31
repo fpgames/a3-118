@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { CHANNEL, Message } from "../channel.ts";
+import { upgradeText } from "../upgrade.ts";
+
+declare const VERSION: string;
 
 z.config({ jitless: true });
 
@@ -78,6 +81,10 @@ async function remove(): Promise<void> {
 function show(message: Message): void {
   if (message.type !== "state" || connection === undefined) return;
   const { state } = message;
+  if ("minimum" in state && state.minimum) {
+    status.textContent = upgradeText(VERSION, state.minimum, state.kind === "offline");
+    return;
+  }
   switch (state.kind) {
     case "unset":
     case "connecting":
