@@ -220,6 +220,15 @@ fn only_machines_given_to_a_project_work_for_it() {
     site.works.give(&game(), all(&[mac()]), 1).unwrap();
     assert_eq!(site.works.given_to(&win()).count(), 0);
     assert_eq!(site.works.given_to(&mac()).count(), 2);
+    site.works.give(&game(), all(&[mac(), win()]), 1).unwrap();
+    site.does(Some(&game()), Event::Prepared { machine: win(), project: Project::Ready });
+    site.orders(&game(), 3, "one");
+    site.finishes(&game(), 1);
+    assert_eq!((site.load(&mac()), site.load(&win())), (0, 1));
+    let refused = site.works.give(&game(), Given::new(), 1);
+    assert!(matches!(refused, Err(Refusal::StillWorking(..))));
+    assert_eq!(site.works.site(&game()).unwrap().given, all(&[mac(), win()]), "有一台收不回，就都不动");
+    assert_eq!(site.works.at(&game()).unwrap().machines().count(), 2);
     let nobody = MachineId::parse("no-1").unwrap();
     assert_eq!(
         site.works.give(&game(), all(std::slice::from_ref(&nobody)), 1),
