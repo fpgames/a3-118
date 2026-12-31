@@ -17,6 +17,7 @@ pub use factory::{
 pub use file::{File, FileKind, FileName, Md5, Offer};
 pub use machine::{
     Engine, Fast, Fit, FitState, Machine, Model, Permission, Profile, Project, Sessions, Tuning, Wait,
+    plugin_version,
 };
 pub use name::{
     CommandKey, MachineId, NameError, OrderKey, Person, PipelineId, RepoId, RunId, SessionId, StepId,

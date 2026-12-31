@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const PROTOCOL = 3;
 
+export const PluginUpdate = z.object({ minimum: z.string(), required: z.boolean() });
+export type PluginUpdate = z.infer<typeof PluginUpdate>;
+
 export const RepoLink = z.object({
   name: z.string(),
   path: z.string(),

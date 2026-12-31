@@ -12,6 +12,7 @@ ENV SQLX_OFFLINE=true
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/.sqlx ./.sqlx
 COPY server/crates ./crates
+COPY deploy/compatibility.json /deploy/compatibility.json
 RUN cargo build --release --locked --bin a3-118
 
 FROM debian:trixie-slim

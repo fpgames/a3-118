@@ -26,7 +26,10 @@ use axum::{
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
-use tokio::{sync::oneshot, time::timeout};
+use tokio::{
+    sync::{oneshot, watch},
+    time::{Instant, sleep_until, timeout},
+};
 use tokio_stream::wrappers::BroadcastStream;
 use tower::{Layer, util::MapRequestLayer};
 use tower_http::{
@@ -56,6 +59,8 @@ const LAST_SEEN: HeaderName = HeaderName::from_static("last-event-id");
 
 #[derive(Clone)]
 struct Gate {
+    upgrade: watch::Sender<Option<(String, Instant)>>,
+    minimum: Option<String>,
     access: Arc<Access>,
     requests: Requests,
     passes: Passes,
@@ -153,8 +158,11 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/workshop/skills", get(skills))
         .route("/v1/workshop/skills/{name}", get(skill))
         .route("/v1/admin/say", post(say))
+        .route("/v1/admin/plugin-update", put(announce))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(Gate {
+            upgrade: watch::channel(None).0,
+            minimum: minimum_plugin(include_str!("../../../../deploy/compatibility.json")),
             access: Arc::new(access),
             requests,
             passes,
@@ -375,16 +383,80 @@ struct Caller {
     version: Option<String>,
 }
 
+fn minimum_plugin(policy: &str) -> Option<String> {
+    let settings: serde_json::Value = serde_json::from_str(policy).expect("兼容声明必须是 JSON");
+    let value = settings.get("minimumPlugin").expect("必须声明最低插件版本");
+    if value.is_null() {
+        return None;
+    }
+    let version = value.as_str().expect("最低插件版本必须是字符串");
+    assert!(a3_core::plugin_version(version).is_some(), "最低插件版本必须是三段数字");
+    Some(version.to_owned())
+}
+
+async fn announce(_: Admin, State(gate): State<Gate>, body: Body<String>) -> Result<Json<bool>, Problem> {
+    let Json(minimum) = body?;
+    if a3_core::plugin_version(&minimum).is_none() {
+        return Err(Problem::InvalidVersion);
+    }
+    gate.upgrade.send_replace(Some((minimum, Instant::now() + Duration::from_mins(35))));
+    Ok(Json(true))
+}
+
+fn upgrade_event(minimum: String, required: bool) -> Event {
+    Event::default()
+        .event(wire::event::PLUGIN_UPDATE)
+        .json_data(wire::PluginUpdate { minimum, required })
+        .expect("升级提示能写成 JSON")
+}
+
+fn notices(
+    mut rx: watch::Receiver<Option<(String, Instant)>>,
+    version: Option<(u32, u32, u32)>,
+) -> impl Stream<Item = Event> {
+    rx.mark_changed();
+    stream::unfold((rx, None), move |(mut rx, mut shown): (_, Option<(String, Instant)>)| async move {
+        loop {
+            if let Some((_, expiry)) = &shown {
+                tokio::select! {
+                    changed = rx.changed() => changed.ok()?,
+                    () = sleep_until(*expiry) => return Some((upgrade_event(String::new(), false), (rx, None))),
+                }
+            } else {
+                rx.changed().await.ok()?;
+            }
+            let pending = rx
+                .borrow_and_update()
+                .clone()
+                .filter(|(v, end)| *end > Instant::now() && version < a3_core::plugin_version(v));
+            let changed = shown.as_ref().map(|v| &v.0) != pending.as_ref().map(|v| &v.0);
+            shown = pending;
+            if changed {
+                let minimum = shown.as_ref().map(|v| v.0.clone()).unwrap_or_default();
+                return Some((upgrade_event(minimum, false), (rx, shown)));
+            }
+        }
+    })
+}
+
 async fn listen(
     Machine(machine): Machine,
     State(gate): State<Gate>,
     Query(Caller { version }): Query<Caller>,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Problem> {
+) -> Result<Response, Problem> {
     let name = machine.to_string();
     let plain = |text: &String| {
         text.len() <= VERSION_LIMIT && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
     };
     let version = version.filter(plain);
+    let current = version.as_deref().and_then(a3_core::plugin_version);
+    if let Some(minimum) = &gate.minimum
+        && current < a3_core::plugin_version(minimum)
+    {
+        let event = upgrade_event(minimum.clone(), true);
+        return Ok(Sse::new(stream::iter([Ok::<_, Infallible>(event)])).into_response());
+    }
+    let updates = notices(gate.upgrade.subscribe(), current);
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
     let listening = gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
     let link = |key: &String, Checkout { repo, name }: &Checkout| {
@@ -420,8 +492,11 @@ async fn listen(
         }
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
-    let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
-    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(HEARTBEAT)))
+    let work = calls.map(|event| Some(event.expect("这些类型都能写成 JSON"))).chain(stream::iter([None]));
+    let rest =
+        stream::select(work, updates.map(Some)).take_while(|item| ready(item.is_some())).filter_map(ready);
+    let events = stream::iter([hello.expect("握手信息能写成 JSON")]).chain(rest).map(Ok::<_, Infallible>);
+    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(HEARTBEAT)).into_response())
 }
 
 async fn finish(

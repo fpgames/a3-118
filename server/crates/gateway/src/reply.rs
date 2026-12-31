@@ -11,6 +11,8 @@ use crate::Trouble;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Problem {
+    #[error("最低插件版本必须是三段数字")]
+    InvalidVersion,
     #[error("口令不对，或者登录过期了")]
     Unauthorized,
     #[error("没有这个项目的写入权限")]
@@ -61,7 +63,9 @@ impl Problem {
             Self::Body(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
                 (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::TooLong)
             }
-            Self::Name(_) | Self::Spec(_) | Self::Body(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            Self::InvalidVersion | Self::Name(_) | Self::Spec(_) | Self::Body(_) => {
+                (StatusCode::BAD_REQUEST, ErrorCode::BadRequest)
+            }
             Self::Trouble(Trouble::NoStorage) => (StatusCode::CONFLICT, ErrorCode::NoStorage),
             Self::Trouble(Trouble::Storage(_)) => (StatusCode::BAD_GATEWAY, ErrorCode::StorageFailed),
             Self::Trouble(Trouble::NoWorkspace) => (StatusCode::CONFLICT, ErrorCode::NoWorkspace),

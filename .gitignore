@@ -1,4 +1,5 @@
 /artifacts/
+.a3-update/
 /.claude/skills/
 
 target/

@@ -152,18 +152,21 @@ impl Machine {
     }
 
     fn plugin_at_least(&self, minimum: (u32, u32, u32)) -> bool {
-        let Some(version) = &self.version else { return false };
-        let mut parts = version.split('.');
-        let mut read = || {
-            let part = parts.next()?;
-            if part.starts_with('+') || part.len() > 1 && part.starts_with('0') {
-                return None;
-            }
-            part.parse::<u32>().ok()
-        };
-        let (Some(major), Some(minor), Some(patch)) = (read(), read(), read()) else { return false };
-        parts.next().is_none() && (major, minor, patch) >= minimum
+        self.version.as_deref().and_then(plugin_version).is_some_and(|v| v >= minimum)
     }
+}
+
+pub fn plugin_version(version: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = version.split('.');
+    let mut read = || {
+        let part = parts.next()?;
+        if part.starts_with('+') || part.len() > 1 && part.starts_with('0') {
+            return None;
+        }
+        part.parse::<u32>().ok()
+    };
+    let version = (read()?, read()?, read()?);
+    parts.next().is_none().then_some(version)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

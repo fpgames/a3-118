@@ -7,6 +7,7 @@ import {
   Inputs,
   Knocked,
   Look,
+  PluginUpdate,
   PROTOCOL,
   Pushed,
   Reply as Told,
@@ -50,7 +51,13 @@ const Complaint = z.object({ code: z.string(), message: z.string() });
 const INCOMPLETE = "missing_files";
 const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [], tidies: [] };
 
-class LinkDown extends Error {}
+class LinkDown extends Error {
+  readonly minimum: string | undefined;
+  constructor(message: string, minimum?: string) {
+    super(message);
+    this.minimum = minimum;
+  }
+}
 
 class NotYet extends Error {
   readonly number: string;
@@ -79,12 +86,12 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     if (old) await cindy.close(old.connection);
   };
 
-  const fail = async (server: string, reason: string): Promise<void> => {
+  const fail = async (server: string, reason: string, minimum?: string): Promise<void> => {
     await hangUp();
     const ceiling = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** Math.min(failures, 10));
     retryAtMs = nowMs() + Math.ceil((ceiling / 2) * (1 + random()));
     failures += 1;
-    become({ kind: "offline", server, reason });
+    become({ kind: "offline", server, reason, ...(minimum ? { minimum } : {}) });
   };
 
   const knock = async (server: string): Promise<void> => {
@@ -114,6 +121,21 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
 
   const take = (server: string, { event, data }: ServerEvent): Heard => {
     switch (event) {
+      case "plugin_update": {
+        const notice = PluginUpdate.safeParse(json(data));
+        if (!notice.success) return NOTHING;
+        const { minimum, required } = notice.data;
+        if (
+          minimum !== "" &&
+          (!/^(?:0|[1-9]\d{0,9})(?:\.(?:0|[1-9]\d{0,9})){2}$/u.test(minimum) ||
+            minimum.split(".").some((part) => Number(part) > 4294967295))
+        )
+          return NOTHING;
+        if (required && minimum) throw new LinkDown("当前插件版本过低，暂时无法接单", minimum);
+        if (state.kind === "online")
+          become({ kind: "online", server, machine: state.machine, ...(minimum ? { minimum } : {}) });
+        return NOTHING;
+      }
       case "hello": {
         const hello = read(Hello, data);
         if (hello.protocol !== PROTOCOL) throw new LinkDown("和 Server 的版本对不上，需要更新插件");
@@ -231,7 +253,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
           return NOTHING;
         }
         if (!(error instanceof LinkDown)) throw error;
-        await fail(server, error.message);
+        await fail(server, error.message, error.minimum);
         return NOTHING;
       }
     },

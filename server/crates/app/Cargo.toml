@@ -21,6 +21,7 @@ clap.workspace = true
 getrandom.workspace = true
 reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -31,7 +32,6 @@ aws-lc-rs.workspace = true
 base64.workspace = true
 a3-fake.workspace = true
 futures-util.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

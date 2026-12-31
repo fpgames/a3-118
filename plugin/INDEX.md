@@ -34,6 +34,8 @@
 
 需要 Cindy 0.1.214 或更新。怎么装、怎么更新见[机器](../docs/factory/machines.md#怎么接上)。工厂的地址只能是带 HTTPS 的域名。
 
+从 0.15.0 起，`src/cindy/upgrade.ts` 接收工厂的[升级预告](../docs/factory/api.md#提前提醒插件升级)，在 Cindy 提醒一次，设置页保留操作说明。相同工厂、相同最低版本和相同阶段的提示重连后不重复弹出。
+
 改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后，一台常开的电脑定时运行 `node tools/release/publish.ts`，把主线检查里打好的插件发到 GitHub Release，版本号没变就不发。
 
 试还没合并的改动：`npm ci && npm run build`，让 Cindy 安装 `plugin/dist` 这个目录。

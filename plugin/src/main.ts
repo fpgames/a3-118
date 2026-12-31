@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CHANNEL, Message } from "./channel.ts";
 import { realCindy, type RawHost } from "./cindy/real.ts";
+import { upgradeNotifier } from "./cindy/upgrade.ts";
 import { createHttpLink } from "./link/http.ts";
 import type { LinkState } from "./link/link.ts";
 import { useTool, type Push, type Save } from "./roles/hand-in.ts";
@@ -21,8 +22,10 @@ const Context = z.object({ session_context: z.object({ session_id: z.string() })
 z.config({ jitless: true });
 
 const channel = new BroadcastChannel(CHANNEL);
+const notify = upgradeNotifier(cindy, VERSION);
 const tell = (state: LinkState): void => {
   channel.postMessage({ type: "state", state } satisfies Message);
+  if ("minimum" in state && state.minimum) void notify(state.server, state.minimum, state.kind === "offline");
 };
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const nowMs = (): number => Date.now();

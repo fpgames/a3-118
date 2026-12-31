@@ -82,6 +82,10 @@ impl Client {
         self.call(self.http.get(self.at("/v1/machines")), None::<&()>).await
     }
 
+    pub async fn announce_plugin(&self, minimum: &str) -> Result<bool, ClientError> {
+        self.call(self.http.put(self.at("/v1/admin/plugin-update")), Some(&minimum)).await
+    }
+
     pub async fn wait(&self, run: &str, limit: Duration) -> Result<RunView, ClientError> {
         let deadline = Instant::now() + limit;
         loop {

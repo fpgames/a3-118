@@ -10,3 +10,4 @@ web/dist
 !server/Cargo.lock
 !server/.sqlx
 !server/crates
+!deploy/compatibility.json
