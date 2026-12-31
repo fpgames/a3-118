@@ -72,7 +72,16 @@ impl Yard {
         let mut works = Works::new([mac(), win()]);
         for repo in [game(), tool()] {
             works
-                .open(Site { repo, given: all(&[mac()]), fits: BTreeMap::new() }, Kept::default(), 0)
+                .open(
+                    Site {
+                        repo,
+                        given: all(&[mac()]),
+                        fits: BTreeMap::new(),
+                        review: a3_core::ReviewPolicy::default(),
+                    },
+                    Kept::default(),
+                    0,
+                )
                 .unwrap();
         }
         let mut site = Self { works, runs: 0, keys: 0, started: vec![], dropped: vec![], now_ms: 1 };
@@ -302,8 +311,12 @@ fn a_machine_leaves_only_when_no_project_needs_it() {
 #[test]
 fn a_project_joins_once_and_leaves_when_nothing_is_open() {
     let mut site = Yard::new(3);
-    let again =
-        Site { repo: RepoId::parse("Someone/Game").unwrap(), given: Given::new(), fits: BTreeMap::new() };
+    let again = Site {
+        repo: RepoId::parse("Someone/Game").unwrap(),
+        given: Given::new(),
+        fits: BTreeMap::new(),
+        review: a3_core::ReviewPolicy::default(),
+    };
     assert_eq!(site.works.open(again, Kept::default(), 1), Err(Refusal::RepeatedRepo(game())));
     site.orders(&game(), 1, "one");
     assert_eq!(site.works.shut(&game()), Err(Refusal::StillOpen(game(), 1)));
@@ -325,7 +338,16 @@ fn a_project_added_while_a_machine_is_connected_can_use_it() {
     let mut works = Works::new([mac()]);
     works.apply(None, Event::Connected { machine: mac(), version: None }, 1).unwrap();
     works
-        .open(Site { repo: game(), given: all(&[mac(), win()]), fits: BTreeMap::new() }, Kept::default(), 1)
+        .open(
+            Site {
+                repo: game(),
+                given: all(&[mac(), win()]),
+                fits: BTreeMap::new(),
+                review: a3_core::ReviewPolicy::default(),
+            },
+            Kept::default(),
+            1,
+        )
         .unwrap();
     assert_eq!(works.site(&game()).unwrap().given, all(&[mac()]), "已经移除的机器不算");
     let mut site = Yard { works, runs: 0, keys: 0, started: vec![], dropped: vec![], now_ms: 1 };

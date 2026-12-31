@@ -207,6 +207,7 @@ pub struct Station {
 
 #[derive(Debug)]
 pub struct Bench {
+    pub review: a3_core::ReviewPolicy,
     pub commit: Option<String>,
     pub config: Option<Result<Config, String>>,
     pub chosen: Vec<(StepKey, Model)>,
@@ -331,6 +332,10 @@ pub enum Local {
     },
     Recheck {
         machine: MachineId,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Review {
+        policy: a3_core::ReviewPolicy,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     Choose {

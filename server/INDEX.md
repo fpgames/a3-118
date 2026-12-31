@@ -10,7 +10,7 @@
 
 | 模块 | 从哪看起 |
 |---|---|
-| `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
+| `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`review.rs`，正式 PR 的评审和合并授权。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器的设置和模型。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
 | `crates/github` | `workspace.rs`，读写工作仓库。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |

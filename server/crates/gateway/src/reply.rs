@@ -111,7 +111,9 @@ impl Problem {
                 Refusal::NoConfig => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::BadConfig),
                 Refusal::BadConfig(_) => (StatusCode::CONFLICT, ErrorCode::BadConfig),
                 Refusal::NotNow(_) => (StatusCode::CONFLICT, ErrorCode::NotNow),
-                Refusal::BadText
+                Refusal::ReviewChanged => (StatusCode::CONFLICT, ErrorCode::Stale),
+                Refusal::BadReview
+                | Refusal::BadText
                 | Refusal::PlainMachine(_)
                 | Refusal::BadTuning
                 | Refusal::BadModel

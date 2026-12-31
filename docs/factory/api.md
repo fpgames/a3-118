@@ -31,6 +31,7 @@
 | 再查一次机器缺不缺这个项目要的东西 | `POST /v1/machines/{name}/check` |
 | 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
 | 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
+| 项目管理员设置正式 PR 评审和自动合并授权 | `PUT /v1/workshop/review` |
 | 给一步选模型 | `PUT /v1/workshop/models` |
 | 存一条流水线、删一条，都是开一个 PR | `POST /v1/workshop/pipelines`、`DELETE /v1/workshop/pipelines/{id}` |
 | 让改动生效、不要了 | `POST`、`DELETE /v1/workshop/proposals/{number}` |

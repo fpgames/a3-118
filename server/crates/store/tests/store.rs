@@ -213,7 +213,15 @@ async fn projects_keep_the_same_numbers_apart() {
     let part = |repo, order, run| Part { repo, orders: vec![order], runs: vec![run], ..Part::default() };
     let parts = vec![part(Some(&game), &first, &one), part(Some(&tool), &second, &two)];
     let sites = [&game, &tool].map(|repo| {
-        (repo.clone(), Some(Site { repo: repo.clone(), given: BTreeMap::new(), fits: BTreeMap::new() }))
+        (
+            repo.clone(),
+            Some(Site {
+                repo: repo.clone(),
+                given: BTreeMap::new(),
+                fits: BTreeMap::new(),
+                review: a3_core::ReviewPolicy::default(),
+            }),
+        )
     });
     let entries = [entry(1), Entry { repo: tool.clone(), ..entry(2) }];
     store.save(&Batch { parts, sites: &sites, entries: &entries, ..Batch::default() }).await.unwrap();

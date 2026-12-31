@@ -96,7 +96,7 @@ pub(crate) fn proposal(proposal: Proposal) -> wire::Proposal {
 }
 
 pub(crate) fn bench(bench: Bench) -> wire::Workshop {
-    let Bench { commit, config, chosen, running, proposal: waiting } = bench;
+    let Bench { review, commit, config, chosen, running, proposal: waiting } = bench;
     let mut skills: Vec<wire::SkillText> = Vec::new();
     for pipeline in config.iter().flatten().flat_map(|config| &config.pipelines) {
         for step in &pipeline.steps {
@@ -117,6 +117,13 @@ pub(crate) fn bench(bench: Bench) -> wire::Workshop {
         .into_iter()
         .map(|(pipeline, orders)| wire::Running { pipeline: pipeline.to_string(), orders });
     wire::Workshop {
+        review: Some(wire::ReviewPolicy {
+            revision: review.revision,
+            enabled: review.enabled,
+            auto_merge: review.auto_merge,
+            skill: review.skill.map(|name| name.to_string()),
+            by: review.by.map(|person| person.to_string()),
+        }),
         commit,
         problem,
         pipelines,

@@ -139,6 +139,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/git/{key}/{repo}/git-upload-pack", post(objects))
         .route("/v1/workshop", get(workshop))
         .route("/v1/workshop/models", put(choose))
+        .route("/v1/workshop/review", put(review))
         .route("/v1/workshop/pipelines", post(save))
         .route("/v1/workshop/pipelines/{pipeline}", delete(remove))
         .route("/v1/workshop/proposals/{number}", post(accept).delete(withdraw))
@@ -950,6 +951,25 @@ async fn workshop(
     State(gate): State<Gate>,
 ) -> Result<Json<wire::Workshop>, Problem> {
     Ok(Json(convert::bench(gate.at(repo, |reply| Local::Bench { reply }).await?)))
+}
+
+async fn review(
+    Manager { person, repo }: Manager,
+    State(gate): State<Gate>,
+    body: Body<wire::ReviewPolicy>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let Json(wire::ReviewPolicy { revision, skill, enabled, auto_merge, .. }) = body?;
+    let skill = skill.as_deref().map(StepId::parse).transpose()?;
+    if enabled {
+        let name = skill.clone().ok_or(Problem::NoSkill)?;
+        let found = gate.at(repo.clone(), |reply| Local::Skill { name, reply }).await??;
+        if found.is_none_or(|text| text.trim().is_empty() || text.len() > a3_core::SKILL_LIMIT) {
+            return Err(Problem::NoSkill);
+        }
+    }
+    let policy = a3_core::ReviewPolicy { revision, skill, enabled, auto_merge, by: Some(person) };
+    let receipt = gate.at(repo, |reply| Local::Review { policy, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
 }
 
 async fn choose(

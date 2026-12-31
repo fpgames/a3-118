@@ -140,6 +140,7 @@ pub enum Event {
     Joined { machine: MachineId },
     Tuned { machine: MachineId, tuning: Tuning },
     Left { machine: MachineId },
+    ReviewChanged { policy: crate::ReviewPolicy },
     Chosen { step: StepKey, model: Option<Model> },
 }
 
@@ -171,6 +172,10 @@ pub struct Changes {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
+    #[error("正式 PR 评审设置已变，请刷新后再改")]
+    ReviewChanged,
+    #[error("启用评审要选 Skill，关闭评审时不能授权合并")]
+    BadReview,
     #[error("这一步没有写要交代码，不用推")]
     NoCodeHere,
     #[error("没有这台机器：{0}")]
@@ -281,6 +286,7 @@ type Change = Result<(Receipt, Vec<Action>), Refusal>;
 
 #[derive(Debug)]
 pub struct Factory {
+    pub(crate) review: crate::ReviewPolicy,
     machines: BTreeMap<MachineId, Machine>,
     models: BTreeMap<StepKey, Model>,
     projects: Option<BTreeMap<MachineId, Project>>,
@@ -313,6 +319,7 @@ impl Factory {
     pub fn new(machines: impl IntoIterator<Item = MachineId>) -> Self {
         Self {
             machines: machines.into_iter().map(|id| (id.clone(), Machine::new(id))).collect(),
+            review: crate::ReviewPolicy::default(),
             models: BTreeMap::new(),
             projects: None,
             prepare: None,
@@ -457,6 +464,10 @@ impl Factory {
         self.machines.get(id)
     }
 
+    pub fn review_policy(&self) -> &crate::ReviewPolicy {
+        &self.review
+    }
+
     pub fn models(&self) -> &BTreeMap<StepKey, Model> {
         &self.models
     }
@@ -594,6 +605,21 @@ impl Factory {
             Event::Joined { machine } => self.join(machine, now_ms),
             Event::Tuned { machine, tuning } => self.tune(machine, tuning),
             Event::Left { machine } => self.leave(machine),
+            Event::ReviewChanged { mut policy } => {
+                if policy.revision != self.review.revision {
+                    return Err(Refusal::ReviewChanged);
+                }
+                if policy.by.is_none()
+                    || (policy.enabled && policy.skill.is_none())
+                    || (!policy.enabled && policy.auto_merge)
+                {
+                    return Err(Refusal::BadReview);
+                }
+                policy.revision += 1;
+                self.review = policy;
+                self.refitted = true;
+                Ok(done())
+            }
             Event::Chosen { step, model } => self.choose(step, model),
         }
     }

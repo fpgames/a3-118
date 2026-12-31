@@ -632,6 +632,15 @@ export type Chosen = z.infer<typeof Chosen>;
 export const SkillText = z.object({ name: z.string(), text: z.string() });
 export type SkillText = z.infer<typeof SkillText>;
 
+export const ReviewPolicy = z.object({
+  revision: z.int().nonnegative(),
+  skill: z.string().nullable().optional(),
+  enabled: z.boolean(),
+  auto_merge: z.boolean(),
+  by: z.string().nullable().optional(),
+});
+export type ReviewPolicy = z.infer<typeof ReviewPolicy>;
+
 export const Running = z.object({ pipeline: z.string(), orders: z.int().nonnegative() });
 export type Running = z.infer<typeof Running>;
 
@@ -644,6 +653,7 @@ export const Proposal = z.object({
 export type Proposal = z.infer<typeof Proposal>;
 
 export const Workshop = z.object({
+  review: ReviewPolicy.nullable().optional(),
   commit: z.string().nullable().optional(),
   problem: z.string().nullable().optional(),
   pipelines: z.array(PipelineView),

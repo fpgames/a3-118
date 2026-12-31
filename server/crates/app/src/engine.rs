@@ -111,8 +111,15 @@ impl Engine {
             keys.replace(saved.keys);
         } else if let Some(supply) = &supply {
             let given = access.machines().map(|machine| (machine.clone(), None)).collect();
-            saved.sites =
-                vec![(Site { repo: supply.first().clone(), given, fits: BTreeMap::new() }, Kept::default())];
+            saved.sites = vec![(
+                Site {
+                    repo: supply.first().clone(),
+                    given,
+                    fits: BTreeMap::new(),
+                    review: a3_core::ReviewPolicy::default(),
+                },
+                Kept::default(),
+            )];
         }
         works.restore(saved.yard, (world.now_ms)());
         let (telling, news) = mpsc::channel(WAITING_NEWS);
@@ -357,6 +364,9 @@ impl Engine {
                 info!(%repo, %machine, "再查一次缺不缺东西");
                 answer(reply, self.apply(Some(&repo), Event::Rechecked { machine }).await);
             }
+            Local::Review { policy, reply } => {
+                answer(reply, self.apply(Some(&repo), Event::ReviewChanged { policy }).await);
+            }
             Local::Choose { step, model, reply } => {
                 answer(reply, self.apply(Some(&repo), Event::Chosen { step, model }).await);
             }
@@ -436,7 +446,16 @@ impl Engine {
             Trouble::Store
         })?;
         let machines: Vec<_> = given.keys().cloned().collect();
-        self.open_shop(Site { repo: repo.clone(), given, fits: BTreeMap::new() }, kept).await?;
+        self.open_shop(
+            Site {
+                repo: repo.clone(),
+                given,
+                fits: BTreeMap::new(),
+                review: a3_core::ReviewPolicy::default(),
+            },
+            kept,
+        )
+        .await?;
         info!(%repo, machines = machines.len(), "加了项目");
         for machine in machines {
             self.hang_up(&machine).await;
@@ -611,6 +630,7 @@ impl Engine {
         }
         let chosen = factory.models().iter();
         Bench {
+            review: factory.review_policy().clone(),
             commit: factory.commit().map(ToOwned::to_owned),
             config: factory.config().cloned(),
             chosen: chosen.map(|(step, model)| (step.clone(), model.clone())).collect(),
