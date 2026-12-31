@@ -6,7 +6,9 @@ use a3_core::{
     Receipt, Refusal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
 use a3_protocol::Catalog;
+use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_stream::wrappers::ReceiverStream;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Author {
@@ -28,15 +30,42 @@ pub enum Call {
     Reply(Reply),
     Tidy { run: RunId, session: SessionId },
     Look(String),
+    Probe(String),
 }
 
 #[derive(Debug)]
 pub struct Listening {
     pub repos: Vec<Checkout>,
-    pub backlog: Vec<Parcel>,
-    pub replies: Vec<Reply>,
-    pub tidies: Vec<(RunId, SessionId)>,
-    pub coming: mpsc::Receiver<Call>,
+    backlog: Vec<Parcel>,
+    replies: Vec<Reply>,
+    tidies: Vec<(RunId, SessionId)>,
+    coming: mpsc::Receiver<Call>,
+    expired: oneshot::Receiver<()>,
+}
+
+impl Listening {
+    pub fn new(
+        repos: Vec<Checkout>,
+        backlog: Vec<Parcel>,
+        replies: Vec<Reply>,
+        tidies: Vec<(RunId, SessionId)>,
+        coming: mpsc::Receiver<Call>,
+        expired: oneshot::Receiver<()>,
+    ) -> Self {
+        Self { repos, backlog, replies, tidies, coming, expired }
+    }
+
+    pub fn open(&self) -> impl Iterator<Item = &RunId> {
+        self.backlog.iter().map(|parcel| &parcel.work.run)
+    }
+
+    pub fn calls(self) -> impl Stream<Item = Call> {
+        stream::iter(self.backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
+            .chain(stream::iter(self.replies.into_iter().map(Call::Reply)))
+            .chain(stream::iter(self.tidies.into_iter().map(|(run, session)| Call::Tidy { run, session })))
+            .chain(ReceiverStream::new(self.coming))
+            .take_until(self.expired)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +230,7 @@ pub struct Lent {
 
 #[derive(Debug)]
 pub struct Station {
+    pub network: Option<a3_protocol::NetworkView>,
     pub machine: Machine,
     pub online: bool,
     pub lent: Vec<Lent>,
@@ -473,7 +503,13 @@ pub enum Request {
         run: RunId,
         reply: oneshot::Sender<Option<Run>>,
     },
+    Probed {
+        machine: MachineId,
+        token: String,
+        reply: oneshot::Sender<()>,
+    },
     Machines {
+        measure: bool,
         reply: oneshot::Sender<Vec<Station>>,
     },
     Arrange(Arrange),

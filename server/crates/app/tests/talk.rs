@@ -262,3 +262,36 @@ async fn stopping_ends_open_connections() {
     assert_eq!(line.next().await, None);
     timeout(SOON, server.task).await.expect("应该很快停下").unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn only_the_owner_probes_and_only_the_right_machine_can_answer() {
+    let server = Server::start().await;
+    let mut line = Line::open(&server, &mac()).await;
+    let http = reqwest::Client::new();
+    let url = format!("{}/v1/topology", server.url);
+    let topology = || async {
+        let rows =
+            http.get(&url).bearer_auth(admin()).send().await.unwrap().json::<Vec<Value>>().await.unwrap();
+        rows.into_iter().find(|row| row["machine"] == "mac").unwrap()
+    };
+    assert!(http.get(&url).bearer_auth(mac()).send().await.unwrap().status().is_client_error());
+    assert!(server.client().machines().await.unwrap().iter().all(|row| row.network.is_none()));
+    assert_eq!(topology().await["network"], json!({"reconnects": 0}));
+    let (event, token) = line.next().await.unwrap();
+    assert_eq!(event, "probe");
+    let reply = format!("{}/v1/probes/{}", server.url, token.as_str().unwrap());
+    assert!(http.post(&reply).bearer_auth(admin()).send().await.unwrap().status().is_client_error());
+    for machine in [win(), mac()] {
+        let response = http.post(&reply).bearer_auth(&machine).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(topology().await["network"]["round_trip_ms"].is_number(), machine == mac());
+    }
+    let mut replacement = Line::open(&server, &mac()).await;
+    let after = topology().await;
+    assert_eq!(after["network"]["reconnects"], 1);
+    assert!(after["network"]["disconnected_at_ms"].is_number());
+    assert!(after["network"].get("round_trip_ms").is_none());
+    assert_eq!(replacement.next().await.unwrap().0, "probe");
+    let run = server.say("mac", "你好", None).await;
+    assert_eq!(replacement.work().await.run, run);
+}

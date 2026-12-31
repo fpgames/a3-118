@@ -36,6 +36,7 @@ export interface Api {
   readonly add: (repo: string, machines: readonly GiveMachine[]) => Promise<Answer<ResultReply>>;
   readonly shut: (repo: string) => Promise<Answer<ResultReply>>;
   readonly give: (repo: string, machines: readonly GiveMachine[]) => Promise<Answer<ResultReply>>;
+  readonly topology: (signal: AbortSignal) => Promise<Answer<MachineView[]>>;
   readonly everyMachine: () => Promise<Answer<MachineView[]>>;
   readonly check: (machine: string) => Promise<Answer<ResultReply>>;
   readonly me: () => Promise<Answer<Me>>;
@@ -85,12 +86,13 @@ export function createApi(send: typeof fetch, project?: string): Api {
     path: string,
     body?: unknown,
     method = "POST",
+    signal?: AbortSignal,
   ): Promise<Answer<z.infer<T>>> => {
     const headers = { "Content-Type": "application/json" };
     const init = body === undefined ? {} : { method, headers, body: JSON.stringify(body) };
     let reply: Response;
     try {
-      reply = await send(path, init);
+      reply = await send(path, signal ? { ...init, signal, cache: "no-store" } : init);
     } catch {
       return { kind: "failed", reason: "连不上工厂，看看网络" };
     }
@@ -119,6 +121,7 @@ export function createApi(send: typeof fetch, project?: string): Api {
     add: (repo, machines) => ask(ResultReply, "/v1/projects", { repo, machines }),
     shut: (repo) => ask(ResultReply, `/v1/projects/${repo}`, {}, "DELETE"),
     give: (repo, machines) => ask(ResultReply, `/v1/projects/${repo}/machines`, { machines }, "PUT"),
+    topology: (signal) => ask(z.array(MachineView), "/v1/topology", undefined, "GET", signal),
     everyMachine: () => ask(z.array(MachineView), "/v1/machines"),
     check: (name) => ask(ResultReply, `${here}/machines/${encodeURIComponent(name)}/check`, {}),
     machines: () => ask(z.array(MachineView), `${here}/machines`),

@@ -19,6 +19,7 @@ import { Pipelines } from "./pipelines.tsx";
 import { Place } from "./place.tsx";
 import { Projects } from "./projects.tsx";
 import { Readiness } from "./readiness.tsx";
+import { Topology } from "./topology.tsx";
 
 const WHY: Readonly<Record<string, string>> = {
   denied: "这个 GitHub 账号在工厂的项目里都没有写入权限。找项目的管理员加上，再登录一次。",
@@ -93,6 +94,7 @@ function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
   const { me, projects } = hall;
   const [machines, setMachines] = useState<readonly MachineView[]>();
   const onMachines = kind === "machines" && me.owner;
+  const onTopology = kind === "topology" && me.owner;
   const look = async (): Promise<void> => {
     const answer = await api.machines();
     if (answer.kind === "ok") setMachines(answer.value);
@@ -106,8 +108,13 @@ function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
     };
   }, [onMachines]);
   const pages = [
-    { path: "/projects", on: !onMachines, name: "项目" },
-    ...(me.owner ? [{ path: "/machines", on: onMachines, name: "机器" }] : []),
+    { path: "/projects", on: !onMachines && !onTopology, name: "项目" },
+    ...(me.owner
+      ? [
+          { path: "/machines", on: onMachines, name: "机器" },
+          { path: "/topology", on: onTopology, name: "拓扑" },
+        ]
+      : []),
   ];
   return (
     <div class="wrap">
@@ -125,10 +132,13 @@ function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
         </div>
         <Nav pages={pages} />
         <span class="gap" />
-        <Who api={api} me={me} live />
+        <Who api={api} me={me} live={onTopology ? undefined : true} />
       </header>
       <Again me={me} />
-      {!onMachines && <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />}
+      {onTopology && <Topology api={api} />}
+      {!onMachines && !onTopology && (
+        <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />
+      )}
       {onMachines && machines && <Machines api={api} machines={machines} refresh={() => void look()} />}
       {onMachines && !machines && <p class="empty">正在看…</p>}
     </div>
@@ -277,13 +287,15 @@ function Nav({ pages }: { readonly pages: readonly Page[] }) {
 interface WhoProps {
   readonly api: Api;
   readonly me: Me;
-  readonly live: boolean;
+  readonly live: boolean | undefined;
 }
 
 function Who({ api, me, live }: WhoProps) {
   return (
     <span class="who">
-      <span class={`lamp ${live ? "" : "off"}`} title={live ? "实时" : "断开了，正在重连"} />
+      {live !== undefined && (
+        <span class={`lamp ${live ? "" : "off"}`} title={live ? "实时" : "断开了，正在重连"} />
+      )}
       {me.login}
       <button
         type="button"
@@ -400,6 +412,7 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
             { path: here("/"), on: !onFloor, name: "看板" },
             { path: here("/pipelines"), on: kind === "pipelines", name: "流水线" },
             { path: here("/machines"), on: kind === "machines", name: "机器" },
+            ...(hall.me.owner ? [{ path: "/topology", on: false, name: "拓扑" }] : []),
           ]}
         />
         {current && !onFloor && (
