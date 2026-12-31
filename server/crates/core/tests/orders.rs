@@ -1275,26 +1275,32 @@ fn a_question_and_its_answer_are_written_down_once_and_never_hold_the_work_back(
 
 #[test]
 fn a_card_and_a_question_at_the_same_time_count_the_waiting_once() {
-    for answered_first in [true, false] {
+    for (asked_first, answered_first) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut shop = Shop::new("strict");
         let began = shop.since_ms();
-        let seen = |prompt| Event::Prompted { run: run(1), machine: mac(), prompt };
-        shop.does(seen(Some(card(PromptKind::Approval, "main"))));
-        shop.now_ms += 10 * MINUTE_MS;
-        shop.asks("要暖光还是冷光").unwrap();
-        shop.now_ms += 10 * MINUTE_MS;
-        if answered_first {
-            shop.answers(1, 1, "暖的").unwrap();
-        } else {
-            shop.does(seen(None));
+        let card = |shop: &mut Shop, up: bool| {
+            let prompt = up.then(|| card(PromptKind::Approval, "main"));
+            shop.does(Event::Prompted { run: run(1), machine: mac(), prompt });
+        };
+        let question = |shop: &mut Shop, up: bool| {
+            let done = if up { shop.asks("要暖光还是冷光") } else { shop.answers(1, 1, "暖的") };
+            assert_eq!(done, Ok(Receipt::Applied));
+        };
+        for (question_first, up) in [(asked_first, true), (answered_first, false)] {
+            if question_first {
+                question(&mut shop, up);
+            } else {
+                card(&mut shop, up);
+            }
+            shop.now_ms += 10 * MINUTE_MS;
+            if question_first {
+                card(&mut shop, up);
+            } else {
+                question(&mut shop, up);
+            }
+            shop.now_ms += if up { 10 * MINUTE_MS } else { 0 };
         }
-        shop.now_ms += 10 * MINUTE_MS;
-        if answered_first {
-            shop.does(seen(None));
-        } else {
-            shop.answers(1, 1, "暖的").unwrap();
-        }
-        assert_eq!(shop.since_ms(), began + 30 * MINUTE_MS);
+        assert_eq!(shop.since_ms(), began + 30 * MINUTE_MS, "先问 {asked_first}，先答 {answered_first}");
     }
 }
 

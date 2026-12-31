@@ -147,3 +147,26 @@ async fn nothing_is_handed_in_before_the_answer_and_no_secret_is_asked_about() {
     assert_eq!(done.attempts.len(), 1);
     assert_eq!(done.attempts[0].note, "照暖光做的");
 }
+
+#[tokio::test]
+async fn an_answer_is_written_once_even_if_the_server_stops_right_after() {
+    for fault in [Fault::HangBefore, Fault::HangAfter] {
+        let (github, database) = (workshop().await, Database::new().await);
+        let server = Server::with(&github, &database).await;
+        let machine = server.acting(asks_first);
+        let number = server.place("one").await;
+        server.until(number, "有问题要答", asked).await;
+        github.fail(github.writes().len() + 1, fault);
+        server.command(number, Command::Answer { number: 1, note: "暖光".to_owned() }).await;
+        timeout(SOON, github.hung()).await.expect("应该正在写答案");
+        drop((server, machine));
+
+        let server = Server::with(&github, &database).await;
+        let _machine = server.acting(|work| vec![delivered(work, "passed", "照暖光做的")]);
+        let done = server.ready(number).await;
+        assert_eq!(done.answers.len(), 1);
+        let comments = github.comments(number);
+        assert_eq!(comments.len(), 2, "{fault:?} {comments:?}");
+        assert_eq!(comments.iter().filter(|text| text.contains("cli 答：")).count(), 1);
+    }
+}
