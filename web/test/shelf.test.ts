@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { permissionChoices, permissionHelp, routeName, routeOf } from "../src/model/permissions.ts";
 import type { Catalog, Engine, ListedModel, Place } from "../src/generated/protocol.ts";
 import {
   ALL,
@@ -138,4 +139,42 @@ test("选好的记得住是哪个来源的，再打开还是它", () => {
   expect(current(all, own)).toMatchObject({ engine: "pi", item: { source: "团队共用" } });
   expect(own && current(all, { ...own, model: "早没了" })).toBeUndefined();
   expect(current(all, null)).toBeUndefined();
+});
+
+test("权限按来源、供应商、模型和引擎匹配，同名模型不会串用权限", () => {
+  const choice = modelOf(begin(find("North@团队共用")));
+  if (!choice) throw new Error("没选到模型");
+  const own = listed(choice.model, choice.name, "codex", { permissions: ["ask", "auto"] });
+  const other = { ...own, permissions: ["ask"] } satisfies ListedModel;
+  const catalog = {
+    places: [
+      place("own", "这里", [
+        { ...other, provider: "second" },
+        { ...other, id: "other" },
+        { ...other, engine: "pi" },
+        own,
+      ]),
+      place("share", "别处", [other], { device: "share:1" }),
+    ],
+  };
+  const route = routeOf(catalog, choice);
+  expect(permissionChoices("auto", route).map((item) => item.id)).toEqual(["ask", "auto"]);
+  for (const one of [
+    { provider: "second" },
+    { model: "other" },
+    { engine: "pi" },
+    { device: "share:1" },
+  ] as const) {
+    const next = routeOf(catalog, { ...choice, ...one });
+    expect(permissionChoices("auto", next).map((item) => item.id)).toEqual(["ask"]);
+  }
+  expect(routeName(choice, route)).toContain("团队共用");
+  expect(permissionHelp("ask", choice)).toContain("Codex");
+  expect(permissionHelp("ask", { ...choice, engine: "pi" })).toContain("Pi");
+});
+
+test("主机不提供权限选择时沿用各自原有设置，不自动提升", () => {
+  const route = listed("north", "North", "codex", { permissions: [] });
+  expect(permissionChoices("auto", route).map((one) => one.id)).toEqual(["auto"]);
+  expect(permissionChoices("ask", route).map((one) => one.id)).toEqual(["ask"]);
 });

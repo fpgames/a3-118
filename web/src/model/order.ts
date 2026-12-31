@@ -105,6 +105,8 @@ export function progress(order: OrderView): string | undefined {
 
 const WAITS: Readonly<Record<Wait, string>> = {
   no_machine: "还没有机器",
+  needs_permission: "请工厂主人为接单机器允许完全访问",
+  needs_plugin: "选择会话权限需要 0.14.0 或更新的插件",
   not_taken: "没有机器接这条流水线",
   paused: "机器暂停接活了",
   away: "等机器上线",

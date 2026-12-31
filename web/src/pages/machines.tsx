@@ -386,7 +386,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
           />
         )}
       </Field>
-      <Field name="默认模型" hint="没有单独选模型的步骤，都用它">
+      <Field name="默认模型" hint="步骤和项目都没选模型时，用它">
         <button
           type="button"
           class="picked"
@@ -399,6 +399,23 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
           <small>{machine.online ? "换一个" : "它离线了，看不到有哪些模型"}</small>
         </button>
       </Field>
+      {tuning.full_access != null && (
+        <Field
+          name="完全访问"
+          hint="仅对分配给这台机器的项目生效。允许后，项目管理员可让新会话使用这台电脑的本机权限。关闭不会中断已启动的会话。"
+        >
+          <div class="checks">
+            <label>
+              <input
+                type="checkbox"
+                checked={tuning.full_access}
+                onChange={(event) => void set({ full_access: event.currentTarget.checked })}
+              />
+              允许项目申请完全访问
+            </label>
+          </div>
+        </Field>
+      )}
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p class="quiet">

@@ -11,6 +11,7 @@ const raw = (tasks: Partial<RawCindy["tasks"]>, fetch: RawCindy["fetch"] = unuse
   fs: unused,
   network: { read: unused, close: () => Promise.resolve({ ok: true }) },
   tasks: {
+    capabilities: () => ({ createPermissionMode: true }),
     create: unused,
     get: unused,
     send: unused,
@@ -144,6 +145,7 @@ test("读得懂 Cindy 的模型清单，别的电脑不在线时说清楚", asyn
   expect(own.entries).toHaveLength(1);
   expect(own.entries[0]).toMatchObject({ engine: "claude_code", shown: false, speeds: ["on", "ultra"] });
   expect(own.entries[0]?.usualEffort).toBeUndefined();
+  expect(own.entries[0]?.permissions).toEqual(["ask", "auto", "bypassPermissions"]);
   expect(own.locations).toEqual([{ device: "share:1", name: "分享" }]);
   expect(await cindy.models("share:1")).toEqual({ kind: "closed", reason: "不在线，或者没开远程控制" });
   const favorite = { provider: "coast", model: "coast-3", engine: "claude_code" };
@@ -333,6 +335,31 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
   ]);
   await cindy.createSession("review", "独立评审", model(), { ...place, branch: "HEAD", review: true });
   expect(asked.at(-1)).toMatchObject({ baseRef: "origin/HEAD", permissionMode: "ask", useWorktree: true });
+  for (const permission of ["ask", "auto", "bypassPermissions"] as const) {
+    await cindy.createSession("dev-" + permission, "开发", model(), { ...place, permission });
+    expect(asked.at(-1)).toMatchObject({
+      permissionMode: permission,
+      baseRef: "origin/a3-118/12",
+      useWorktree: true,
+    });
+    await cindy.createSession("check-" + permission, "评审", model(), {
+      ...place,
+      branch: "HEAD",
+      review: true,
+      permission,
+    });
+    expect(asked.at(-1)).toMatchObject({
+      permissionMode: permission,
+      baseRef: "origin/HEAD",
+      useWorktree: true,
+    });
+  }
+  const old = realCindy({ ...raw({ get, capabilities: () => ({}) }), targets }, unused);
+  const before = asked.length;
+  await expect(
+    old.createSession("blocked", "开发", undefined, { ...place, permission: "ask" }),
+  ).rejects.toMatchObject({ code: "TOO_OLD" });
+  expect(asked).toHaveLength(before);
   const stale = realCindy(
     {
       ...raw({ get }),
@@ -449,4 +476,21 @@ test("手上的活记在自己的文件里，两份轮着写，写坏一份还�
   trouble = undefined;
   for (const name of files.keys()) files.set(name, "坏了");
   expect(await start().load()).toEqual({});
+});
+
+test("按新会话能力列权限，旧主机和没有公开权限清单的插件引擎分别处理", async () => {
+  const choice = { id: "m", name: "测试", providerId: "demo", providerName: "演示" };
+  const models = ["codex", "pi", "claude-code", "acp"].map((agent) => ({ ...choice, agent }));
+  const source = page({ "/agent-models": { ok: true, models } });
+  const current = await realCindy(raw({}), source).models();
+  if (current.kind !== "open") throw new Error("应该有模型");
+  expect(current.entries.map((one) => one.permissions)).toEqual([
+    ["ask", "auto", "bypassPermissions"],
+    ["ask", "auto", "bypassPermissions"],
+    ["ask", "auto", "bypassPermissions"],
+    undefined,
+  ]);
+  const old = await realCindy(raw({ capabilities: () => ({}) }), source).models();
+  if (old.kind !== "open") throw new Error("旧主机也能选模型");
+  expect(old.entries.every((one) => one.permissions?.length === 0)).toBe(true);
 });

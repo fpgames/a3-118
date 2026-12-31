@@ -86,8 +86,8 @@ function restore(host: Host, action: Switching): string {
     throw new Error("现场镜像已改变，暂停退回");
   host.start(action.from);
   if (host.live() !== action.from.digest) throw new Error("退回未完成，需人工检查");
-  host.healthy(action.online);
   host.save({ kind: "held", current: action.from, rejected: action.to });
+  host.healthy(action.online);
   return "已退回，暂停自动更新";
 }
 

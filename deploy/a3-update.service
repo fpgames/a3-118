@@ -1,0 +1,12 @@
+[Unit]
+Description=A3-118 server and web update
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/a3-118/deploy
+ExecStart=/usr/bin/node /opt/a3-118/tools/update/run.ts apply
+UMask=0077
+TimeoutStartSec=25min
+NoNewPrivileges=true

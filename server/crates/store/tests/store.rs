@@ -23,6 +23,7 @@ fn placing() -> Placing {
     let by = Person::parse("someone").unwrap();
     let key = OrderKey::parse("order-000000000001").unwrap();
     Placing {
+        sessions: Box::default(),
         review: None,
         key,
         spec: Spec::parse(draft).unwrap(),
@@ -35,6 +36,7 @@ fn placing() -> Placing {
 fn order(stage: Stage) -> Order {
     let Placing { key, spec, by, pipeline, commit, .. } = placing();
     Order {
+        sessions: Box::default(),
         review: None,
         id: OrderId(12),
         key,
@@ -62,6 +64,7 @@ fn order(stage: Stage) -> Order {
 
 fn run(number: u64, state: RunState) -> Run {
     Run {
+        permission: None,
         kind: RunKind::Work,
         id: RunId::parse(&format!("run-{number:012}")).unwrap(),
         machine: MachineId::parse("mac-7").unwrap(),
@@ -248,6 +251,7 @@ async fn projects_keep_the_same_numbers_apart() {
                 repo: repo.clone(),
                 given: BTreeMap::new(),
                 fits: BTreeMap::new(),
+                sessions: Box::default(),
                 review: a3_core::ReviewPolicy::default(),
             }),
         )

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the published A3-118 server image
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=15min
+Unit=a3-update.service
+
+[Install]
+WantedBy=timers.target
