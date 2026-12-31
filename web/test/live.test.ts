@@ -31,7 +31,7 @@ function world(orders: OrderView[]) {
   };
   const needs: LiveNeeds = {
     api: {
-      me: () => reply(() => ({ login: "someone", admin: true, owner: true })),
+      me: () => reply(() => ({ login: "someone", admin: true, owner: true, known: true })),
       shop: () =>
         reply(() => ({ repo_url: "https://github.com/someone/game", pipelines: [PIPELINE], problem })),
       orders: () => reply(() => [...server.values()], 15),

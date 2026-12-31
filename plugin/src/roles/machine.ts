@@ -106,6 +106,12 @@ const sheetOf = (work: Work): string | undefined =>
 const leadOf = (text: string, sheet: string): string =>
   text.endsWith(sheet) ? text.slice(0, -sheet.length).trimEnd() : text;
 
+const titled = (run: string, branch: string | undefined, repo: string | undefined): string => {
+  if (branch === undefined) return `工厂 ${run}`;
+  if (branch === "HEAD") return `工厂准备 ${repo?.split("/").at(-1) ?? ""}`;
+  return `工厂 #${branch.split("/").at(-1) ?? ""}`;
+};
+
 export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const waiting = new Map<string, Waiting>();
   const settled = new Set<string>();
@@ -195,7 +201,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const directory = projects.directory(repo ?? undefined);
     if (branch && !directory) throw new CindyError("NOT_READY", "这台电脑上的项目还没准备好", true);
     const place = directory && branch ? { project: directory, branch } : undefined;
-    const title = branch ? `工厂 #${branch.split("/").at(-1) ?? ""}` : `工厂 ${run}`;
+    const title = titled(run, branch ?? undefined, repo ?? undefined);
     return open(run, await cindy.createSession(`${run}-open`, title, model, place));
   };
 

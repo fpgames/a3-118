@@ -166,8 +166,20 @@ export const Doing = z.object({
 });
 export type Doing = z.infer<typeof Doing>;
 
+export const FitKind = z.enum(["checking", "fit", "lacking"]);
+export type FitKind = z.infer<typeof FitKind>;
+
+export const FitView = z.object({
+  state: FitKind,
+  note: z.string().nullable().optional(),
+  at_ms: z.int().nonnegative(),
+  checks: z.array(Check).optional(),
+});
+export type FitView = z.infer<typeof FitView>;
+
 export const Lent = z.object({
   repo: z.string(),
+  fit: FitView.nullable().optional(),
   project: ProjectState.nullable().optional(),
   pipelines: z.array(z.string()).nullable().optional(),
 });
@@ -461,8 +473,11 @@ export const EventView = z.object({
 });
 export type EventView = z.infer<typeof EventView>;
 
-export const Me = z.object({ login: z.string(), admin: z.boolean(), owner: z.boolean() });
+export const Me = z.object({ login: z.string(), admin: z.boolean(), owner: z.boolean(), known: z.boolean() });
 export type Me = z.infer<typeof Me>;
+
+export const Waiting = z.object({ order: z.int().nonnegative(), title: z.string(), step: z.string() });
+export type Waiting = z.infer<typeof Waiting>;
 
 export const ProjectView = z.object({
   repo: z.string(),
@@ -470,6 +485,7 @@ export const ProjectView = z.object({
   admin: z.boolean(),
   working: z.int().nonnegative(),
   asking: z.int().nonnegative(),
+  waiting: z.array(Waiting),
   machines: z.array(z.string()),
   pipelines: z.array(z.string()),
   problem: z.string().nullable().optional(),
@@ -484,6 +500,23 @@ export type GiveMachine = z.infer<typeof GiveMachine>;
 
 export const AddProject = z.object({ repo: z.string(), machines: z.array(GiveMachine).optional() });
 export type AddProject = z.infer<typeof AddProject>;
+
+export const Choice = z.object({ repo: z.string(), private: z.boolean(), added: z.boolean() });
+export type Choice = z.infer<typeof Choice>;
+
+export const Choices = z.object({
+  projects: z.array(Choice),
+  more_url: z.string().nullable().optional(),
+  problem: z.string().nullable().optional(),
+});
+export type Choices = z.infer<typeof Choices>;
+
+export const Preview = z.object({
+  pipelines: z.array(PipelineView),
+  ready_made: z.boolean(),
+  problem: z.string().nullable().optional(),
+});
+export type Preview = z.infer<typeof Preview>;
 
 export const GiveMachines = z.object({ machines: z.array(GiveMachine) });
 export type GiveMachines = z.infer<typeof GiveMachines>;

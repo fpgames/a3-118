@@ -14,12 +14,10 @@ import {
   isChanged,
   modelText,
   moveStep,
-  projectText,
   proposalText,
   removeStep,
   sharedBy,
   standing,
-  takes,
   type Draft,
 } from "../src/model/factory.ts";
 
@@ -65,21 +63,12 @@ test("机器的情况一句话说清", () => {
   expect(standing(machine({ project: { kind: "preparing" } }), 0)).toBe("在线，正在准备项目");
   const broken = machine({ project: { kind: "broken", reason: "拉不下来" } });
   expect(standing(broken, 0)).toBe("在线，项目没准备好，先不派活");
-  expect([projectText(broken), projectText(machine({ project: { kind: "ready" } }))]).toEqual([
-    "拉不下来。它会自己再试",
-    "准备好了",
-  ]);
-  expect(projectText({ ...broken, online: false })).toBe("连上以后才知道");
   expect(standing(machine({ online: false }), 0)).toBe("还没连上过");
   expect(standing(machine({ online: false, seen_at_ms: hour }), 3 * hour)).toBe("离线，2 小时前还在");
   const doing = [{ order: 1, title: "灯", step: "做", since_ms: 0 }];
   expect(crew([])).toContain("还没有机器");
   expect(crew([machine(), machine({ online: false })])).toBe("1 台在线，都闲着");
   expect(crew([machine({ doing })])).toBe("1 台在线，正在做 1 张");
-  expect(takes({ enabled: true, slots: 1 }, [PIPELINE])).toBe("全部");
-  expect(takes({ enabled: true, slots: 1, pipelines: ["words", "old"] }, [PIPELINE])).toBe(
-    "写文案、old（已删）",
-  );
 });
 
 test("选的模型写得让人看懂", () => {

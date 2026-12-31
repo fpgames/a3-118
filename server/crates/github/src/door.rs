@@ -157,8 +157,8 @@ impl Door {
         for Place { id } in installed.into_iter().flat_map(|installed| installed.installations) {
             for page in 1..=PAGES {
                 let path = format!("/user/installations/{id}/repositories?per_page={PAGE}&page={page}");
-                let shelf: Option<Shelf> = theirs.get(&path).await?;
-                let listed = shelf.map(|shelf| shelf.repositories).unwrap_or_default();
+                let found: Option<Shelf> = theirs.get(&path).await?;
+                let listed = found.map(|shelf| shelf.repositories).unwrap_or_default();
                 let last = listed.len() < PAGE;
                 let mine = listed.into_iter().filter(|listed| listed.permissions.admin);
                 offers.extend(mine.filter_map(|Listed { full_name, private, .. }| {

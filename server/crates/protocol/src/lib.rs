@@ -720,12 +720,20 @@ pub struct MachineView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiting {
+    pub order: u64,
+    pub title: String,
+    pub step: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectView {
     pub repo: String,
     pub repo_url: String,
     pub admin: bool,
     pub working: usize,
     pub asking: usize,
+    pub waiting: Vec<Waiting>,
     pub machines: Vec<String>,
     pub pipelines: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

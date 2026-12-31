@@ -12,6 +12,8 @@
 | 我是谁，是不是项目的管理员、工厂的主人 | `GET /v1/me` |
 | 我能看的项目，各自有几张在做、几张等人 | `GET /v1/projects` |
 | 加一个项目、移除一个 | `POST /v1/projects`、`DELETE /v1/projects/{主人}/{仓库}` |
+| 我能加的项目，和去 GitHub 上勾选的地址 | `GET /v1/choices` |
+| 加之前先看一个项目里有没有流水线 | `GET /v1/choices/{主人}/{仓库}` |
 | 给项目用哪几台机器，各接哪些流水线 | `PUT /v1/projects/{主人}/{仓库}/machines` |
 | 工作仓库和它的流水线，配置写错时错在哪 | `GET /v1/shop` |
 | 看所有订单、看一张 | `GET /v1/orders`、`GET /v1/orders/{id}` |
@@ -26,6 +28,7 @@
 | 同意接入并起名字，或者不要 | `POST`、`DELETE /v1/knocks/{number}` |
 | 自己写程序接入：加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
 | 改机器的设置、移除 | `PUT`、`DELETE /v1/machines/{name}` |
+| 再查一次机器缺不缺这个项目要的东西 | `POST /v1/machines/{name}/check` |
 | 那台电脑上有哪些模型，现问现答 | `GET /v1/machines/{name}/models` |
 | 流水线的全文、每一步选的模型、没生效的改动 | `GET /v1/workshop` |
 | 给一步选模型 | `PUT /v1/workshop/models` |

@@ -1,32 +1,32 @@
 import { useEffect, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
-import type { KnockView, MachineView, PipelineView, Tuning } from "../generated/protocol.ts";
-import { MOST_SLOTS, crew, modelText, projectText, standing, takes } from "../model/factory.ts";
+import type { KnockView, MachineView, Tuning } from "../generated/protocol.ts";
+import { MOST_SLOTS, crew, modelText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
+import { isReady, readiness, short } from "../model/project.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
-import { Count, Field, Segments } from "../parts/field.tsx";
+import { Count, Field } from "../parts/field.tsx";
+import { within } from "../parts/here.ts";
 import { go, useNow } from "../parts/hooks.ts";
 import { Models } from "./models.tsx";
 
 interface MachinesProps {
   readonly api: Api;
-  readonly admin: boolean;
   readonly machines: readonly MachineView[];
-  readonly pipelines: readonly PipelineView[];
   readonly refresh: () => void;
 }
 
 const LOOK_AGAIN_MS = 3_000;
 
-function lamp({ online, tuning, project }: MachineView): string {
+function lamp({ online, tuning, projects }: MachineView): string {
   if (!online) return "off";
-  return tuning.enabled && (project?.kind ?? "ready") === "ready" ? "" : "held";
+  return tuning.enabled && projects.some(isReady) ? "" : "held";
 }
 
 type Asked = { readonly kind: "join" } | { readonly kind: "tune" | "remove"; readonly machine: string };
 
-export function Machines({ api, admin, machines, pipelines, refresh }: MachinesProps) {
+export function Machines({ api, machines, refresh }: MachinesProps) {
   const nowMs = useNow(1_000);
   const [asked, setAsked] = useState<Asked>();
   const [problem, setProblem] = useState("");
@@ -45,47 +45,42 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
       <div class="head">
         <h1>机器</h1>
         <p>{crew(machines)}</p>
-        {admin && (
-          <div class="doings">
-            <Small
-              onClick={() => {
-                setAsked({ kind: "join" });
-              }}
-            >
-              加一台机器
-            </Small>
-          </div>
-        )}
+        <div class="doings">
+          <Small
+            onClick={() => {
+              setAsked({ kind: "join" });
+            }}
+          >
+            加一台机器
+          </Small>
+        </div>
       </div>
-      {!admin && <p class="hint">只有仓库的管理员能改，你可以看。</p>}
       {problem !== "" && <p class="problem">{problem}</p>}
-      {admin && <Knocks api={api} refresh={refresh} />}
+      <Knocks api={api} refresh={refresh} />
       {machines.map((machine) => (
         <section key={machine.machine} class={`machine ${machine.online ? "" : "away"}`}>
           <header>
             <span class={`lamp ${lamp(machine)}`} />
             <h2>{machine.machine}</h2>
             <span class="standing">{standing(machine, nowMs)}</span>
-            {admin && (
-              <div class="doings">
-                <Small
-                  onClick={() =>
-                    void tune(machine, { enabled: !machine.tuning.enabled }).then((refused) => {
-                      setProblem(refused ?? "");
-                    })
-                  }
-                >
-                  {machine.tuning.enabled ? "暂停接活" : "恢复接活"}
-                </Small>
-                <Small
-                  onClick={() => {
-                    setAsked({ kind: "tune", machine: machine.machine });
-                  }}
-                >
-                  改设置
-                </Small>
-              </div>
-            )}
+            <div class="doings">
+              <Small
+                onClick={() =>
+                  void tune(machine, { enabled: !machine.tuning.enabled }).then((refused) => {
+                    setProblem(refused ?? "");
+                  })
+                }
+              >
+                {machine.tuning.enabled ? "暂停接活" : "恢复接活"}
+              </Small>
+              <Small
+                onClick={() => {
+                  setAsked({ kind: "tune", machine: machine.machine });
+                }}
+              >
+                改设置
+              </Small>
+            </div>
           </header>
           <div class="machine-body">
             <div>
@@ -93,29 +88,44 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
               {machine.doing.length === 0 && <p class="hint">手上没有活</p>}
               {machine.doing.map((doing) => (
                 <a
-                  key={doing.order}
+                  key={`${doing.repo ?? ""} ${doing.order}`}
                   class="job"
-                  href={`/o/${doing.order}`}
+                  href={within(doing.repo ?? "", `/o/${doing.order}`)}
                   onClick={(event) => {
                     event.preventDefault();
-                    go(`/o/${doing.order}`);
+                    go(within(doing.repo ?? "", `/o/${doing.order}`));
                   }}
                 >
                   <span>#{doing.order}</span>
                   <b>{doing.title}</b>
                   <i>
+                    {doing.repo ? `${short(doing.repo)} · ` : ""}
                     {doing.step} · {doing.prompted ? "等你点" : clock(nowMs - doing.since_ms)}
                   </i>
                 </a>
               ))}
             </div>
             <dl>
-              <dt>项目</dt>
-              <dd class={machine.project?.kind === "broken" ? "problem" : ""}>{projectText(machine)}</dd>
+              <dt>给哪些项目用</dt>
+              <dd>
+                {machine.projects.length === 0 && "还没有给哪个项目用"}
+                {machine.projects.map((lent) => (
+                  <a
+                    key={lent.repo}
+                    class="lent"
+                    href={within(lent.repo, "/machines")}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      go(within(lent.repo, "/machines"));
+                    }}
+                  >
+                    {short(lent.repo)}
+                    {!isReady(lent) && <i>{readiness(machine, lent)}</i>}
+                  </a>
+                ))}
+              </dd>
               <dt>同时最多做</dt>
               <dd>{machine.tuning.slots} 张</dd>
-              <dt>接哪些流水线</dt>
-              <dd>{takes(machine.tuning, pipelines)}</dd>
               <dt>默认模型</dt>
               <dd>{modelText(machine.tuning.model) ?? "跟着 Cindy 的默认"}</dd>
               <dt>插件版本</dt>
@@ -130,7 +140,6 @@ export function Machines({ api, admin, machines, pipelines, refresh }: MachinesP
         <Tune
           api={api}
           machine={about}
-          pipelines={pipelines}
           tune={(more) => tune(about, more)}
           remove={() => {
             setAsked({ kind: "remove", machine: about.machine });
@@ -313,24 +322,17 @@ function Admit({ api, number, done, close }: AdmitProps) {
 interface TuneProps {
   readonly api: Api;
   readonly machine: MachineView;
-  readonly pipelines: readonly PipelineView[];
   readonly tune: (more: Partial<Tuning>) => Promise<string | undefined>;
   readonly remove: () => void;
   readonly close: () => void;
 }
 
-function Tune({ api, machine, pipelines, tune, remove, close }: TuneProps) {
+function Tune({ api, machine, tune, remove, close }: TuneProps) {
   const { tuning, machine: name } = machine;
   const [problem, setProblem] = useState("");
   const [choosing, setChoosing] = useState(false);
   const set = async (more: Partial<Tuning>): Promise<void> => {
     setProblem((await tune(more)) ?? "");
-  };
-  const only = tuning.pipelines ?? undefined;
-  const toggle = (id: string): void => {
-    const next = only?.includes(id) === true ? only.filter((one) => one !== id) : [...(only ?? []), id];
-    if (next.length === 0) setProblem("至少接一条流水线。都不想接，就点「暂停接活」");
-    else void set({ pipelines: next });
   };
   if (choosing)
     return (
@@ -357,33 +359,6 @@ function Tune({ api, machine, pipelines, tune, remove, close }: TuneProps) {
           to={MOST_SLOTS}
           change={(slots) => void set({ slots })}
         />
-      </Field>
-      <Field name="接哪些流水线">
-        <Segments
-          label="接哪些流水线"
-          options={[
-            { id: "all", name: "全部" },
-            { id: "some", name: "只接选中的" },
-          ]}
-          chosen={only ? "some" : "all"}
-          choose={(id) => void set({ pipelines: id === "all" ? null : pipelines.map((one) => one.id) })}
-        />
-        {only && (
-          <div class="checks">
-            {pipelines.map(({ id, name: title }) => (
-              <label key={id}>
-                <input
-                  type="checkbox"
-                  checked={only.includes(id)}
-                  onChange={() => {
-                    toggle(id);
-                  }}
-                />
-                {title}
-              </label>
-            ))}
-          </div>
-        )}
       </Field>
       <Field name="默认模型" hint="没有单独选模型的步骤，都用它">
         <button

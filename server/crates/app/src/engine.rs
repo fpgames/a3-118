@@ -30,6 +30,7 @@ use crate::{
 
 const LINE_DEPTH: usize = 64;
 const WAITING_NEWS: usize = 64;
+const WAITING_SHOWN: usize = 5;
 const HIDDEN: &str = "原因里有不能公开的内容，到那台电脑的会话里看";
 
 struct Line {
@@ -400,7 +401,9 @@ impl Engine {
         tuning: a3_core::Tuning,
         at: Option<RepoId>,
     ) -> Result<Receipt, Refusal> {
-        let site = at.or_else(|| self.works.only().cloned()).and_then(|repo| self.works.site(&repo));
+        let lent: Vec<_> = self.works.given_to(&machine).cloned().collect();
+        let alone = if let [only] = lent.as_slice() { Some(only.clone()) } else { None };
+        let site = at.or(alone).and_then(|repo| self.works.site(&repo));
         if let Some(mut site) = site.filter(|site| site.given.contains_key(&machine)) {
             if !tuning.is_sound() {
                 return Err(Refusal::BadTuning);
@@ -542,6 +545,7 @@ impl Engine {
             shop: self.front(repo, factory),
             working: count(|stage| matches!(stage, Stage::Working { .. })),
             asking: count(|stage| matches!(stage, Stage::Asking { .. } | Stage::Stopped { .. })),
+            waiting: factory.orders().filter_map(waits).take(WAITING_SHOWN).collect(),
             machines: self.works.site(repo)?.given.into_keys().collect(),
         })
     }
@@ -1074,6 +1078,23 @@ async fn stamped(people: &mut Option<mpsc::UnboundedReceiver<Stamped>>) -> Optio
         Some(people) => people.recv().await,
         None => None,
     }
+}
+
+fn waits(order: &Order) -> Option<(OrderId, String, String)> {
+    let what = match &order.stage {
+        Stage::Asking { step } => order.pipeline.step(step).map(|step| step.name.clone())?,
+        Stage::Stopped { .. } => "停下来了".to_owned(),
+        Stage::Opening
+        | Stage::Queued { .. }
+        | Stage::Working { .. }
+        | Stage::Recording
+        | Stage::Finishing
+        | Stage::Ready
+        | Stage::Cancelling
+        | Stage::Merged
+        | Stage::Cancelled => return None,
+    };
+    Some((order.id, order.spec.title().to_owned(), what))
 }
 
 fn answer<T>(reply: oneshot::Sender<T>, value: T) {

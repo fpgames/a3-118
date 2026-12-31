@@ -128,6 +128,7 @@ pub struct Summary {
     pub shop: Shopfront,
     pub working: usize,
     pub asking: usize,
+    pub waiting: Vec<(OrderId, String, String)>,
     pub machines: Vec<MachineId>,
 }
 

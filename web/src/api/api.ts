@@ -1,11 +1,13 @@
 import { z } from "zod";
 import {
   Catalog,
+  Choices,
   EventView,
   KnockView,
   MachineView,
   Me,
   OrderView,
+  Preview,
   ProjectView,
   Proposal,
   ResultReply,
@@ -15,6 +17,7 @@ import {
   type Chosen,
   type Command,
   type CommandOrder,
+  type GiveMachine,
   type JoinMachine,
   type PlaceOrder,
   type SavePipeline,
@@ -28,6 +31,13 @@ export type Answer<T> =
 
 export interface Api {
   readonly projects: () => Promise<Answer<ProjectView[]>>;
+  readonly choices: () => Promise<Answer<Choices>>;
+  readonly preview: (repo: string) => Promise<Answer<Preview>>;
+  readonly add: (repo: string, machines: readonly GiveMachine[]) => Promise<Answer<ResultReply>>;
+  readonly shut: (repo: string) => Promise<Answer<ResultReply>>;
+  readonly give: (repo: string, machines: readonly GiveMachine[]) => Promise<Answer<ResultReply>>;
+  readonly everyMachine: () => Promise<Answer<MachineView[]>>;
+  readonly check: (machine: string) => Promise<Answer<ResultReply>>;
   readonly me: () => Promise<Answer<Me>>;
   readonly shop: () => Promise<Answer<Shop>>;
   readonly orders: () => Promise<Answer<OrderView[]>>;
@@ -104,6 +114,13 @@ export function createApi(send: typeof fetch, project?: string): Api {
   const proposal = (number: number): string => `${here}/workshop/proposals/${number}`;
   return {
     projects: () => ask(z.array(ProjectView), "/v1/projects"),
+    choices: () => ask(Choices, "/v1/choices"),
+    preview: (repo) => ask(Preview, `/v1/choices/${repo}`),
+    add: (repo, machines) => ask(ResultReply, "/v1/projects", { repo, machines }),
+    shut: (repo) => ask(ResultReply, `/v1/projects/${repo}`, {}, "DELETE"),
+    give: (repo, machines) => ask(ResultReply, `/v1/projects/${repo}/machines`, { machines }, "PUT"),
+    everyMachine: () => ask(z.array(MachineView), "/v1/machines"),
+    check: (name) => ask(ResultReply, `${here}/machines/${encodeURIComponent(name)}/check`, {}),
     machines: () => ask(z.array(MachineView), `${here}/machines`),
     knocks: () => ask(z.array(KnockView), "/v1/knocks"),
     admit: (number, name) => ask(ResultReply, knock(number), { machine: name } satisfies JoinMachine),

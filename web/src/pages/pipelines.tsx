@@ -33,6 +33,7 @@ import { lookable } from "../model/shelf.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Count, Field, Segments } from "../parts/field.tsx";
+import { useHere } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
 import { Select } from "../parts/menu.tsx";
 import { Models } from "./models.tsx";
@@ -62,6 +63,7 @@ interface PipelinesProps {
 }
 
 export function Pipelines(props: PipelinesProps) {
+  const here = useHere();
   const { api, admin, workshop, machines, chosen, refresh } = props;
   const { pipelines } = workshop;
   const [fresh, setFresh] = useState<Draft>();
@@ -76,7 +78,7 @@ export function Pipelines(props: PipelinesProps) {
   };
   const start = (made: Draft): void => {
     setFresh(made);
-    go(`/pipelines/${made.pipeline.id}`);
+    go(here(`/pipelines/${made.pipeline.id}`));
   };
   const settled = async (): Promise<void> => {
     put(undefined);
@@ -115,7 +117,7 @@ export function Pipelines(props: PipelinesProps) {
                 type="button"
                 aria-current={one.id === id}
                 onClick={() => {
-                  go(`/pipelines/${one.id}`);
+                  go(here(`/pipelines/${one.id}`));
                 }}
               >
                 <b>{name || "还没起名"}</b>
