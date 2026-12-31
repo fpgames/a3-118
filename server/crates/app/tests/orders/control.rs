@@ -723,3 +723,39 @@ async fn a_hundred_orders_at_once_all_start_and_finish() {
         server.ready(*number).await;
     }
 }
+
+#[tokio::test]
+async fn the_machine_tidies_up_after_the_merge_even_if_everything_restarts() {
+    let (github, database) = (workshop().await, Database::new().await);
+    let server = Server::with(&github, &database).await;
+    let machine = server.machine();
+    let (merged, open) = (server.place("one").await, server.place("one").await);
+    server.ready(merged).await;
+    server.ready(open).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(machine.tidied().is_empty(), "还没合并就不清");
+    let run = machine.seen()[0].get("run").cloned();
+    drop(machine);
+    github.merge(merged + 1);
+    server.until(merged, "合并", |order| order.state == OrderState::Merged).await;
+    drop(server);
+
+    let server = Server::with(&github, &database).await;
+    let machine = server.machine();
+    let swept = async {
+        while machine.tidied().is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(SOON, swept).await.expect("机器一连上就该清");
+    sleep(Duration::from_millis(100)).await;
+    let tidied = only(machine.tidied());
+    assert_eq!((tidied.get("run"), tidied.get("session")), (run.as_ref(), Some(&json!("s-main"))));
+    drop((server, machine));
+
+    let server = Server::with(&github, &database).await;
+    let machine = server.machine();
+    server.online("mac-7", true).await;
+    sleep(Duration::from_millis(200)).await;
+    assert!(machine.tidied().is_empty(), "清过的不再清");
+}

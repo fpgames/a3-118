@@ -23,6 +23,7 @@ export interface RawCindy {
     readonly send: Call;
     readonly getRun: Call;
     readonly cancel: Call;
+    readonly archive?: Call;
     readonly readMessages: Call;
     readonly setModel: Call;
     readonly getTeam: Call;
@@ -338,6 +339,11 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     },
     cancel: async (hostRun, requestKey) => {
       await ask(raw.tasks.cancel, { runId: hostRun, requestKey }, Run, "让会话停手");
+    },
+    archive: async (session) => {
+      const { archive } = raw.tasks;
+      if (!archive) throw new CindyError("TOO_OLD", "这个版本的 Cindy 不能归档会话，更新后才清得掉", false);
+      await ask(archive, { taskId: session }, z.unknown(), "归档会话");
     },
     readMessage: async (session, message) => {
       let after: string | undefined;

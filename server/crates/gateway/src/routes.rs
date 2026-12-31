@@ -116,6 +116,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/runs/{run}/prompt", post(prompted))
         .route("/v1/runs/{run}/question", post(questioned))
         .route("/v1/runs/{run}/replies/{number}", post(heard))
+        .route("/v1/runs/{run}/tidied", post(tidied))
         .route("/v1/runs/{run}/code", post(push).layer(DefaultBodyLimit::max(CODE_LIMIT)))
         .route("/v1/runs/{run}/inputs", post(inputs))
         .route("/v1/runs/{run}/result", post(finish))
@@ -370,7 +371,7 @@ async fn listen(
     };
     let version = version.filter(plain);
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
-    let Listening { repos, backlog, replies, coming } =
+    let Listening { repos, backlog, replies, tidies, coming } =
         gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
     let link = |key: &String, Checkout { repo, name }: Checkout| {
         let path = format!("/git/{key}/{name}.git");
@@ -387,9 +388,10 @@ async fn listen(
         repos,
     };
     let hello = Event::default().event(wire::event::HELLO).json_data(hello);
+    let tidies = tidies.into_iter().map(|(run, session)| Call::Tidy { run, session });
     let backlog = backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel)));
-    let calls =
-        stream::iter(backlog.chain(replies.into_iter().map(Call::Reply))).chain(ReceiverStream::new(coming));
+    let calls = stream::iter(backlog.chain(replies.into_iter().map(Call::Reply)).chain(tidies))
+        .chain(ReceiverStream::new(coming));
     let calls = calls.map(|call| match call {
         Call::Do(parcel) => {
             let work = convert::work(*parcel);
@@ -400,6 +402,10 @@ async fn listen(
             Event::default().event(wire::event::DROPPED).json_data(dropped)
         }
         Call::Reply(reply) => Event::default().event(wire::event::REPLY).json_data(convert::reply(reply)),
+        Call::Tidy { run, session } => {
+            let tidy = wire::Tidy { run: run.to_string(), session: session.to_string() };
+            Event::default().event(wire::event::TIDY).json_data(tidy)
+        }
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
     let events = stream::iter([hello]).chain(calls).map(|event| Ok(event.expect("这些类型都能写成 JSON")));
@@ -706,6 +712,16 @@ async fn heard(
 ) -> Result<Json<wire::ResultReply>, Problem> {
     let run = RunId::parse(&run)?;
     let receipt = gate.ask(|reply| Request::Heard { run, machine, number, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn tidied(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path(run): Path<String>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let run = RunId::parse(&run)?;
+    let receipt = gate.ask(|reply| Request::Tidied { run, machine, reply }).await??;
     Ok(Json(convert::receipt(receipt)))
 }
 

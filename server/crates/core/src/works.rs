@@ -126,6 +126,7 @@ impl Works {
             | Event::Prompted { run, .. }
             | Event::Questioned { run, .. }
             | Event::Heard { run, .. }
+            | Event::Tidied { run, .. }
             | Event::Offered { run, .. }
             | Event::Stored { run, .. }
             | Event::Pushed { run, .. }

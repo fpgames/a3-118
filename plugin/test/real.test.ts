@@ -51,6 +51,7 @@ test("让会话停手时带着操作编号", async () => {
     return Promise.resolve({ status: "stopping" });
   };
   await realCindy(raw({ cancel }), unused).cancel("h1", "r1-cancel");
+  await expect(realCindy(raw({}), unused).archive("s-1")).rejects.toThrow("不能归档");
   expect(asked).toEqual([{ runId: "h1", requestKey: "r1-cancel" }]);
 });
 

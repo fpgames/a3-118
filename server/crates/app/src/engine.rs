@@ -241,6 +241,10 @@ impl Engine {
             Request::Heard { run, machine, number, reply } => {
                 answer(reply, self.apply(None, Event::Heard { run, machine, number }).await);
             }
+            Request::Tidied { run, machine, reply } => {
+                info!(%run, %machine, "工作目录清掉了");
+                answer(reply, self.apply(None, Event::Tidied { run, machine }).await);
+            }
             Request::MayPush { run, machine, session, reply } => {
                 answer(reply, self.may_push(&run, &machine, &session).await);
             }
@@ -935,11 +939,12 @@ impl Engine {
         let (_, moves) = self.works.apply(None, event, (self.world.now_ms)())?;
         self.keep().await;
         let (mut backlog, mut others): (Vec<Parcel>, Vec<Move>) = (Vec::new(), Vec::new());
-        let mut replies = Vec::new();
+        let (mut replies, mut tidies) = (Vec::new(), Vec::new());
         for Move { repo, action } in moves {
             match action {
                 Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
                 Action::Reply { reply, .. } => replies.push(reply),
+                Action::Tidy { run, session, .. } => tidies.push((run, session)),
                 action @ (Action::Start { .. }
                 | Action::Prepare { .. }
                 | Action::Write(_)
@@ -963,7 +968,7 @@ impl Engine {
             old.watcher.abort();
         }
         self.act(others).await;
-        Ok(Listening { repos, backlog, replies, coming })
+        Ok(Listening { repos, backlog, replies, tidies, coming })
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
@@ -1025,6 +1030,11 @@ impl Engine {
                 Action::Reply { machine, reply } => {
                     if self.lines.contains_key(&machine) {
                         self.send(machine, Call::Reply(reply)).await;
+                    }
+                }
+                Action::Tidy { machine, run, session } => {
+                    if self.lines.contains_key(&machine) {
+                        self.send(machine, Call::Tidy { run, session }).await;
                     }
                 }
                 Action::Prepare { machine } => {

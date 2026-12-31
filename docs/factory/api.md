@@ -55,6 +55,7 @@
 | 会话弹出了卡片在等人，或者有人点掉了 | `POST /v1/runs/{id}/prompt` |
 | 会话有事要下单的人定，交上问题和能选的做法 | `POST /v1/runs/{id}/question` |
 | 答案送到会话里了 | `POST /v1/runs/{id}/replies/{number}` |
+| 合并了的单子，工作目录清掉了 | `POST /v1/runs/{id}/tidied` |
 | 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |

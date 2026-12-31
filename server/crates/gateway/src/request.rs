@@ -26,6 +26,7 @@ pub enum Call {
     Do(Box<Parcel>),
     Drop(RunId),
     Reply(Reply),
+    Tidy { run: RunId, session: SessionId },
     Look(String),
 }
 
@@ -34,6 +35,7 @@ pub struct Listening {
     pub repos: Vec<Checkout>,
     pub backlog: Vec<Parcel>,
     pub replies: Vec<Reply>,
+    pub tidies: Vec<(RunId, SessionId)>,
     pub coming: mpsc::Receiver<Call>,
 }
 
@@ -399,6 +401,11 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         number: u32,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Tidied {
+        run: RunId,
+        machine: MachineId,
         reply: oneshot::Sender<Result<Receipt, Refusal>>,
     },
     MayPush {
