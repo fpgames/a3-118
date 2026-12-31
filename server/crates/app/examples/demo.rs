@@ -341,6 +341,8 @@ async fn main() {
     let config = Config::parse(Settings {
         repo: REPO.to_owned(),
         token: TOKEN.to_owned(),
+        app_id: String::new(),
+        app_key: String::new(),
         sign_key: "k".repeat(40),
         api: github.url.clone(),
         web: github.url.clone(),
@@ -350,11 +352,13 @@ async fn main() {
     .unwrap();
     let login =
         LoginSettings { address: URL.to_owned(), id: "app-id".to_owned(), secret: "app-secret".to_owned() };
-    let door = Some(Door::new(&config, login).unwrap());
+    let (keeping, people) = tokio::sync::mpsc::unbounded_channel();
+    let door = Some(Door::new(&config, login, keeping).unwrap());
     let code = env::temp_dir().join("a3-118-demo-code");
+    let people = Some(people);
     let supply = Some(Supply::new(config, code));
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
-    let tools = Tools { storage: Some(storage().await), supply, door, store };
+    let tools = Tools { storage: Some(storage().await), supply, door, people, store };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };

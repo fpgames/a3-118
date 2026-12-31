@@ -8,9 +8,22 @@ use a3_core::{
 use a3_protocol::Catalog;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug)]
+pub struct Parcel {
+    pub repo: Option<RepoId>,
+    pub author: Option<Author>,
+    pub work: Work,
+}
+
 #[derive(Debug)]
 pub enum Call {
-    Do(Option<RepoId>, Box<Work>),
+    Do(Box<Parcel>),
     Drop(RunId),
     Look(String),
 }
@@ -18,7 +31,7 @@ pub enum Call {
 #[derive(Debug)]
 pub struct Listening {
     pub repos: Vec<Checkout>,
-    pub backlog: Vec<(Option<RepoId>, Work)>,
+    pub backlog: Vec<Parcel>,
     pub coming: mpsc::Receiver<Call>,
 }
 
@@ -116,6 +129,13 @@ pub struct Summary {
     pub working: usize,
     pub asking: usize,
     pub machines: Vec<MachineId>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Errand {
+    pub repo: RepoId,
+    pub order: OrderId,
+    pub author: Option<Author>,
 }
 
 #[derive(Debug)]
@@ -340,7 +360,7 @@ pub enum Request {
         run: RunId,
         machine: MachineId,
         session: SessionId,
-        reply: oneshot::Sender<Result<(RepoId, OrderId), Refusal>>,
+        reply: oneshot::Sender<Result<Errand, Refusal>>,
     },
     Pushed {
         run: RunId,

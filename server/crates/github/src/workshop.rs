@@ -169,7 +169,7 @@ impl Workspace {
             "head": BRANCH,
             "base": home.branch,
         });
-        let made = self.api.send(Method::POST, &format!("{}/pulls", home.path), &body).await?;
+        let made = self.say(Some(by), &format!("{}/pulls", home.path), &body).await?;
         Ok(self.proposed(made))
     }
 

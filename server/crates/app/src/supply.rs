@@ -6,8 +6,8 @@ use std::{
 };
 
 use a3_core::{OrderId, RepoId};
-use a3_gateway::{CodeCall, CodeSource, Trouble};
-use a3_github::{CodeError, Config, Depot, GitHubError, Heading, Mirror, Screen, Workspace};
+use a3_gateway::{CodeCall, CodeSource, Errand, Trouble};
+use a3_github::{Author, CodeError, Config, Depot, GitHubError, Heading, Mirror, Screen, Wallet, Workspace};
 use axum::{body::Body, http::header::CONTENT_TYPE, response::Response};
 use tracing::warn;
 
@@ -35,8 +35,9 @@ impl Supply {
         self.config.repo()
     }
 
-    pub(crate) fn workspace(&self, repo: &RepoId) -> Result<Workspace, GitHubError> {
-        Workspace::behind(self.config.at(repo.clone()), self.screen.clone())
+    pub(crate) fn workspace(&self, repo: &RepoId, wallet: Option<Wallet>) -> Result<Workspace, GitHubError> {
+        let workspace = Workspace::behind(self.config.at(repo.clone()), self.screen.clone())?;
+        Ok(workspace.speaking_for(wallet))
     }
 
     fn mirror(&self, repo: &RepoId) -> Result<Mirror, GitHubError> {
@@ -56,10 +57,14 @@ impl Supply {
         let (pushing, paging, fetching) = (self.clone(), self.clone(), self.clone());
         CodeSource {
             page: Arc::new(move |repo| paging.depot(repo).page().to_owned()),
-            take: Arc::new(move |repo, order, bundle| {
+            take: Arc::new(move |Errand { repo, order, author }, bundle| {
                 let depot = pushing.depot(&repo);
+                let author = author.map(|a3_gateway::Author { name, email }| Author { name, email });
                 Box::pin(async move {
-                    depot.push(order, &bundle).await.map_err(|problem| trouble(order, problem))
+                    depot
+                        .push(order, author.as_ref(), &bundle)
+                        .await
+                        .map_err(|problem| trouble(order, problem))
                 })
             }),
             fetch: Arc::new(move |repo, call| {

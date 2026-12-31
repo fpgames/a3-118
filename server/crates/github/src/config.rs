@@ -2,7 +2,7 @@ use std::fmt;
 
 use a3_core::RepoId;
 
-use crate::Screen;
+use crate::{Screen, keyring::Keyring};
 
 const SHORTEST_KEY: usize = 32;
 
@@ -10,8 +10,10 @@ const SHORTEST_KEY: usize = 32;
 pub enum ConfigError {
     #[error("A3_GITHUB_REPO 要写成「主人/仓库」")]
     Repo,
-    #[error("A3_GITHUB_TOKEN 没写，或者带了空格")]
+    #[error("A3_GITHUB_TOKEN 和 A3_GITHUB_APP_KEY 要写一个，不能带空格")]
     Token,
+    #[error("A3_GITHUB_APP_KEY 要写成私钥文件整个转成 base64 的一行，还要写 A3_GITHUB_APP_ID")]
+    AppKey,
     #[error("A3_GITHUB_SIGN_KEY 至少要 {SHORTEST_KEY} 个字符，不能有空格")]
     SignKey,
     #[error("A3_GITHUB_API 要写成 https:// 开头的地址")]
@@ -26,6 +28,8 @@ pub enum ConfigError {
 pub struct Settings {
     pub repo: String,
     pub token: String,
+    pub app_id: String,
+    pub app_key: String,
     pub sign_key: String,
     pub api: String,
     pub web: String,
@@ -36,7 +40,7 @@ pub struct Settings {
 #[derive(Clone)]
 pub struct Config {
     pub(crate) repo: RepoId,
-    pub(crate) token: String,
+    pub(crate) keyring: Keyring,
     pub(crate) sign_key: String,
     pub(crate) api: String,
     pub(crate) web: String,
@@ -52,10 +56,11 @@ impl fmt::Debug for Config {
 
 impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
-        let Settings { repo, token, sign_key, api, web, machines, mut secrets } = settings;
+        let Settings { repo, token, app_id, app_key, sign_key, api, web, machines, mut secrets } = settings;
         let repo = RepoId::parse(&repo).map_err(|_| ConfigError::Repo)?;
         let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
-        if !visible(&token) {
+        let has_app = !app_id.is_empty() || !app_key.is_empty();
+        if !has_app && !visible(&token) {
             return Err(ConfigError::Token);
         }
         if !visible(&sign_key) || sign_key.len() < SHORTEST_KEY {
@@ -75,9 +80,17 @@ impl Config {
         if let Some(name) = machines.iter().find(plain) {
             return Err(ConfigError::PlainMachine(name.clone()));
         }
-        secrets.extend([token.clone(), sign_key.clone()]);
+        let keyring = if has_app {
+            if !visible(&app_id) {
+                return Err(ConfigError::AppKey);
+            }
+            Keyring::app(app_id, &app_key, api.clone())?
+        } else {
+            Keyring::fixed(token.clone())
+        };
+        secrets.extend([token, app_key, sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
-        Ok(Self { repo, token, sign_key, api, web, machines, secrets })
+        Ok(Self { repo, keyring, sign_key, api, web, machines, secrets })
     }
 
     pub fn repo(&self) -> &RepoId {
@@ -102,6 +115,8 @@ mod tests {
         Settings {
             repo: "someone/game".to_owned(),
             token: "very-secret".to_owned(),
+            app_id: String::new(),
+            app_key: String::new(),
             sign_key: "k".repeat(32),
             api: "https://api.github.com/".to_owned(),
             web: "https://github.com".to_owned(),
@@ -125,6 +140,8 @@ mod tests {
             assert_eq!(Config::parse(settings).map(|_| ()), Err(ConfigError::Repo), "{repo}");
         }
         assert_eq!(bad(|it| it.token = String::new()), ConfigError::Token);
+        assert_eq!(bad(|it| it.app_id = "Iv1".to_owned()), ConfigError::AppKey);
+        assert_eq!(bad(|it| it.app_key = "AAAA".to_owned()), ConfigError::AppKey);
         assert_eq!(bad(|it| it.sign_key = "short".to_owned()), ConfigError::SignKey);
         assert_eq!(bad(|it| it.api = "http://api.example.com".to_owned()), ConfigError::Api);
         assert_eq!(bad(|it| it.web = "github.com".to_owned()), ConfigError::Web);

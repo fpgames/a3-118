@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, fmt, time::Duration};
 
 use a3_core::{
-    Entry, Given, Kept, Machine, MachineId, Model, Order, OrderId, OrderKey, PipelineId, Placing, RepoId,
-    Run, Site, StepId, StepKey,
+    Entry, Given, Kept, Machine, MachineId, Model, Order, OrderId, OrderKey, Person, PipelineId, Placing,
+    RepoId, Run, Site, StepId, StepKey,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -209,6 +209,25 @@ impl Store {
             old.execute(&mut *transaction).await?;
         }
         Ok(transaction.commit().await?)
+    }
+
+    pub async fn people(&mut self) -> Result<Vec<(Person, String)>, StoreError> {
+        let rows = sqlx::query!("SELECT name, sealed FROM people").fetch_all(&mut self.connection).await?;
+        Ok(rows.into_iter().filter_map(|row| Some((Person::parse(&row.name).ok()?, row.sealed))).collect())
+    }
+
+    pub async fn keep_person(&mut self, person: &Person, sealed: Option<&str>) -> Result<(), StoreError> {
+        let name = person.as_str().to_ascii_lowercase();
+        let written = match sealed {
+            Some(sealed) => sqlx::query!(
+                "INSERT INTO people (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET sealed = $2",
+                name,
+                sealed
+            ),
+            None => sqlx::query!("DELETE FROM people WHERE name = $1", name),
+        };
+        written.execute(&mut self.connection).await?;
+        Ok(())
     }
 
     pub async fn give_key(&mut self, id: &MachineId, key: &str) -> Result<(), StoreError> {
