@@ -15,6 +15,7 @@ const MINUTE_MS: u64 = 60_000;
 const PIPELINES: &str = r#"{"pipelines":{
     "one":{"steps":[{"id":"do","output":["image"]}]},
     "write":{"steps":[{"id":"do","output":["code"]}]},
+    "accept":{"steps":[{"id":"write","output":["code"]},{"id":"human","human":true,"back":"write"}]},
     "review":{"maxBack":2,"steps":[{"id":"do"},{"id":"check","name":"检查","team":true,"back":"do"}]},
     "poster":{"steps":[{"id":"sketch"},{"id":"pick","name":"你挑一张","human":true,"back":"sketch"},{"id":"paint"}]},
     "strict":{"steps":[{"id":"do"},{"id":"check"}]}}}"#;
@@ -137,7 +138,11 @@ impl Shop {
         for action in actions {
             match action {
                 Action::Send { work, .. } => {
-                    let main = work.session.clone().unwrap_or_else(|| session("main"));
+                    let main = if work.review {
+                        session(&format!("independent-{}", work.run))
+                    } else {
+                        work.session.clone().unwrap_or_else(|| session("main"))
+                    };
                     self.sent.push(work.clone());
                     self.tries(Event::Attached { run: work.run, machine: mac(), session: main }).unwrap();
                 }
@@ -832,7 +837,7 @@ impl Disk {
 impl Repo {
     fn write(&mut self, write: &Write) -> Event {
         match write.clone() {
-            Write::Issue(Placing { key, spec, by, pipeline, commit }) => {
+            Write::Issue(Placing { key, spec, by, pipeline, commit, .. }) => {
                 let known = self.orders.iter().find(|(_, found)| found.key == key).map(|(number, _)| *number);
                 let number = known.unwrap_or_else(|| {
                     let number = u64::try_from(self.orders.len()).unwrap() * 2 + 1;
@@ -932,7 +937,11 @@ impl Trial {
                 Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Prepare { .. } => {}
                 Action::Send { work, .. } => {
-                    let main = work.session.clone().unwrap_or_else(|| session("main"));
+                    let main = if work.review {
+                        session(&format!("independent-{}", work.run))
+                    } else {
+                        work.session.clone().unwrap_or_else(|| session("main"))
+                    };
                     self.sent.retain(|sent| sent.run != work.run);
                     self.sent.push(work.clone());
                     self.hear(Event::Attached { run: work.run, machine: mac(), session: main });
@@ -1419,4 +1428,106 @@ fn code_is_pushed_only_by_the_main_session_of_a_step_that_asks_for_it() {
     shop.command(1, Command::Cancel).unwrap();
     assert_eq!(by(&shop, mac(), "main"), Err(Refusal::AlreadyFinished(run.clone())));
     assert_eq!(shop.tries(pushed(&Code { commits: 3, ..code })), Err(Refusal::AlreadyFinished(run.clone())));
+}
+
+fn after_acceptance() -> Shop {
+    let mut shop = Shop::empty();
+    shop.does(Event::ReviewChanged {
+        policy: a3_core::ReviewPolicy {
+            revision: 0,
+            enabled: true,
+            auto_merge: true,
+            skill: Some(step("review")),
+            by: Some(someone()),
+        },
+    });
+    shop.does(placed(1, "灯", "accept"));
+    shop.does(Event::Opened { key: key(1), order: OrderId(12) });
+    shop.does(pull_opened(12));
+    accept_code(&mut shop, 1);
+    shop.does(Event::Connected { machine: mac(), version: Some("0.13.0".into()) });
+    shop
+}
+
+fn accept_code(shop: &mut Shop, n: usize) {
+    let code = Code { commit: n.to_string(), commits: 1, files: 1, added: 1, removed: 0 };
+    shop.does(Event::Pushed { run: run(shop.runs), machine: mac(), code });
+    shop.passes("main");
+    assert_eq!(shop.at(), "等人 human");
+    assert!(shop.order().formal().is_none());
+    shop.command(n, Command::Approve { note: "已实测".into() }).unwrap();
+    shop.writes_down();
+    assert_eq!(shop.at(), "Finishing");
+    shop.does(Event::Readied { order: OrderId(12) });
+}
+
+fn seen(shop: &Shop, head: &str, published: bool) -> Event {
+    let review = shop.order().formal().unwrap();
+    let version = a3_core::Version {
+        url: "pull/13".into(),
+        base: "base".into(),
+        head: head.to_owned(),
+        materials: "files".into(),
+    };
+    let observation = a3_core::Observation::Snapshot {
+        version,
+        brief: "按主线检查".into(),
+        ci: "等待".into(),
+        block: String::new(),
+        published,
+    };
+    Event::Observed { order: OrderId(12), generation: review.generation, observation: Box::new(observation) }
+}
+
+fn answer_review(shop: &mut Shop, answer: &str) {
+    let reviewer = session(&format!("independent-{}", run(shop.runs)));
+    shop.delivers(Outcome::Answered { session: reviewer, answer: answer.into() }).unwrap();
+}
+
+#[test]
+fn formal_rejection_returns_the_report_to_development_and_requires_human_acceptance_again() {
+    let mut shop = after_acceptance();
+    shop.does(seen(&shop, "first", false));
+    let work = shop.sent.last().unwrap();
+    assert!(work.review && work.session.is_none() && !work.delivers);
+    let reviewer = session(&format!("independent-{}", work.run));
+    assert_eq!(shop.factory.may_push(&work.run, &mac(), &reviewer), Err(Refusal::NoCodeHere));
+    let answer = "结论：需修改\n对象：pull/13 base first\n阻断项：lamp.rs:4 一直不亮，无法照明，请接电\n验收：未通过\n下一步：补测试";
+    answer_review(&mut shop, answer);
+    let ack = seen(&shop, "first", true);
+    shop.does(ack.clone());
+    shop.ignores(ack);
+    shop.writes_down();
+    assert_eq!(shop.at(), "在做 write");
+    let work = shop.sent.last().unwrap();
+    assert!(!work.review && work.text.contains(answer));
+    assert_eq!(work.session, Some(session("main")));
+    accept_code(&mut shop, 2);
+    shop.does(seen(&shop, "second", false));
+    assert!(shop.sent.last().unwrap().review);
+    assert_eq!(shop.order().formal().unwrap().previous, answer);
+}
+
+#[test]
+fn formal_stale_work_is_dropped_and_machine_failure_is_not_a_code_rejection() {
+    let mut shop = after_acceptance();
+    shop.does(seen(&shop, "first", false));
+    let old = run(shop.runs);
+    let stale = seen(&shop, "first", true);
+    shop.does(seen(&shop, "second", false));
+    assert!(shop.dropped.contains(&old));
+    shop.ignores(stale);
+    shop.ignores(Event::Finished {
+        run: old,
+        machine: mac(),
+        outcome: Outcome::Answered { session: session("old"), answer: "评审通过".into() },
+    });
+    shop.delivers(Outcome::Failed { session: None, reason: "机器断线".into() }).unwrap();
+    assert!(shop.order().formal().unwrap().status().contains("机器故障"));
+    assert_eq!(shop.order().returns(), 0);
+    shop.command(10, Command::Retry { note: String::new() }).unwrap();
+    shop.does(seen(&shop, "second", false));
+    answer_review(&mut shop, "结论：大概能过");
+    assert!(shop.order().formal().unwrap().can_retry());
+    assert_eq!(shop.order().returns(), 0);
 }

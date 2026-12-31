@@ -14,6 +14,7 @@ use crate::{
 
 pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
     wire::Work {
+        review: work.review.then_some(true),
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
         text: work.text,
@@ -23,6 +24,7 @@ pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
         team: work.team,
         model: work.model.map(model),
         branch: match work.order {
+            Some(_) if work.review => Some("HEAD".to_owned()),
             Some(OrderId(order)) => Some(format!("a3-118/{order}")),
             None => repo.as_ref().map(|_| "HEAD".to_owned()),
         },
@@ -196,10 +198,40 @@ fn pipeline(Pipeline { id, name, when, max_back, steps }: Pipeline) -> wire::Pip
     wire::PipelineView { id: id.to_string(), name, when, max_back, steps: steps.collect() }
 }
 
+fn review_view(review: &a3_core::Review) -> wire::ReviewView {
+    use a3_core::{Finding, Phase};
+    let report = if let Phase::Posted(report) = &review.phase { Some(report) } else { None };
+    let needs_help = review.needs_help();
+    let next = if let Some(r) = report
+        && r.finding != Finding::Pass
+    {
+        r.text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("下一步："))
+            .unwrap_or("请核对报告")
+            .to_owned()
+    } else if review.block.is_empty() && report.is_some() && !review.policy.auto_merge {
+        "请到 GitHub 核对报告，决定是否合并".to_owned()
+    } else {
+        review.block.clone()
+    };
+    wire::ReviewView {
+        status: review.status().to_owned(),
+        ci: review.ci.clone(),
+        next,
+        report: report.map(|r| r.text.clone()),
+        needs_help,
+        auto_merge: review.policy.auto_merge,
+        base: review.version.as_ref().map(|v| v.base.clone()),
+        head: review.version.as_ref().map(|v| v.head.clone()),
+    }
+}
+
 pub(crate) fn order(Shown { order, wait, machine }: Shown) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
     wire::OrderView {
+        review: order.formal().map(review_view),
         number,
         key: order.key.to_string(),
         title: order.spec.title().to_owned(),
@@ -340,6 +372,7 @@ pub(crate) fn event(Entry { seq, news, .. }: Entry) -> wire::EventView {
             let command = command_kind(command);
             wire::NewsView::Commanded { by: by.to_string(), command, step: step.map(text), note }
         }
+        NewsKind::Review { status } => wire::NewsView::Review { status },
         NewsKind::Finished => wire::NewsView::Finished,
         NewsKind::Merged => wire::NewsView::Merged,
         NewsKind::Cancelled => wire::NewsView::Cancelled,

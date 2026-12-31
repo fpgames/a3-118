@@ -4,6 +4,7 @@ mod app;
 mod ask;
 mod code;
 mod control;
+mod formal;
 mod many;
 mod ready;
 
@@ -201,7 +202,10 @@ impl Server {
             }
         };
         let Ok(order) = timeout(SOON, reached).await else {
-            panic!("没等到：{what}，现在是 {:?}", client.order(number).await.map(|order| order.state))
+            panic!(
+                "没等到：{what}，现在是 {:?}",
+                client.order(number).await.map(|order| (order.state, order.review))
+            )
         };
         order
     }

@@ -277,7 +277,12 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       if (place) {
         const target = { kind: "project", id: place.project };
         const apart = { useWorktree: true, baseRef: `origin/${place.branch}` };
-        const greeting = { requestKey, title, text: GREETING, permissionMode: "auto" };
+        const greeting = {
+          requestKey,
+          title,
+          text: GREETING,
+          permissionMode: place.review === true ? "ask" : "auto",
+        };
         const request = { target, ...greeting, ...apart, ...route };
         const { taskId } = await ask(raw.targets.send, request, Greeted, "在项目里开会话");
         const task = await ask(raw.tasks.get, { taskId }, Task, "找会话");

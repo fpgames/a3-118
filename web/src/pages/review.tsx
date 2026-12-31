@@ -65,6 +65,7 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
     }
   };
   const { enabled, skill, auto_merge: merge } = draft;
+  const unchanged = enabled === saved.enabled && skill === saved.skill && merge === saved.auto_merge;
   const missing = enabled && (!skill || !skills?.includes(skill));
   return (
     <Dialog title="正式 PR 评审" onClose={close}>
@@ -120,7 +121,7 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
       )}
       <div class="dialog-foot">
         <Small onClick={close}>取消</Small>
-        <Big disabled={busy || missing} onClick={() => void save()}>
+        <Big disabled={busy || missing || unchanged} onClick={() => void save()}>
           {merge ? "保存并授权" : "保存"}
         </Big>
       </div>

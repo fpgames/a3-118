@@ -1,6 +1,12 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
-use a3_core::{Edit, Event, Person, Proposal, RepoId, StepId, Write};
+use a3_core::{Edit, Event, Observation, Order, OrderId, Person, Proposal, RepoId, StepId, Write};
 use a3_gateway::Trouble;
 use a3_github::{EditError, GitHubError, Workspace};
 use tokio::{
@@ -27,6 +33,7 @@ type Reply<T> = oneshot::Sender<Result<T, Trouble>>;
 #[derive(Debug)]
 pub(crate) enum Errand {
     Write(Write),
+    Inspect { order: Box<Order>, authorized: bool, current: Arc<AtomicBool> },
     Edit { edit: Edit, seen: Option<String>, by: Person, reply: Reply<Proposal> },
     Accept { number: u64, reply: Reply<()> },
     Withdraw { number: u64, reply: Reply<()> },
@@ -36,6 +43,7 @@ pub(crate) enum Errand {
 
 pub(crate) enum Heard {
     Event(Box<Event>),
+    Observed(OrderId, u64, Box<Observation>),
     Proposal(Option<Proposal>),
     Settled(Box<dyn FnOnce() + Send>),
 }
@@ -106,6 +114,19 @@ impl Clerk {
 
     async fn run(&mut self, errand: Errand) -> Option<Event> {
         match errand {
+            Errand::Inspect { order, authorized, current } => {
+                let generation = order.formal()?.generation;
+                let valid = || current.load(Ordering::Acquire);
+                let observation = if valid() {
+                    self.workspace.inspect(&order, authorized, valid).await.unwrap_or_else(|problem| {
+                        warn!(order = order.id.0, "核对正式 PR 没成功。{problem}");
+                        Observation::Unavailable(format!("核对 GitHub 没成功，稍后重试。{problem}"))
+                    })
+                } else {
+                    Observation::Unavailable("版本已变".into())
+                };
+                drop(self.tell(Heard::Observed(order.id, generation, Box::new(observation))).await);
+            }
             Errand::Write(write) => return Some(self.write(write).await),
             Errand::Edit { edit, seen, by, reply } => {
                 let made = self.workspace.propose(&edit, seen.as_deref(), &by).await;

@@ -145,6 +145,35 @@ function Banner({ order, repo, ask }: BannerProps) {
         </section>
       );
     case "ready":
+      if (order.review) {
+        const { status, ci, next, base, head, report, auto_merge: merge } = order.review;
+        return (
+          <section class="banner formal">
+            <div>
+              <h2>{status}</h2>
+              <p>
+                {ci || "正在查询正式 CI"} · {merge ? "已授权自动合并" : "手动合并"}
+              </p>
+              {next && <p>{next}</p>}
+              {head && (
+                <p>
+                  主线 {base?.slice(0, 10)} 提案 {head.slice(0, 10)}
+                </p>
+              )}
+              {report && (
+                <details>
+                  <summary>查看 PR 评审报告</summary>
+                  <p>{report}</p>
+                </details>
+              )}
+            </div>
+            <div class="doings">
+              {can.includes("back") && <Small onClick={ask("back")}>退回开发</Small>}
+              {can.includes("retry") && <Big onClick={ask("retry")}>重新评审</Big>}
+            </div>
+          </section>
+        );
+      }
       return (
         <section class="banner good">
           <div>

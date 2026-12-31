@@ -25,7 +25,7 @@ impl Server {
         (reply.status(), reply.json().await.unwrap_or_default())
     }
 
-    async fn done(&self, method: Method, path: &str, body: Value) -> Value {
+    pub(super) async fn done(&self, method: Method, path: &str, body: Value) -> Value {
         let (status, reply) = self.call(method, path, body).await;
         assert!(status.is_success(), "{path} 回了 {status}：{reply}");
         reply

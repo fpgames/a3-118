@@ -48,6 +48,8 @@ pub struct Dropped {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Work {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<bool>,
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -606,7 +608,24 @@ pub struct AttemptView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReviewView {
+    pub status: String,
+    pub ci: String,
+    pub next: String,
+    pub needs_help: bool,
+    pub auto_merge: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OrderView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewView>,
     pub number: u64,
     pub key: String,
     pub title: String,
@@ -691,6 +710,9 @@ pub enum NewsView {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<String>,
         note: String,
+    },
+    Review {
+        status: String,
     },
     Finished,
     Merged,

@@ -151,6 +151,7 @@ impl Works {
             | Event::Prepared { .. }
             | Event::Preparing { .. }
             | Event::Rechecked { .. }
+            | Event::Observed { .. }
             | Event::ReviewChanged { .. }
             | Event::Chosen { .. } => {
                 let repo = repo.ok_or(Refusal::WhichRepo)?;

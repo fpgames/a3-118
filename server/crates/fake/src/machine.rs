@@ -90,10 +90,15 @@ pub fn catalog() -> Value {
 
 impl Machine {
     pub fn start(server: &str, token: &str, script: Script) -> Self {
+        Self::versioned(server, token, script, "0.5.0")
+    }
+
+    pub fn versioned(server: &str, token: &str, script: Script, version: &'static str) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
         let (server, token) = (server.to_owned(), token.to_owned());
         let works = Mutex::default();
-        let hands = Hands { server, token, script, seen: seen.clone(), replies: replies.clone(), works };
+        let hands =
+            Hands { version, server, token, script, seen: seen.clone(), replies: replies.clone(), works };
         Self { seen, replies, task: tokio::spawn(hands.work()) }
     }
 
@@ -111,6 +116,7 @@ impl Machine {
 }
 
 struct Hands {
+    version: &'static str,
     server: String,
     token: String,
     script: Script,
@@ -124,7 +130,9 @@ impl Hands {
         let http = reqwest::Client::new();
         loop {
             sleep(BREATH).await;
-            let request = http.get(format!("{}/v1/work?version=0.5.0", self.server)).bearer_auth(&self.token);
+            let request = http
+                .get(format!("{}/v1/work?version={}", self.server, self.version))
+                .bearer_auth(&self.token);
             let Ok(reply) = request.send().await else { continue };
             let mut parts = pin!(reply.bytes_stream());
             let mut heard = String::new();
@@ -163,7 +171,12 @@ impl Hands {
 
     async fn answer(&self, http: &reqwest::Client, work: Value) {
         let run = work.get("run").and_then(Value::as_str).unwrap().to_owned();
-        let main = work.get("session").and_then(Value::as_str).unwrap_or("s-main").to_owned();
+        let fallback = if work.get("review") == Some(&json!(true)) {
+            format!("review-{run}")
+        } else {
+            "s-main".to_owned()
+        };
+        let main = work.get("session").and_then(Value::as_str).unwrap_or(&fallback).to_owned();
         self.seen.lock().unwrap().push(work.clone());
         let post = |path: &str, body: &Value| {
             let url = format!("{}/v1/runs/{run}/{path}", self.server);

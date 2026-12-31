@@ -116,7 +116,7 @@ fn first() -> u32 {
 
 impl OrderRecord {
     pub fn new(placing: &Placing) -> Self {
-        let Placing { key, spec, by, pipeline, commit } = placing;
+        let Placing { key, spec, by, pipeline, commit, .. } = placing;
         Self {
             key: key.to_string(),
             title: spec.title().to_owned(),

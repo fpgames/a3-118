@@ -44,7 +44,7 @@ const SHOWN_AFTER_MERGE = 6;
 export const QUEUE = "queue";
 export const DONE = "done";
 
-export function mood({ state }: OrderView): Mood {
+export function mood({ state, review }: OrderView): Mood {
   switch (state.kind) {
     case "opening":
     case "queued":
@@ -60,6 +60,7 @@ export function mood({ state }: OrderView): Mood {
     case "stopped":
       return "stopped";
     case "ready":
+      if (review) return review.needs_help ? "asking" : "working";
       return "done";
     case "merged":
     case "cancelled":
@@ -143,7 +144,7 @@ export function status(order: OrderView, nowMs: number): string {
     case "stopped":
       return "停下了，等你处理";
     case "ready":
-      return "做完了，等你合并";
+      return order.review?.status ?? "做完了，等你合并";
     case "cancelling":
       return "正在撤销";
     case "merged":
@@ -331,6 +332,8 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
       const to = news.command === "back" && typeof news.step === "string" ? step(news.step) : "";
       return `${news.by} ${DEEDS[news.command]}${to}${said(news.note)}`;
     }
+    case "review":
+      return news.status;
     case "finished":
       return "全部做完，PR 转正了";
     case "merged":

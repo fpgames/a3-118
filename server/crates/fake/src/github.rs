@@ -21,6 +21,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{net::TcpListener, sync::Notify};
 
 use crate::code;
+mod review;
 
 pub const REPO: &str = "someone/game";
 pub const TOOL: &str = "someone/tool";
@@ -87,6 +88,7 @@ struct Repo {
     down: bool,
     only_way: Option<&'static str>,
     code: Option<PathBuf>,
+    review: review::Trial,
 }
 
 #[derive(Default)]
@@ -193,6 +195,9 @@ impl Shared {
             .route(&api("/issues/comments"), get(all_comments))
             .route(&api("/issues/{number}"), get(pull).patch(edit))
             .route(&api("/issues/{number}/comments"), get(comments).post(comment))
+            .route(&api("/rules/branches/{*branch}"), get(review::rules))
+            .route(&api("/compare/{range}"), get(review::compare))
+            .route(&api("/actions/runs/{id}"), get(review::run))
             .route(&api("/pulls"), get(pulls).post(open_pull))
             .route(&api("/pulls/{number}"), get(pull).patch(edit))
             .route(&api("/git/ref/heads/{*branch}"), get(branch))
@@ -648,7 +653,10 @@ async fn open_pull(
 }
 
 async fn pull(State(shared): State<Shared>, Path(number): Path<u64>) -> Reply {
-    shared.repo().numbered().nth(index(number)).map(Json).ok_or_else(missing)
+    let repo = shared.repo();
+    let mut reply = repo.numbered().nth(index(number)).ok_or_else(missing)?;
+    repo.review.details(&mut reply);
+    Ok(Json(reply))
 }
 
 async fn edit(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
@@ -725,6 +733,9 @@ async fn permission(State(shared): State<Shared>, Path(person): Path<String>) ->
 }
 
 async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
+    if text(&body, "query").contains("FactoryReview") {
+        return review::snapshot(&shared, &body);
+    }
     let id = body.pointer("/variables/id").and_then(Value::as_str).unwrap_or_default();
     let (node, number) = id.split_once('-').ok_or_else(missing)?;
     let shared = if node == "tool" { shared.beside.as_deref().ok_or_else(missing)? } else { &shared };
@@ -805,6 +816,9 @@ async fn drop_branch(State(shared): State<Shared>, Path(branch): Path<String>) -
 
 async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
     let mut repo = shared.repo();
+    if !repo.review.matches(&body) {
+        return Err(refuse(StatusCode::CONFLICT, "head changed"));
+    }
     let way = text(&body, "merge_method");
     if repo.only_way.is_some_and(|only| only != way) {
         let message = format!("{way} merges are not allowed on this repository.");

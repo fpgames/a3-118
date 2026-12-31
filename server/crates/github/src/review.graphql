@@ -1,0 +1,160 @@
+query FactoryReview($owner: String!, $repo: String!, $pr: Int!, $issue: Int!) {
+  repository(owner: $owner, name: $repo) {
+    databaseId
+    nameWithOwner
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    defaultBranchRef {
+      name
+      target {
+        oid
+      }
+    }
+    issue(number: $issue) {
+      state
+      title
+      body
+      comments(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          author {
+            login
+          }
+          body
+          url
+          lastEditedAt
+        }
+      }
+    }
+    pullRequest(number: $pr) {
+      number
+      state
+      isDraft
+      title
+      body
+      createdAt
+      lastEditedAt
+      baseRefName
+      baseRefOid
+      headRefName
+      headRefOid
+      isCrossRepository
+      baseRef {
+        branchProtectionRule {
+          requiresApprovingReviews
+          requiredApprovingReviewCount
+          requiredStatusCheckContexts
+        }
+      }
+      mergeStateStatus
+      mergeable
+      reviewDecision
+      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {
+        nodes {
+          __typename
+          ... on ReadyForReviewEvent {
+            createdAt
+          }
+        }
+      }
+      comments(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          author {
+            login
+          }
+          body
+          url
+          lastEditedAt
+        }
+      }
+      reviews(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          author {
+            login
+          }
+          state
+          body
+          url
+          commit {
+            oid
+          }
+          lastEditedAt
+        }
+      }
+      reviewThreads(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          isResolved
+          comments(first: 100) {
+            pageInfo {
+              hasNextPage
+            }
+            nodes {
+              author {
+                login
+              }
+              body
+              url
+              path
+              line
+              lastEditedAt
+            }
+          }
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              contexts(first: 100) {
+                pageInfo {
+                  hasNextPage
+                }
+                nodes {
+                  ... on CheckRun {
+                    name
+                    status
+                    conclusion
+                    detailsUrl
+                    isRequired(pullRequestNumber: $pr)
+                    checkSuite {
+                      app {
+                        databaseId
+                      }
+                      workflowRun {
+                        databaseId
+                        event
+                        createdAt
+                        runNumber
+                        runAttempt
+                      }
+                    }
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    targetUrl
+                    createdAt
+                    isRequired(pullRequestNumber: $pr)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

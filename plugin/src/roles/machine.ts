@@ -15,6 +15,7 @@ const Note = z.discriminatedUnion("kind", [
     hostRun: z.string(),
     reminders: z.number().default(0),
     delivers: z.boolean().default(false),
+    review: z.boolean().optional(),
     team: z.boolean().default(false),
     model: Model.optional(),
     quietSinceMs: z.number().optional(),
@@ -77,6 +78,7 @@ export type Sheet =
   { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string };
 
 export interface Machine {
+  readonly permits: (session: string, tool: string, args: unknown) => Promise<boolean>;
   readonly sheet: (run: string, session: string) => Promise<Sheet>;
   readonly inspect: (run: string, session: string) => Promise<Inspected>;
   readonly wait: (run: string) => Promise<Waited>;
@@ -204,18 +206,26 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     for (const { id, state } of tell) await link.prepared(id, state);
   };
 
-  const fresh = async ({ run, branch, repo }: Work, model: Model | undefined): Promise<Session> => {
+  const fresh = async ({ run, branch, repo, review }: Work, model: Model | undefined): Promise<Session> => {
     const directory = projects.directory(repo ?? undefined);
     if (branch && !directory) throw new CindyError("NOT_READY", "这台电脑上的项目还没准备好", true);
-    const place = directory && branch ? { project: directory, branch } : undefined;
-    const title = titled(run, branch ?? undefined, repo ?? undefined);
+    const place =
+      directory && branch
+        ? { project: directory, branch, ...(review === true ? { review: true } : {}) }
+        : undefined;
+    if (review === true && (!place || branch !== "HEAD"))
+      throw new CindyError("NOT_READY", "评审只能在主线新开会话", false);
+    const title =
+      review === true
+        ? "工厂独立评审 " + (repo?.split("/").at(-1) ?? "")
+        : titled(run, branch ?? undefined, repo ?? undefined);
     return open(run, await cindy.createSession(`${run}-open`, title, model, place));
   };
 
   const openSession = async ({ work, sinceMs }: Waiting): Promise<Session> => {
     const { run, session, team, model } = work;
     const own = team ? undefined : (model ?? undefined);
-    if (typeof session !== "string") return fresh(work, own);
+    if (work.review === true || typeof session !== "string") return fresh(work, own);
     if (await cindy.isBusy(session)) {
       if (nowMs() - sinceMs < BUSY_MS) throw new CindyError("STILL_BUSY", "会话还没停下来", true);
       return fresh(work, own);
@@ -243,7 +253,15 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const model = work.model ?? undefined;
     const sheet = sheetOf(work);
     if (sheet !== undefined) sheets.set(run, sheet + briefing(work));
-    const text = sheet === undefined ? work.text + briefing(work) : leadOf(work.text, sheet) + handing(run);
+    const text =
+      work.review === true
+        ? work.text +
+          "\n本次执行编号 " +
+          run +
+          "，只用 get_files 取先前的产物。直接回复完整报告，不调用 deliver、交代码、改文件、评论、批准或合并。"
+        : sheet === undefined
+          ? work.text + briefing(work)
+          : leadOf(work.text, sheet) + handing(run);
     const note = (await recall()).get(run);
     if (note?.kind === "asked") {
       waiting.delete(run);
@@ -262,7 +280,12 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const session = note ? { id: note.session, revision: note.revision } : await openSession(one);
       if (!(await link.attach(run, session.id))) return;
       const hostRun = await send(session, run, text);
-      const about = { delivers, team, ...(model === undefined ? {} : { model }) };
+      const about = {
+        delivers,
+        team,
+        ...(work.review === true ? { review: true } : {}),
+        ...(model === undefined ? {} : { model }),
+      };
       const start = { reminders: 0, calls: 0, asking: false, answered: 0 };
       await write(run, { kind: "asked", session: session.id, hostRun, ...start, ...about });
       waiting.delete(run);
@@ -452,6 +475,15 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   return {
+    permits: async (session, tool, args) => {
+      for (const [run, note] of await recall()) {
+        if (note.session !== session) continue;
+        if ((note.kind === "asked" && note.review === true) || waiting.get(run)?.work.review === true) {
+          return tool === "get_files" && z.object({ run: z.literal(run) }).safeParse(args).success;
+        }
+      }
+      return true;
+    },
     sheet,
     inspect,
     wait,

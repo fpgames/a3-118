@@ -1,4 +1,10 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use a3_core::{
     Action, Ask, Changes, Command, CommandKey, Event, Factory, File, FileKind, Given, Kept, MachineId, Move,
@@ -63,8 +69,23 @@ pub struct Tools {
 
 struct Shop {
     desk: Desk,
+    inspecting: BTreeMap<OrderId, (u64, Arc<AtomicBool>)>,
     url: String,
     proposal: Option<a3_core::Proposal>,
+}
+
+impl Shop {
+    fn inspect(&mut self, factory: &Factory, order: &Order) {
+        let Some(review) = order.formal() else { return };
+        if order.paused || self.inspecting.contains_key(&order.id) {
+            return;
+        }
+        let authorized =
+            review.policy.auto_merge && review.policy.enabled && review.policy == *factory.review_policy();
+        let current = Arc::new(AtomicBool::new(true));
+        self.inspecting.insert(order.id, (review.generation, current.clone()));
+        self.desk.send(Errand::Inspect { order: Box::new(order.clone()), authorized, current });
+    }
 }
 
 pub struct Engine {
@@ -167,7 +188,7 @@ impl Engine {
         let url = workspace.url();
         let (pace, now_ms) = (self.world.pace, self.world.now_ms.clone());
         let desk = Desk::open(repo.clone(), workspace, pace, now_ms, self.telling.clone());
-        self.shops.insert(repo, Shop { desk, url, proposal: None });
+        self.shops.insert(repo, Shop { desk, url, proposal: None, inspecting: BTreeMap::new() });
         self.keep().await;
         self.act(moves).await;
         Ok(())
@@ -209,6 +230,13 @@ impl Engine {
                     }
                 }
                 Some((repo, news)) = self.news.recv() => match news {
+                    Heard::Observed(order,generation,observation) => {
+                        if let Some(shop) = self.shops.get_mut(&repo)
+                            && let Some((_,current)) = shop.inspecting.remove(&order)
+                            && current.load(Ordering::Acquire) {
+                            self.hear(&repo, Event::Observed{order,generation,observation}).await;
+                        }
+                    }
                     Heard::Event(event) => self.hear(&repo, *event).await,
                     Heard::Proposal(proposal) => {
                         if let Some(shop) = self.shops.get_mut(&repo) {
@@ -222,7 +250,16 @@ impl Engine {
                     self.record(checked).await;
                 }
                 Some(_) = self.visits.join_next(), if !self.visits.is_empty() => {}
-                _ = timer.tick() => drop(self.apply(None, Event::Ticked).await),
+                _ = timer.tick() => {
+                    drop(self.apply(None, Event::Ticked).await);
+                    for (repo,shop) in &mut self.shops {
+                        if let Ok(factory) = self.works.at(repo) {
+                            for order in factory.orders().filter(|o| o.formal().is_some()) {
+                                shop.inspect(factory,order);
+                            }
+                        }
+                    }
+                },
                 request = requests.recv() => match request {
                     Some(request) => self.handle(request).await,
                     None => break,
@@ -565,12 +602,14 @@ impl Engine {
 
     fn summary(&self, repo: &RepoId) -> Option<Summary> {
         let factory = self.works.at(repo).ok()?;
-        let count =
-            |wanted: fn(&Stage) -> bool| factory.orders().filter(|order| wanted(&order.stage)).count();
+        let working = factory
+            .orders()
+            .filter(|order| matches!(order.stage, Stage::Working { .. }) || order.reviewer().is_some())
+            .count();
         Some(Summary {
             repo: repo.clone(),
             shop: self.front(repo, factory),
-            working: count(|stage| matches!(stage, Stage::Working { .. })),
+            working,
             asking: factory.orders().filter(|order| waits(order).is_some()).count(),
             waiting: factory.orders().filter_map(waits).take(WAITING_SHOWN).collect(),
             machines: self.works.site(repo)?.given.into_keys().collect(),
@@ -813,6 +852,13 @@ impl Engine {
     async fn finish(&mut self, run: RunId, machine: MachineId, outcome: Outcome) -> Result<Receipt, Trouble> {
         let ordered = self.is_ordered(&run);
         let outcome = match outcome {
+            Outcome::Answered { session, answer } if self.works.run(&run).is_some_and(|r| r.review) => {
+                if self.screen([answer.as_str()]).is_err() {
+                    Outcome::Failed { session: Some(session), reason: HIDDEN.into() }
+                } else {
+                    Outcome::Answered { session, answer }
+                }
+            }
             Outcome::Delivered(mut delivery) if ordered => {
                 delivery.used =
                     delivery.used.filter(|used| used.len() <= 200 && self.screen([&**used]).is_ok());
@@ -987,7 +1033,8 @@ impl Engine {
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
-        Parcel { author: self.author(repo.as_ref(), work.order).await, repo, work }
+        let author = if work.review { None } else { self.author(repo.as_ref(), work.order).await };
+        Parcel { author, repo, work }
     }
 
     async fn apply(&mut self, repo: Option<&RepoId>, event: Event) -> Result<Receipt, Refusal> {
@@ -999,6 +1046,19 @@ impl Engine {
 
     async fn keep(&mut self) {
         let mut changes = self.works.take_changes();
+        for (repo, shop) in &mut self.shops {
+            let Ok(factory) = self.works.at(repo) else { continue };
+            for (id, (generation, current)) in &shop.inspecting {
+                if factory
+                    .order(*id)
+                    .filter(|o| !o.paused)
+                    .and_then(Order::formal)
+                    .is_none_or(|review| review.generation != *generation)
+                {
+                    current.store(false, Ordering::Release);
+                }
+            }
+        }
         let sites = self.works.take_resited();
         let mut entries = Vec::new();
         for (repo, changes) in &mut changes {
@@ -1021,6 +1081,21 @@ impl Engine {
             if !batch.is_empty() {
                 let kept = store.save(&batch).await;
                 assert!(kept.is_ok(), "没记下来就不能往下走，停下来等重新启动：{kept:?}");
+            }
+        }
+        for (repo, changes) in &changes {
+            let Some(repo) = repo else { continue };
+            let (Some(shop), Ok(factory)) = (self.shops.get_mut(repo), self.works.at(repo)) else { continue };
+            for order in changes.orders.iter().filter_map(|id| factory.order(*id)) {
+                if order.formal().is_some_and(|review| {
+                    review.block.is_empty()
+                        && matches!(
+                            review.phase,
+                            a3_core::Phase::Inspect | a3_core::Phase::Posting(_) | a3_core::Phase::Posted(_)
+                        )
+                }) {
+                    shop.inspect(factory, order);
+                }
             }
         }
         self.feed.tell(entries);
@@ -1130,6 +1205,9 @@ async fn stamped(people: &mut Option<mpsc::UnboundedReceiver<Stamped>>) -> Optio
 }
 
 fn waits(order: &Order) -> Option<(OrderId, String, String)> {
+    if let Some(review) = order.formal().filter(|r| r.needs_help()) {
+        return Some((order.id, order.spec.title().to_owned(), review.status().to_owned()));
+    }
     let what = match &order.stage {
         Stage::Asking { step } => order.pipeline.step(step).map(|step| step.name.clone())?,
         Stage::Stopped { .. } => "停下来了".to_owned(),

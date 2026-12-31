@@ -22,12 +22,20 @@ fn placing() -> Placing {
     let draft = Draft { title: text("灯"), want: text("一盏"), skip: text("无"), done: text("亮") };
     let by = Person::parse("someone").unwrap();
     let key = OrderKey::parse("order-000000000001").unwrap();
-    Placing { key, spec: Spec::parse(draft).unwrap(), by, pipeline: Pipeline::plain(), commit: None }
+    Placing {
+        review: None,
+        key,
+        spec: Spec::parse(draft).unwrap(),
+        by,
+        pipeline: Pipeline::plain(),
+        commit: None,
+    }
 }
 
 fn order(stage: Stage) -> Order {
-    let Placing { key, spec, by, pipeline, commit } = placing();
+    let Placing { key, spec, by, pipeline, commit, .. } = placing();
     Order {
+        review: None,
         id: OrderId(12),
         key,
         spec,
@@ -54,6 +62,7 @@ fn order(stage: Stage) -> Order {
 
 fn run(number: u64, state: RunState) -> Run {
     Run {
+        review: false,
         id: RunId::parse(&format!("run-{number:012}")).unwrap(),
         machine: MachineId::parse("mac-7").unwrap(),
         order: Some(OrderId(12)),

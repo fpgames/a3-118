@@ -48,6 +48,7 @@ export const Author = z.object({ name: z.string(), email: z.string() });
 export type Author = z.infer<typeof Author>;
 
 export const Work = z.object({
+  review: z.boolean().nullable().optional(),
   run: z.string(),
   session: z.string().nullable().optional(),
   text: z.string(),
@@ -354,6 +355,18 @@ export type Command = z.infer<typeof Command>;
 export const CommandOrder = z.object({ key: z.string(), command: Command });
 export type CommandOrder = z.infer<typeof CommandOrder>;
 
+export const ReviewView = z.object({
+  status: z.string(),
+  ci: z.string(),
+  next: z.string(),
+  needs_help: z.boolean(),
+  auto_merge: z.boolean(),
+  base: z.string().nullable().optional(),
+  head: z.string().nullable().optional(),
+  report: z.string().nullable().optional(),
+});
+export type ReviewView = z.infer<typeof ReviewView>;
+
 export const StepView = z.object({
   id: z.string(),
   name: z.string(),
@@ -437,6 +450,7 @@ export const AnswerView = z.object({
 export type AnswerView = z.infer<typeof AnswerView>;
 
 export const OrderView = z.object({
+  review: ReviewView.nullable().optional(),
   number: z.int().nonnegative(),
   key: z.string(),
   title: z.string(),
@@ -495,6 +509,7 @@ export const NewsView = z.discriminatedUnion("kind", [
     step: z.string().nullable().optional(),
     note: z.string(),
   }),
+  z.object({ kind: z.literal("review"), status: z.string() }),
   z.object({ kind: z.literal("finished") }),
   z.object({ kind: z.literal("merged") }),
   z.object({ kind: z.literal("cancelled") }),

@@ -8,7 +8,7 @@ mod orders;
 mod pipeline;
 mod review;
 mod works;
-pub use review::ReviewPolicy;
+pub use review::{Finding, Observation, Phase, Report, Review, ReviewPolicy, Version};
 
 pub use factory::{
     Action, Ask, Changes, Event, Factory, Kept, Outcome, Receipt, Refusal, Reply, Run, RunState, StepKey,

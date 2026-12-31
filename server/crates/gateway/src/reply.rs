@@ -95,7 +95,8 @@ impl Problem {
                 }
                 Refusal::UnknownFile(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownFile),
                 Refusal::MissingFiles(_) => (StatusCode::CONFLICT, ErrorCode::MissingFiles),
-                Refusal::NoCodeHere
+                Refusal::NotIndependent
+                | Refusal::NoCodeHere
                 | Refusal::NoDescription
                 | Refusal::BadTitle
                 | Refusal::Unlinked(_)
