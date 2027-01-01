@@ -50,6 +50,7 @@ class FakeLink implements Link {
       dropped: this.dropped.splice(0),
       looks: this.looks.splice(0),
       replies: this.answers.splice(0),
+      remarks: this.said.splice(0),
       tidies: this.toTidy.splice(0),
     };
     const open = this.open;
@@ -91,6 +92,12 @@ class FakeLink implements Link {
   readonly question = (): Promise<never> => Promise.reject(new Error("这里用不到"));
   readonly heard = (run: string, number: number): Promise<boolean> => {
     if (this.canHear) this.heardOf.push(`${run} ${number}`);
+    return Promise.resolve(this.canHear);
+  };
+  readonly said: Reply[] = [];
+  readonly nudges: string[] = [];
+  readonly nudged = (run: string, number: number): Promise<boolean> => {
+    if (this.canHear) this.nudges.push(`${run} ${number}`);
     return Promise.resolve(this.canHear);
   };
   readonly tidied = (run: string): Promise<boolean> => {
@@ -380,7 +387,15 @@ test("已经交了结论的，不打断它收尾", async () => {
   await steps(1);
   link.next = () => {
     machine.settled("r1");
-    return Promise.resolve({ works: [], dropped: [], looks: [], replies: [], tidies: [], open: [] });
+    return Promise.resolve({
+      works: [],
+      dropped: [],
+      looks: [],
+      replies: [],
+      remarks: [],
+      tidies: [],
+      open: [],
+    });
   };
   await steps(1);
   expect(await cindy.getRun("host-r1")).toEqual({ kind: "working" });
@@ -800,6 +815,78 @@ test("会话还没停下来，就等它停了再把答案发过去", async () =>
   link.answers.push({ run: "没有的", number: 1, by: "someone", text: "什么" });
   await steps(1);
   expect(link.heardOf).toHaveLength(1);
+});
+
+test("做到一半的插话马上递进正在忙的会话，只递一次，断了重连也不重复", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  const said = { run: "r1", number: 3, by: "someone", text: "灯罩要蓝的" };
+  link.canHear = false;
+  link.said.push(said);
+  await steps(2);
+  expect([...cindy.steered.keys()]).toEqual(["r1-remark-3"]);
+  expect(cindy.steered.get("r1-remark-3")).toMatchObject({ session: "s-1" });
+  expect(cindy.steered.get("r1-remark-3")?.text).toContain("下单的人刚说：\n\n灯罩要蓝的");
+  cindy.steered.clear();
+  restart();
+  link.canHear = true;
+  link.said.push(said);
+  await steps(2);
+  expect(cindy.steered.size).toBe(0);
+  expect(link.nudges).toEqual(["r1 3"]);
+  expect([...cindy.sent.keys()]).toEqual(["host-r1"]);
+  link.said.push({ ...said, number: 4, text: "再高一点" }, { ...said, number: 5, text: "算了" });
+  await steps(1);
+  expect([...cindy.steered.keys()]).toEqual(["r1-remark-4", "r1-remark-5"]);
+});
+
+test("任务单还没轮到就先不插话，免得跑在任务单前面", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  cindy.finish("r1", { kind: "working", queued: true });
+  link.said.push({ run: "r1", number: 1, by: "someone", text: "灯罩要蓝的" });
+  await steps(3);
+  expect([cindy.steered.size, cindy.sent.size, link.nudges.length]).toEqual([0, 1, 0]);
+  cindy.finish("r1", { kind: "working" });
+  await steps(1);
+  expect([cindy.steered.size, link.nudges]).toEqual([1, ["r1 1"]]);
+});
+
+test("会话停着没交，插话就当新的一句发过去，等它做完再催", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  cindy.finish("r1", "做好了，忘了交");
+  link.said.push({ run: "r1", number: 1, by: "someone", text: "灯罩要蓝的" });
+  await steps(1);
+  expect(cindy.steered.size).toBe(0);
+  expect(cindy.sent.get("host-r1-remark-1")).toMatchObject({ session: "s-1" });
+  expect(link.nudges).toEqual(["r1 1"]);
+  now += 60 * 60_000;
+  await steps(2);
+  expect([...cindy.sent.keys()].some((key) => key.includes("remind"))).toBe(false);
+});
+
+test("递不进去就先放着，再也递不进去就算了，交结果时工厂还会拦一次", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  const said = { run: "r1", number: 1, by: "someone", text: "灯罩要蓝的" };
+  const steer = cindy.steer;
+  const broken = (retryable: boolean) => () => Promise.reject(new CindyError("BUSY", "忙", retryable));
+  Object.assign(cindy, { steer: broken(true) });
+  link.said.push(said);
+  await steps(2);
+  expect(link.nudges).toEqual([]);
+  Object.assign(cindy, { steer });
+  await steps(1);
+  expect([cindy.steered.size, link.nudges]).toEqual([1, ["r1 1"]]);
+  Object.assign(cindy, { steer: broken(false) });
+  link.said.push({ ...said, number: 2 });
+  await steps(2);
+  expect(link.nudges).toEqual(["r1 1", "r1 2"]);
+  link.said.push({ ...said, run: "没有的", number: 9 });
+  await steps(2);
+  expect(link.nudges).toHaveLength(2);
+  expect(link.results).toEqual([]);
 });
 
 test("单子合并了就把会话归档，正忙就过会儿再来，早就不在了也算清好", async () => {

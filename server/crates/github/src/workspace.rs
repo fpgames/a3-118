@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use a3_core::{
     Answer, Attempt, Config as Pipelines, Event, Found, OrderId, OrderKey, Person, Pipeline, PipelineId,
-    Placing, Pull, PullState, RunId, Spec, Verdict, Write,
+    Placing, Pull, PullState, Remark, RunId, Spec, Verdict, Write,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::try_join_all;
@@ -17,7 +17,7 @@ use crate::{
     depot::branch,
     page,
     public::{Public, Screen},
-    record::{AnswerRecord, AttemptRecord, OrderRead, OrderRecord, Record},
+    record::{AnswerRecord, AttemptRecord, OrderRead, OrderRecord, Record, RemarkRecord},
     seal::Seal,
     template,
 };
@@ -57,6 +57,7 @@ struct Known {
     pull: Option<Pull>,
     attempts: Vec<Attempt>,
     answers: Vec<Answer>,
+    remarks: Vec<Remark>,
     has_read_attempts: bool,
 }
 
@@ -288,6 +289,7 @@ impl Workspace {
             pull: known.pull,
             attempts: known.attempts.clone(),
             answers: known.answers.clone(),
+            remarks: known.remarks.clone(),
             at_ms: page::read_moment(&known.opened_at).unwrap_or_default(),
         }))
     }
@@ -325,6 +327,10 @@ impl Workspace {
             Write::Answer { order, answer, step } => {
                 self.note(*order, answer, step).await?;
                 Event::Noted { order: *order, number: answer.number }
+            }
+            Write::Remark { order, remark } => {
+                self.jot(*order, remark).await?;
+                Event::Remarked { order: *order, number: remark.number }
             }
             Write::Ready { order, pull } => {
                 self.turn(*order, *pull, PullState::Draft, READY, PullState::Ready).await?;
@@ -441,6 +447,7 @@ impl Workspace {
             pull: None,
             attempts: Vec::new(),
             answers: Vec::new(),
+            remarks: Vec::new(),
             has_read_attempts: false,
         };
         self.known.insert(id, known);
@@ -487,6 +494,7 @@ impl Workspace {
             let body = body.unwrap_or_default();
             let found = attempts(&self.seal, home.id, id, &body);
             let answered = answers(&self.seal, home.id, id, &body);
+            let remarked = remarks(&self.seal, home.id, id, &body);
             let Some(known) = self.known.get_mut(&id).filter(|known| !known.has_read_attempts) else {
                 continue;
             };
@@ -498,6 +506,11 @@ impl Workspace {
             for answer in answered {
                 if known.answers.iter().all(|earlier| earlier.number != answer.number) {
                     known.answers.push(answer);
+                }
+            }
+            for remark in remarked {
+                if known.remarks.iter().all(|earlier| earlier.number != remark.number) {
+                    known.remarks.push(remark);
                 }
             }
         }
@@ -540,6 +553,7 @@ impl Workspace {
             pull: None,
             attempts: Vec::new(),
             answers: Vec::new(),
+            remarks: Vec::new(),
             has_read_attempts: true,
         };
         self.known.insert(id, known);
@@ -708,6 +722,24 @@ impl Workspace {
         Ok(())
     }
 
+    async fn jot(&mut self, id: OrderId, remark: &Remark) -> Result<(), GitHubError> {
+        let home = self.home().await?;
+        let path = format!("{}/issues/{}/comments", home.path, id.0);
+        let comments: Vec<Comment> = self.api.list(&format!("{path}?per_page=100")).await?;
+        let bodies = comments.iter().filter_map(|comment| comment.body.as_deref());
+        let mut written = bodies.flat_map(|body| remarks(&self.seal, home.id, id, body));
+        if written.any(|earlier| earlier.number == remark.number) {
+            return Ok(());
+        }
+        let seal = self.seal.close(home.id, &Record::Remark(RemarkRecord::new(id, remark)));
+        let body = self.screen.pass(page::remark(remark))?.sealed(&seal);
+        self.say::<Value>(Some(&remark.by), &path, &json!({ "body": body.as_str() })).await?;
+        if let Some(known) = self.known.get_mut(&id) {
+            known.remarks.push(remark.clone());
+        }
+        Ok(())
+    }
+
     async fn log(&mut self, OrderId(order): OrderId, attempt: &Attempt) -> Result<(), GitHubError> {
         let home = self.home().await?;
         if self.tip(&home, LOG_BRANCH).await?.is_none() {
@@ -801,4 +833,16 @@ fn answers(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Answ
         }
     });
     ours.filter_map(|answer| answer.read().ok()).collect()
+}
+
+fn remarks(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Remark> {
+    let records = seal.open(repo, body).into_iter();
+    let ours = records.filter_map(|record| {
+        if let Record::Remark(remark) = record {
+            Some(remark).filter(|remark| remark.order == id)
+        } else {
+            None
+        }
+    });
+    ours.filter_map(|remark| remark.read().ok()).collect()
 }

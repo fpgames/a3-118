@@ -37,7 +37,7 @@ export interface RawCindy {
     readonly setModel: Call;
     readonly getTeam: Call;
   };
-  readonly targets: { readonly send: Call; readonly resolve: Call };
+  readonly targets: { readonly send: Call; readonly resolve: Call; readonly cancel?: Call };
   readonly host: { readonly call: (server: string, tool: string, args: Request) => Promise<unknown> };
 }
 
@@ -94,6 +94,7 @@ const Part = z.object({
 });
 const Text = z.object({ ok: z.literal(true), status: z.number(), body: z.string() });
 const Task = z.object({ taskId: z.string(), revision: z.number() });
+const Steered = z.object({ delivery: z.enum(["queue", "steer"]) });
 const Sent = z.object({ runId: z.string() });
 const Route = z.object({
   agentKind: z.string(),
@@ -378,6 +379,12 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       const request = { taskId: session.id, expectedRevision: session.revision, requestKey, text };
       return (await ask(raw.tasks.send, request, Sent, "对会话说话")).runId;
     },
+    steer: async (session, requestKey, text) => {
+      const request = { target: { kind: "task", id: session }, requestKey, text, delivery: "steer" };
+      const { delivery } = await ask(raw.targets.send, request, Steered, "插一句话");
+      if (delivery === "queue" && raw.targets.cancel)
+        await ask(raw.targets.cancel, { requestKey }, z.unknown(), "收回没赶上的话");
+    },
     getRun: async (hostRun) => {
       const run = await ask(raw.tasks.getRun, { runId: hostRun }, Run, "看会话进度");
       if (run.status !== "failed" || run.error !== undefined || run.taskId === undefined) return settle(run);
@@ -633,6 +640,7 @@ function understand<T extends z.ZodType>(shape: T, answer: unknown, doing: strin
 function settle(run: z.infer<typeof Run>): HostRun {
   switch (run.status) {
     case "queued":
+      return { kind: "working", queued: true };
     case "running":
     case "stopping":
     case "reconciling":

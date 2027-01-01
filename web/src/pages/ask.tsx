@@ -14,6 +14,7 @@ interface Words {
 }
 
 const WORDS: Readonly<Record<Question, Words>> = {
+  say: { title: "说一句", about: "交结果之前，它会先看到这句。", note: "想改什么，补什么", yes: "告诉它" },
   approve: {
     title: "满意，往下走",
     about: "有要交代的可以写一句，会原话带给下一个节点。",
@@ -50,7 +51,14 @@ interface AskProps {
   readonly close: () => void;
 }
 
-export function Ask({ api, order, question, put, close }: AskProps) {
+const spoken = (order: OrderView): Partial<Words> => {
+  if (order.hearing) return { about: "插话：马上看到。排队：做完手上的再看。", yes: "插话" };
+  return order.state.kind === "working" ? {} : { about: "开工时和需求一起交给它。" };
+};
+
+export function Ask({ api, order, question: asked, put, close }: AskProps) {
+  const late = asked === "say" && !order.can.includes("say") && order.can.includes("back");
+  const question = late ? "back" : asked;
   const words: Words =
     question === "retry" && order.review
       ? {
@@ -58,22 +66,25 @@ export function Ask({ api, order, question, put, close }: AskProps) {
           about: "如需补充材料，请先放到 PR 讨论里。工厂会新开独立会话，按当前版本重新评审。",
           yes: "重新评审",
         }
-      : WORDS[question];
+      : { ...WORDS[question], ...(question === "say" ? spoken(order) : {}) };
   const key = useRef(freshKey("cmd"));
   const steps = order.pipeline.steps;
   const at = steps.findIndex((step) => step.id === order.step);
   const targets = steps.filter((step, index) => !step.human && index <= at);
-  const [to, setTo] = useState(targets.at(-1)?.id ?? "");
+  const [picked, setTo] = useState<string>();
+  const to = picked ?? targets.at(-1)?.id ?? "";
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const command = (): Command => {
+  const command = (now: boolean): Command => {
     switch (question) {
       case "approve":
       case "retry":
         return { kind: question, note };
       case "back":
         return { kind: "back", to, note };
+      case "say":
+        return { kind: "say", note, now };
       case "pause":
       case "resume":
       case "cancel":
@@ -81,9 +92,9 @@ export function Ask({ api, order, question, put, close }: AskProps) {
         return { kind: question };
     }
   };
-  const send = async (): Promise<void> => {
+  const send = async (now: boolean): Promise<void> => {
     setBusy(true);
-    const answer = await api.command(order.number, key.current, command());
+    const answer = await api.command(order.number, key.current, command(now));
     setBusy(false);
     if (answer.kind === "ok") {
       put(answer.value);
@@ -91,6 +102,8 @@ export function Ask({ api, order, question, put, close }: AskProps) {
     } else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
   const danger = question === "cancel";
+  const empty = (question === "back" || question === "say") && note.trim() === "";
+  const hearing = question === "say" && order.hearing === true;
   return (
     <Dialog
       title={question === "merge" ? `合并 #${order.number}` : words.title}
@@ -98,7 +111,7 @@ export function Ask({ api, order, question, put, close }: AskProps) {
       onClose={close}
     >
       {question === "merge" && <b>{order.title}</b>}
-      <p>{words.about}</p>
+      <p>{late ? "它刚做完，改成退回。你写的还在。" : words.about}</p>
       {question === "back" && (
         <div class="choices" role="radiogroup" aria-label="退回到哪个节点">
           {targets.map((step) => (
@@ -134,11 +147,12 @@ export function Ask({ api, order, question, put, close }: AskProps) {
         <Big tone="secondary" onClick={close}>
           算了
         </Big>
-        <Big
-          tone={danger ? "danger" : "primary"}
-          disabled={busy || (question === "back" && note.trim() === "")}
-          onClick={() => void send()}
-        >
+        {hearing && (
+          <Big tone="secondary" disabled={busy || empty} onClick={() => void send(false)}>
+            排队
+          </Big>
+        )}
+        <Big tone={danger ? "danger" : "primary"} disabled={busy || empty} onClick={() => void send(hearing)}>
           {words.yes}
         </Big>
       </div>

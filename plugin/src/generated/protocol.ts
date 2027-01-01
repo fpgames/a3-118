@@ -365,6 +365,7 @@ export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("back"), to: z.string(), note: z.string() }),
   z.object({ kind: z.literal("retry"), note: z.string() }),
   z.object({ kind: z.literal("answer"), number: z.int().nonnegative(), note: z.string() }),
+  z.object({ kind: z.literal("say"), note: z.string(), now: z.boolean() }),
   z.object({ kind: z.literal("pause") }),
   z.object({ kind: z.literal("resume") }),
   z.object({ kind: z.literal("cancel") }),
@@ -454,6 +455,7 @@ export const CommandKind = z.enum([
   "back",
   "retry",
   "answer",
+  "say",
   "pause",
   "resume",
   "cancel",
@@ -486,6 +488,15 @@ export const AnswerView = z.object({
   at_ms: z.int().nonnegative(),
 });
 export type AnswerView = z.infer<typeof AnswerView>;
+
+export const RemarkView = z.object({
+  number: z.int().nonnegative(),
+  by: z.string(),
+  text: z.string(),
+  at_ms: z.int().nonnegative(),
+  seen: z.boolean(),
+});
+export type RemarkView = z.infer<typeof RemarkView>;
 
 export const MergingView = z.object({ by: z.string(), problem: z.string().nullable().optional() });
 export type MergingView = z.infer<typeof MergingView>;
@@ -520,6 +531,8 @@ export const OrderView = z.object({
   can: z.array(CommandKind),
   attempts: z.array(AttemptView),
   answers: z.array(AnswerView).optional(),
+  remarks: z.array(RemarkView).optional(),
+  hearing: z.boolean().optional(),
   placed_at_ms: z.int().nonnegative(),
   merging: MergingView.nullable().optional(),
   ci: CiView.nullable().optional(),

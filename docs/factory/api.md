@@ -20,7 +20,7 @@
 | 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
 | 所有订单的变化，发生一个推一个 | `GET /v1/events` |
 | 下单 | `POST /v1/orders` |
-| 操作一张订单：满意、退回、重试、回答、暂停、继续、撤销、合并 | `POST /v1/orders/{id}/commands` |
+| 操作一张订单：满意、退回、重试、回答、说一句、暂停、继续、撤销、合并 | `POST /v1/orders/{id}/commands` |
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
@@ -64,12 +64,15 @@
 | 会话弹出了卡片在等人，或者有人点掉了 | `POST /v1/runs/{id}/prompt` |
 | 会话有事要下单的人定，交上问题和能选的做法 | `POST /v1/runs/{id}/question` |
 | 答案送到会话里了 | `POST /v1/runs/{id}/replies/{number}` |
+| 收到 `remark`，把插的话递进会话了 | `POST /v1/runs/{id}/remarks/{number}` |
 | 合并了的单子，工作目录清掉了 | `POST /v1/runs/{id}/tidied` |
 | 前面的节点交过什么，换成临时的下载链接 | `POST /v1/runs/{id}/inputs` |
 | 报上要交的文件，换临时的上传链接 | `POST /v1/runs/{id}/files` |
 | 传完了，请 Server 去核对 | `POST /v1/runs/{id}/files/stored` |
 | 交代码包，由 Server 推到这张单的分支 | `POST /v1/runs/{id}/code` |
 | 交结论 | `POST /v1/runs/{id}/result` |
+
+有人说过话、会话还没看到时，交「做好了」会收到 409，`message` 里是那些话。照着做完再交一次就收。
 
 `POST /v1/admin/say` 对一台机器说一句话，只给命令行用。
 

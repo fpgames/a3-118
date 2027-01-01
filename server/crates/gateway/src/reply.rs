@@ -115,6 +115,7 @@ impl Problem {
                 | Refusal::NobodyToAsk
                 | Refusal::StillAsking
                 | Refusal::Unanswered
+                | Refusal::Unheard(_)
                 | Refusal::OnlyByMain => (StatusCode::CONFLICT, ErrorCode::NotReady),
                 Refusal::NoConfig => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::BadConfig),
                 Refusal::BadConfig(_) => (StatusCode::CONFLICT, ErrorCode::BadConfig),
@@ -129,6 +130,7 @@ impl Problem {
                 | Refusal::NoSuchStep(_)
                 | Refusal::NoReason
                 | Refusal::NoAnswer
+                | Refusal::NothingSaid
                 | Refusal::BadQuestion => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::UnknownOrder(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownOrder),
                 Refusal::RepeatedOrder(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedOrder),

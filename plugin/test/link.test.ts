@@ -261,11 +261,19 @@ test("报到时知道哪些还没做完，之后听得到哪些不用做了", as
     dropped: ["r9"],
     looks: [],
     replies: [],
+    remarks: [],
     tidies: [],
     open: ["r1"],
   });
   coming.push(WORK);
-  expect(await link.next(0)).toEqual({ works: [GIVEN], dropped: [], looks: [], replies: [], tidies: [] });
+  expect(await link.next(0)).toEqual({
+    works: [GIVEN],
+    dropped: [],
+    looks: [],
+    replies: [],
+    remarks: [],
+    tidies: [],
+  });
 });
 
 test("说清是哪个会话在做，没说成就返回 false", async () => {
@@ -299,6 +307,14 @@ test("把会话的问题交给工厂，听得到答案，收到了说一声", as
   expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/replies/2 {}`);
   reply = { kind: "replied", status: 409, body: JSON.stringify({ code: "not_ready", message: "还没答" }) };
   expect(await link.question("r1", { question: "多高" })).toEqual({ ok: false, reason: "还没答" });
+});
+
+test("听得到做到一半说的话，递到了说一声", async () => {
+  coming.push(HELLO + 'event: remark\ndata: {"run":"r1","number":2,"by":"someone","text":"要蓝的"}\n\n');
+  expect((await link.next(0)).remarks).toEqual([{ run: "r1", number: 2, by: "someone", text: "要蓝的" }]);
+  reply = { kind: "replied", status: 200, body: JSON.stringify({ receipt: "applied" }) };
+  expect(await link.nudged("r1", 2)).toBe(true);
+  expect(calls.at(-1)).toBe(`发送 https://${SERVER}/v1/runs/r1/remarks/2 {}`);
 });
 
 test("工厂说哪个会话可以清了，清完说一声", async () => {

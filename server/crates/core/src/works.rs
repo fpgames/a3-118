@@ -132,6 +132,8 @@ impl Works {
             | Event::Prompted { run, .. }
             | Event::Questioned { run, .. }
             | Event::Heard { run, .. }
+            | Event::Nudged { run, .. }
+            | Event::Saw { run, .. }
             | Event::Tidied { run, .. }
             | Event::Offered { run, .. }
             | Event::Stored { run, .. }
@@ -147,6 +149,7 @@ impl Works {
             | Event::Started { .. }
             | Event::Recorded { .. }
             | Event::Noted { .. }
+            | Event::Remarked { .. }
             | Event::Readied { .. }
             | Event::Merged { .. }
             | Event::Checked { .. }

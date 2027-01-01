@@ -49,6 +49,7 @@ export interface Heard {
   readonly dropped: readonly string[];
   readonly looks: readonly string[];
   readonly replies: readonly Told[];
+  readonly remarks: readonly Told[];
   readonly tidies: readonly Tidy[];
   readonly open?: readonly string[];
   readonly repos?: readonly Wanted[];
@@ -70,6 +71,7 @@ export interface Link {
   readonly prompted: (run: string, prompt: Prompt | undefined) => Promise<boolean>;
   readonly question: (run: string, question: Question) => Promise<Answer<ResultReply>>;
   readonly heard: (run: string, number: number) => Promise<boolean>;
+  readonly nudged: (run: string, number: number) => Promise<boolean>;
   readonly tidied: (run: string) => Promise<boolean>;
   readonly code: (run: string, call: string, session: string, ticket: string) => Promise<Answer<Pushed>>;
   readonly show: (look: string, catalog: Catalog) => Promise<boolean>;

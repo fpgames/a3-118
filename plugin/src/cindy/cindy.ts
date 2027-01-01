@@ -56,7 +56,7 @@ export interface Session {
 }
 
 export type HostRun =
-  | { readonly kind: "working" }
+  | { readonly kind: "working"; readonly queued?: boolean }
   | { readonly kind: "answered"; readonly message: string }
   | { readonly kind: "failed"; readonly reason: string };
 
@@ -111,6 +111,7 @@ export interface Cindy {
   readonly getSession: (id: string) => Promise<Session>;
   readonly archive: (session: string) => Promise<void>;
   readonly send: (session: Session, requestKey: string, text: string) => Promise<string>;
+  readonly steer: (session: string, requestKey: string, text: string) => Promise<void>;
   readonly getRun: (hostRun: string) => Promise<HostRun>;
   readonly cancel: (hostRun: string, requestKey: string) => Promise<void>;
   readonly readMessage: (session: string, message: string) => Promise<string>;

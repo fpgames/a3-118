@@ -71,6 +71,7 @@ type Sessions = Pick<
   | "prompt"
   | "isBusy"
   | "send"
+  | "steer"
   | "getRun"
   | "cancel"
   | "archive"
@@ -192,6 +193,12 @@ export class FakeCindy implements Sessions {
         throw new Error("就在这时被关掉了");
       }
       return hostRun;
+    });
+
+  readonly steered = new Map<string, { session: string; text: string }>();
+  readonly steer = (session: string, requestKey: string, text: string): Promise<void> =>
+    this.answer(() => {
+      this.steered.set(requestKey, { session: this.find(session).id, text });
     });
 
   readonly getRun = (hostRun: string): Promise<HostRun> =>

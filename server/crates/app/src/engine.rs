@@ -291,6 +291,9 @@ impl Engine {
             Request::Heard { run, machine, number, reply } => {
                 answer(reply, self.apply(None, Event::Heard { run, machine, number }).await);
             }
+            Request::Nudged { run, machine, number, reply } => {
+                answer(reply, self.apply(None, Event::Nudged { run, machine, number }).await);
+            }
             Request::Tidied { run, machine, reply } => {
                 info!(%run, %machine, "工作目录清掉了");
                 answer(reply, self.apply(None, Event::Tidied { run, machine }).await);
@@ -643,7 +646,9 @@ impl Engine {
         let factory = self.works.at(repo).ok();
         let run = if let Stage::Working { run, .. } = &order.stage { self.works.run(run) } else { None };
         let machine = run.map(|run| run.machine.clone());
-        Shown { order: order.clone(), wait: factory.and_then(|factory| factory.wait(order)), machine }
+        let hearing = factory.is_some_and(|factory| factory.hearing(order.id).is_some());
+        let wait = factory.and_then(|factory| factory.wait(order));
+        Shown { order: order.clone(), wait, hearing, machine }
     }
 
     fn stations(&mut self, measure: bool) -> Vec<Station> {
@@ -933,7 +938,12 @@ impl Engine {
             | Outcome::Answered { .. }
             | Outcome::Unfit { .. }) => other,
         };
-        Ok(self.apply(None, Event::Finished { run, machine, outcome }).await?)
+        let (again, by) = (run.clone(), machine.clone());
+        let finished = self.apply(None, Event::Finished { run, machine, outcome }).await;
+        if matches!(finished, Err(Refusal::Unheard(_))) {
+            drop(self.apply(None, Event::Saw { run: again, machine: by }).await);
+        }
+        Ok(finished?)
     }
 
     async fn question(
@@ -1058,11 +1068,12 @@ impl Engine {
         let (_, moves) = self.works.apply(None, event, (self.world.now_ms)())?;
         self.keep().await;
         let (mut backlog, mut others): (Vec<Parcel>, Vec<Move>) = (Vec::new(), Vec::new());
-        let (mut replies, mut tidies) = (Vec::new(), Vec::new());
+        let (mut replies, mut nudges, mut tidies) = (Vec::new(), Vec::new(), Vec::new());
         for Move { repo, action } in moves {
             match action {
                 Action::Send { work, .. } => backlog.push(self.parcel(repo, work).await),
                 Action::Reply { reply, .. } => replies.push(reply),
+                Action::Nudge { remark, .. } => nudges.push(remark),
                 Action::Tidy { run, session, .. } => tidies.push((run, session)),
                 action @ (Action::Start { .. }
                 | Action::Prepare { .. }
@@ -1092,7 +1103,7 @@ impl Engine {
             old.watcher.abort();
         }
         self.act(others).await;
-        Ok(Listening::new(repos, backlog, replies, tidies, coming, expired))
+        Ok(Listening::new(repos, backlog, (replies, nudges), tidies, coming, expired))
     }
 
     async fn parcel(&mut self, repo: Option<RepoId>, work: Work) -> Parcel {
@@ -1183,6 +1194,11 @@ impl Engine {
                 Action::Reply { machine, reply } => {
                     if self.lines.contains_key(&machine) {
                         self.dispatch(machine, Call::Reply(reply)).await;
+                    }
+                }
+                Action::Nudge { machine, remark } => {
+                    if self.lines.contains_key(&machine) {
+                        self.dispatch(machine, Call::Nudge(remark)).await;
                     }
                 }
                 Action::Tidy { machine, run, session } => {

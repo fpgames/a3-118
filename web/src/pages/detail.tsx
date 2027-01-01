@@ -22,6 +22,7 @@ import { Ask, type Question } from "./ask.tsx";
 import { Checks } from "./checks.tsx";
 import { Flow } from "./flow.tsx";
 import { Reply } from "./reply.tsx";
+import { Said } from "./said.tsx";
 
 const ROOMY = 1_000;
 const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
@@ -74,6 +75,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
               PR
             </a>
           )}
+          {may("say") && <Small onClick={ask("say")}>说一句</Small>}
           {may("pause") && <Small onClick={ask("pause")}>暂停</Small>}
           {may("resume") && <Small onClick={ask("resume")}>继续</Small>}
           {may("cancel") && (
@@ -88,6 +90,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
       {state.kind === "working" && state.asked && (
         <Reply key={state.asked.number} api={api} order={order} asked={state.asked} put={put} />
       )}
+      <Said remarks={(order.remarks ?? []).filter(({ seen }) => !seen)} />
       <Flow order={order} nowMs={nowMs} chosen={step} choose={setPicked} />
       <div class="columns">
         <Work key={step} order={order} step={step} repo={repo} />
@@ -464,6 +467,7 @@ function Side({ api, order, heard, nowMs }: SideProps) {
                 <p>{text}</p>
               </div>
             ))}
+        {tab === "words" && <Said remarks={order.remarks ?? []} />}
         {tab === "words" &&
           (order.answers ?? []).map(({ number, question, by, text }) => (
             <div class="word" key={number}>

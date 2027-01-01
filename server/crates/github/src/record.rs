@@ -1,6 +1,6 @@
 use a3_core::{
     Answer, Attempt, Check, Checked, Choice, Code, Draft, File, NameError, OrderId, OrderKey, Person,
-    PipelineId, Placing, Question, RunId, Spec, SpecError, StepId, Verdict,
+    PipelineId, Placing, Question, Remark, RunId, Spec, SpecError, StepId, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,16 @@ pub(crate) enum Record {
     Pull { order: u64 },
     Step(AttemptRecord),
     Answer(AnswerRecord),
+    Remark(RemarkRecord),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RemarkRecord {
+    pub order: u64,
+    number: u32,
+    by: String,
+    text: String,
+    at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +148,18 @@ impl OrderRecord {
             pipeline: pipeline.as_deref().map(PipelineId::parse).transpose()?,
             commit,
         })
+    }
+}
+
+impl RemarkRecord {
+    pub fn new(OrderId(order): OrderId, remark: &Remark) -> Self {
+        let (by, text) = (remark.by.to_string(), remark.text.clone());
+        Self { order, number: remark.number, by, text, at_ms: remark.at_ms }
+    }
+
+    pub fn read(self) -> Result<Remark, RecordError> {
+        let Self { order: _, number, by, text, at_ms } = self;
+        Ok(Remark { number, by: Person::parse(&by)?, text, at_ms, seen: true, urgent: None, noted: true })
     }
 }
 

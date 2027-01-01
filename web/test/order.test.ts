@@ -306,6 +306,7 @@ test("点了合并，看得出正在合、没合上和合好了，一直留在�
     tell({ seq: 1, order: 1, at_ms: 0, news: kind }, order(1, ready));
   expect(news({ kind: "commanded", by: "boss", command: "merge", note: "" })).toBe("boss 点了合并");
   expect(news({ kind: "unmerged", reason: "检查没过" })).toBe("没合上。检查没过");
+  expect(news({ kind: "commanded", by: "boss", command: "say", note: "要蓝的" })).toBe("boss 又说：要蓝的");
 });
 
 test("自动检查只亮最要紧的那一个", () => {

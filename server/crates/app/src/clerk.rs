@@ -309,6 +309,7 @@ fn failed(write: Write, problem: &GitHubError) -> Event {
         Write::Pull { .. } => "开 PR",
         Write::Attempt { .. } => "记结果",
         Write::Answer { .. } => "记答案",
+        Write::Remark { .. } => "记补充的话",
         Write::Ready { .. } => "PR 转正",
         Write::Cancel { .. } => "撤销",
         Write::Merge { .. } => "合并",

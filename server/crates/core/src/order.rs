@@ -3,8 +3,8 @@ use std::{collections::BTreeSet, fmt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT,
-    SessionId, Skill, Step, StepId, StepKind,
+    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, Refusal, RunId,
+    SPEC_LIMIT, SessionId, Skill, Step, StepId, StepKind,
 };
 
 const TITLE_LIMIT: usize = 200;
@@ -188,6 +188,7 @@ pub struct Found {
     pub pull: Option<Pull>,
     pub attempts: Vec<Attempt>,
     pub answers: Vec<Answer>,
+    pub remarks: Vec<Remark>,
     pub at_ms: u64,
 }
 
@@ -337,11 +338,25 @@ pub struct Order {
     pub questions: u32,
     #[serde(default)]
     pub answers: Vec<Answer>,
+    #[serde(default)]
+    pub remarks: Vec<Remark>,
     pub placed_at_ms: u64,
     #[serde(default)]
     pub merging: Option<Merging>,
     #[serde(default)]
     pub ci: crate::Ci,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remark {
+    pub number: u32,
+    pub by: Person,
+    pub text: String,
+    pub at_ms: u64,
+    pub seen: bool,
+    #[serde(default)]
+    pub urgent: Option<RunId>,
+    pub noted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +371,7 @@ pub enum Command {
     Back { to: StepId, note: String },
     Retry { note: String },
     Answer { number: u32, note: String },
+    Say { note: String, now: bool },
     Pause,
     Resume,
     Cancel,
@@ -369,6 +385,7 @@ pub enum CommandKind {
     Back,
     Retry,
     Answer,
+    Say,
     Pause,
     Resume,
     Cancel,
@@ -395,6 +412,10 @@ pub enum Write {
         order: OrderId,
         answer: Answer,
         step: String,
+    },
+    Remark {
+        order: OrderId,
+        remark: Remark,
     },
     Ready {
         order: OrderId,
@@ -426,6 +447,7 @@ impl Command {
             Self::Back { .. } => CommandKind::Back,
             Self::Retry { .. } => CommandKind::Retry,
             Self::Answer { .. } => CommandKind::Answer,
+            Self::Say { .. } => CommandKind::Say,
             Self::Pause => CommandKind::Pause,
             Self::Resume => CommandKind::Resume,
             Self::Cancel => CommandKind::Cancel,
@@ -438,7 +460,8 @@ impl Command {
             Self::Approve { note }
             | Self::Back { note, .. }
             | Self::Retry { note }
-            | Self::Answer { note, .. } => note,
+            | Self::Answer { note, .. }
+            | Self::Say { note, .. } => note,
             Self::Pause | Self::Resume | Self::Cancel | Self::Merge => "",
         }
     }
@@ -502,14 +525,48 @@ impl Order {
         Some(&code.commit)
     }
 
+    pub fn accepts(&self, command: &Command, note: &str) -> Result<(), Refusal> {
+        match command {
+            Command::Back { to, .. } => {
+                let session = self.pipeline.step(to).is_some_and(|step| step.kind != StepKind::Human);
+                let behind = self.standing_at().is_some_and(|at| self.pipeline.reaches_back(at, to));
+                if !session || !behind {
+                    return Err(Refusal::NoSuchStep(to.clone()));
+                }
+                if note.is_empty() { Err(Refusal::NoReason) } else { Ok(()) }
+            }
+            Command::Answer { number, .. } => {
+                let asked = matches!(&self.stage, Stage::Working { asked: Some(asked), .. } if asked.number == *number);
+                if !asked {
+                    return Err(Refusal::NotNow(self.id));
+                }
+                if note.is_empty() { Err(Refusal::NoAnswer) } else { Ok(()) }
+            }
+            Command::Say { .. } if note.is_empty() => Err(Refusal::NothingSaid),
+            Command::Approve { .. }
+            | Command::Retry { .. }
+            | Command::Say { .. }
+            | Command::Pause
+            | Command::Resume
+            | Command::Cancel
+            | Command::Merge => Ok(()),
+        }
+    }
+
+    pub fn remark(&mut self, by: &Person, text: &str, at_ms: u64) {
+        let number = self.remarks.last().map_or(1, |last| last.number + 1);
+        let (by, text) = (by.clone(), text.to_owned());
+        self.remarks.push(Remark { number, by, text, at_ms, seen: false, urgent: None, noted: false });
+    }
+
     pub fn can(&self) -> Vec<CommandKind> {
-        use CommandKind::{Answer, Approve, Back, Cancel, Merge, Pause, Resume, Retry};
+        use CommandKind::{Answer, Approve, Back, Cancel, Merge, Pause, Resume, Retry, Say};
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
             Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
-            Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } | Stage::Recording => {
-                vec![hold, Cancel]
-            }
+            Stage::Opening if !self.attempts.is_empty() => vec![hold, Cancel],
+            Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } => vec![Say, hold, Cancel],
+            Stage::Recording => vec![hold, Cancel],
             Stage::Asking { .. } => vec![Approve, Back, Cancel],
             Stage::Stopped { resume, .. } if matches!(**resume, Stage::Queued { .. }) => {
                 vec![Retry, Back, Cancel]
@@ -527,6 +584,11 @@ impl Order {
     }
 }
 
+pub fn remarks<'a>(remarks: impl IntoIterator<Item = &'a Remark>) -> String {
+    let said = remarks.into_iter().map(|remark| format!("{} 说：{}", remark.by, remark.text));
+    said.collect::<Vec<_>>().join("\n\n")
+}
+
 pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Option<&Model>) -> String {
     let StepKind::Session { skill, team, .. } = &step.kind else { return String::new() };
     let (spec, name, number) = (&order.spec, &step.name, order.next_number(&step.id));
@@ -539,6 +601,9 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     parts.push(format!("要做什么：{}", spec.want()));
     parts.push(format!("不做什么：{}", spec.skip()));
     parts.push(format!("怎么算做好：{}", spec.done()));
+    if !order.remarks.is_empty() {
+        parts.push(format!("## 中途补充\n\n{REMARKS}\n\n{}", remarks(&order.remarks)));
+    }
     parts.push(format!("## 这个节点\n\n「{name}」，第 {number} 次。"));
     parts.push(match skill {
         Some(Skill { name, text }) => {
@@ -605,6 +670,7 @@ pub(crate) fn sheet(text: &str) -> Option<&str> {
     text.find(SHEET).and_then(|start| text.get(start..))
 }
 
+const REMARKS: &str = "下单以后又说的，按先后排。和上面冲突时以这里为准，越往后越新。";
 const TEAM: &str = "这个节点由两个会话一起做，各做各的。\n\n\
                     协同会话（Worker）：做「任务单」里的活，做完由它自己调用 deliver，把结论交给工厂。\
                     通过、没通过、做不了，都是它交。已经是协同会话的，直接做，不再开协同。\n\n\

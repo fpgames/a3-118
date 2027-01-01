@@ -151,6 +151,10 @@ impl Machine {
         self.plugin_at_least((0, 13, 0))
     }
 
+    pub(crate) fn hears_remarks(&self) -> bool {
+        self.plugin_at_least((0, 16, 0))
+    }
+
     fn plugin_at_least(&self, minimum: (u32, u32, u32)) -> bool {
         self.version.as_deref().and_then(plugin_version).is_some_and(|v| v >= minimum)
     }
