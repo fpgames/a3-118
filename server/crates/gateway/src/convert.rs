@@ -1,9 +1,9 @@
 use a3_core::{
-    Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Ci, CiRun, CiState, Code, Command, CommandKind,
-    Config, Delivery, Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId,
-    Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline, PipelineId, Project, Prompt,
-    PromptKind, Proposal, Question, Receipt, Remark, Reply, RepoId, Run, RunId, RunState, SessionId, Skill,
-    Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
+    Advice, AdviceKind, Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Ci, CiRun, CiState, Code,
+    Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit,
+    FitState, Given, Look, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
+    PipelineId, Project, Prompt, PromptKind, Proposal, Question, Receipt, Remark, Reply, RepoId, Run, RunId,
+    RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
@@ -88,10 +88,11 @@ pub(crate) fn picked(model: wire::Model) -> Model {
 }
 
 pub(crate) fn tuning(tuning: wire::Tuning) -> Result<Tuning, NameError> {
-    let wire::Tuning { enabled, slots, pipelines, model, full_access } = tuning;
+    let wire::Tuning { enabled, slots, pipelines, model, full_access, foreman } = tuning;
     let only = pipelines.map(|only| only.iter().map(|id| PipelineId::parse(id)).collect::<Result<_, _>>());
     Ok(Tuning {
         full_access: full_access.unwrap_or(false),
+        foreman: foreman.unwrap_or(false),
         enabled,
         slots,
         pipelines: only.transpose()?,
@@ -137,7 +138,8 @@ pub(crate) fn bench(bench: Bench) -> wire::Workshop {
             }
         }
     }
-    let wire::Shop { pipelines, problem, .. } = shop(Shopfront { repo_url: String::new(), config });
+    let wire::Shop { pipelines, problem, .. } =
+        shop(Shopfront { repo_url: String::new(), config, foreman: false });
     let chosen = chosen.into_iter().map(|((pipeline, step), chosen)| wire::Chosen {
         pipeline: pipeline.to_string(),
         step: step.to_string(),
@@ -192,6 +194,10 @@ pub(crate) fn command(command: wire::Command) -> Result<Command, NameError> {
         wire::Command::Retry { note } => Command::Retry { note },
         wire::Command::Answer { number, note } => Command::Answer { number, note },
         wire::Command::Say { note, now } => Command::Say { note, now },
+        wire::Command::Start { pipeline } => {
+            Command::Start { pipeline: pipeline.as_deref().map(PipelineId::parse).transpose()? }
+        }
+        wire::Command::Hand { to, now } => Command::Hand { to: OrderId(to), now },
         wire::Command::Pause => Command::Pause,
         wire::Command::Resume => Command::Resume,
         wire::Command::Cancel => Command::Cancel,
@@ -206,6 +212,8 @@ fn command_kind(kind: CommandKind) -> wire::CommandKind {
         CommandKind::Retry => wire::CommandKind::Retry,
         CommandKind::Answer => wire::CommandKind::Answer,
         CommandKind::Say => wire::CommandKind::Say,
+        CommandKind::Start => wire::CommandKind::Start,
+        CommandKind::Hand => wire::CommandKind::Hand,
         CommandKind::Pause => wire::CommandKind::Pause,
         CommandKind::Resume => wire::CommandKind::Resume,
         CommandKind::Cancel => wire::CommandKind::Cancel,
@@ -213,13 +221,13 @@ fn command_kind(kind: CommandKind) -> wire::CommandKind {
     }
 }
 
-pub(crate) fn shop(Shopfront { repo_url, config }: Shopfront) -> wire::Shop {
+pub(crate) fn shop(Shopfront { repo_url, config, foreman }: Shopfront) -> wire::Shop {
     let (pipelines, problem) = match config {
         None => (Vec::new(), Some("还没读到工作仓库的流水线配置".to_owned())),
         Some(Err(problem)) => (Vec::new(), Some(problem)),
         Some(Ok(Config { pipelines, .. })) => (pipelines, None),
     };
-    wire::Shop { repo_url, pipelines: pipelines.into_iter().map(pipeline).collect(), problem }
+    wire::Shop { repo_url, foreman, pipelines: pipelines.into_iter().map(pipeline).collect(), problem }
 }
 
 fn pipeline(Pipeline { id, name, when, max_back, steps }: Pipeline) -> wire::PipelineView {
@@ -265,7 +273,7 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
 
 pub(crate) fn order(Shown { order, wait, hearing, machine }: Shown, owner: bool) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
-    let OrderId(number) = order.id;
+    let (OrderId(number), gazed) = (order.id, order.gazed_since());
     let over = matches!(order.stage, Stage::Merged | Stage::Cancelling | Stage::Cancelled);
     wire::OrderView {
         review: order.formal().map(|r| {
@@ -293,7 +301,8 @@ pub(crate) fn order(Shown { order, wait, hearing, machine }: Shown, owner: bool)
         pipeline: pipeline(order.pipeline),
         pull: order.pull,
         step,
-        state: state(order.stage, wait, machine.as_ref()),
+        look: order.look.map(|one| look(*one)),
+        state: state(order.stage, wait, machine.as_ref(), gazed),
         paused: order.paused,
         can: can.into_iter().filter(|kind| owner || *kind != CommandKind::Merge).map(command_kind).collect(),
         attempts: order.attempts.into_iter().map(attempt).collect(),
@@ -335,8 +344,40 @@ fn waiting(wait: Wait) -> wire::Wait {
     }
 }
 
-fn state(stage: Stage, wait: Option<Wait>, machine: Option<&MachineId>) -> wire::OrderState {
+fn look(look: Look) -> wire::LookView {
+    let Look { picks, after, advice, .. } = look;
+    let advice = advice.map(|Advice { kind, about, ours, pipeline, reason }| wire::AdviceView {
+        kind: advice_kind(kind),
+        about,
+        ours,
+        pipeline: pipeline.map(|pipeline| pipeline.to_string()),
+        reason,
+    });
+    wire::LookView { picks, after: after.map(|OrderId(after)| after), advice }
+}
+
+fn advice_kind(kind: AdviceKind) -> wire::AdviceKind {
+    match kind {
+        AdviceKind::Go => wire::AdviceKind::Go,
+        AdviceKind::Belongs => wire::AdviceKind::Belongs,
+        AdviceKind::Same => wire::AdviceKind::Same,
+        AdviceKind::Wait => wire::AdviceKind::Wait,
+        AdviceKind::Clash => wire::AdviceKind::Clash,
+        AdviceKind::Unclear => wire::AdviceKind::Unclear,
+        AdviceKind::Failed => wire::AdviceKind::Failed,
+    }
+}
+
+fn state(
+    stage: Stage,
+    wait: Option<Wait>,
+    machine: Option<&MachineId>,
+    gazed: Option<u64>,
+) -> wire::OrderState {
     match stage {
+        Stage::Looking => wire::OrderState::Looking { since_ms: gazed, wait: wait.map(waiting) },
+        Stage::Advised => wire::OrderState::Advised,
+        Stage::Waiting { on: OrderId(on) } => wire::OrderState::Waiting { on },
         Stage::Opening => wire::OrderState::Opening,
         Stage::Queued { .. } => wire::OrderState::Queued { wait: wait.map(waiting) },
         Stage::Working { run, since_ms, held, asked, .. } => {
@@ -451,6 +492,10 @@ pub(crate) fn event(Entry { seq, news, .. }: Entry) -> wire::EventView {
             wire::NewsView::Commanded { by: by.to_string(), command, step: step.map(text), note }
         }
         NewsKind::Review { status } => wire::NewsView::Review { status },
+        NewsKind::Looked { advice, about, reason } => {
+            wire::NewsView::Looked { advice: advice_kind(advice), about, reason }
+        }
+        NewsKind::Released { on: OrderId(on) } => wire::NewsView::Released { on },
         NewsKind::Finished => wire::NewsView::Finished,
         NewsKind::Unmerged { reason } => wire::NewsView::Unmerged { reason },
         NewsKind::Merged => wire::NewsView::Merged,
@@ -666,7 +711,7 @@ pub(crate) fn given(machines: Vec<wire::GiveMachine>) -> Result<Given, NameError
 
 pub(crate) fn project_view(found: Summary, admin: bool) -> wire::ProjectView {
     let Summary { repo, shop: front, working, asking, waiting, machines } = found;
-    let wire::Shop { repo_url, pipelines, problem } = shop(front);
+    let wire::Shop { repo_url, pipelines, problem, .. } = shop(front);
     wire::ProjectView {
         repo: repo.to_string(),
         repo_url,
@@ -717,7 +762,7 @@ fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Len
 pub(crate) fn machine(
     Station { machine, online, network, lent: theirs, doing }: Station,
 ) -> wire::MachineView {
-    let Tuning { enabled, slots, model: usual, full_access, .. } = machine.tuning;
+    let Tuning { enabled, slots, model: usual, full_access, foreman, .. } = machine.tuning;
     let projects: Vec<_> = theirs.into_iter().map(lent).collect();
     let (state, pipelines) = match projects.as_slice() {
         [only] => (only.project.clone(), only.pipelines.clone()),
@@ -737,6 +782,7 @@ pub(crate) fn machine(
         project: state,
         tuning: wire::Tuning {
             full_access: Some(full_access),
+            foreman: Some(foreman),
             enabled,
             slots,
             pipelines,

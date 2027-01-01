@@ -3,8 +3,8 @@ use std::{collections::BTreeSet, fmt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, Refusal, RunId,
-    SPEC_LIMIT, SessionId, Skill, Step, StepId, StepKind,
+    CommandKey, Engine, File, Glimpse, Jot, Look, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline,
+    PipelineId, Refusal, RunId, SPEC_LIMIT, SessionId, Skill, Step, StepId, StepKind,
 };
 
 const TITLE_LIMIT: usize = 200;
@@ -189,6 +189,7 @@ pub struct Found {
     pub attempts: Vec<Attempt>,
     pub answers: Vec<Answer>,
     pub remarks: Vec<Remark>,
+    pub look: Option<Glimpse>,
     pub at_ms: u64,
 }
 
@@ -258,6 +259,11 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Stage {
+    Looking,
+    Advised,
+    Waiting {
+        on: OrderId,
+    },
     Opening,
     Queued {
         step: StepId,
@@ -301,6 +307,8 @@ pub struct Placing {
     pub sessions: Box<crate::Sessions>,
     #[serde(default)]
     pub review: Option<crate::ReviewPolicy>,
+    #[serde(default)]
+    pub look: Option<Look>,
     pub key: OrderKey,
     pub spec: Spec,
     pub by: Person,
@@ -314,6 +322,8 @@ pub struct Order {
     pub sessions: Box<crate::Sessions>,
     #[serde(default)]
     pub review: Option<Box<crate::Review>>,
+    #[serde(default)]
+    pub look: Option<Box<Look>>,
     pub id: OrderId,
     pub key: OrderKey,
     pub spec: Spec,
@@ -372,6 +382,8 @@ pub enum Command {
     Retry { note: String },
     Answer { number: u32, note: String },
     Say { note: String, now: bool },
+    Start { pipeline: Option<PipelineId> },
+    Hand { to: OrderId, now: bool },
     Pause,
     Resume,
     Cancel,
@@ -386,6 +398,8 @@ pub enum CommandKind {
     Retry,
     Answer,
     Say,
+    Start,
+    Hand,
     Pause,
     Resume,
     Cancel,
@@ -416,6 +430,10 @@ pub enum Write {
     Remark {
         order: OrderId,
         remark: Remark,
+    },
+    Look {
+        order: OrderId,
+        jot: Jot,
     },
     Ready {
         order: OrderId,
@@ -448,6 +466,8 @@ impl Command {
             Self::Retry { .. } => CommandKind::Retry,
             Self::Answer { .. } => CommandKind::Answer,
             Self::Say { .. } => CommandKind::Say,
+            Self::Start { .. } => CommandKind::Start,
+            Self::Hand { .. } => CommandKind::Hand,
             Self::Pause => CommandKind::Pause,
             Self::Resume => CommandKind::Resume,
             Self::Cancel => CommandKind::Cancel,
@@ -462,7 +482,12 @@ impl Command {
             | Self::Retry { note }
             | Self::Answer { note, .. }
             | Self::Say { note, .. } => note,
-            Self::Pause | Self::Resume | Self::Cancel | Self::Merge => "",
+            Self::Start { .. }
+            | Self::Hand { .. }
+            | Self::Pause
+            | Self::Resume
+            | Self::Cancel
+            | Self::Merge => "",
         }
     }
 }
@@ -486,7 +511,9 @@ impl Order {
             Stage::Queued { step, .. } | Stage::Working { step, .. } | Stage::Asking { step } => Some(step),
             Stage::Stopped { resume, .. } => match resume.as_ref() {
                 Stage::Queued { step, .. } => Some(step),
-                Stage::Opening => Some(&self.pipeline.first().id),
+                Stage::Opening | Stage::Looking | Stage::Advised | Stage::Waiting { .. } => {
+                    Some(&self.pipeline.first().id)
+                }
                 Stage::Working { .. }
                 | Stage::Asking { .. }
                 | Stage::Recording
@@ -497,7 +524,9 @@ impl Order {
                 | Stage::Cancelled
                 | Stage::Stopped { .. } => self.attempts.last().map(|attempt| &attempt.step),
             },
-            Stage::Opening => Some(&self.pipeline.first().id),
+            Stage::Opening | Stage::Looking | Stage::Advised | Stage::Waiting { .. } => {
+                Some(&self.pipeline.first().id)
+            }
             Stage::Recording
             | Stage::Finishing
             | Stage::Ready
@@ -543,7 +572,9 @@ impl Order {
                 if note.is_empty() { Err(Refusal::NoAnswer) } else { Ok(()) }
             }
             Command::Say { .. } if note.is_empty() => Err(Refusal::NothingSaid),
-            Command::Approve { .. }
+            Command::Start { .. }
+            | Command::Hand { .. }
+            | Command::Approve { .. }
             | Command::Retry { .. }
             | Command::Say { .. }
             | Command::Pause
@@ -560,10 +591,14 @@ impl Order {
     }
 
     pub fn can(&self) -> Vec<CommandKind> {
-        use CommandKind::{Answer, Approve, Back, Cancel, Merge, Pause, Resume, Retry, Say};
+        use CommandKind::{Answer, Approve, Back, Cancel, Hand, Merge, Pause, Resume, Retry, Say, Start};
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
             Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
+            Stage::Advised if self.look.as_ref().is_some_and(|look| look.names_an_order()) => {
+                vec![Hand, Start, Say, Cancel]
+            }
+            Stage::Looking | Stage::Advised | Stage::Waiting { .. } => vec![Start, Say, Cancel],
             Stage::Opening if !self.attempts.is_empty() => vec![hold, Cancel],
             Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } => vec![Say, hold, Cancel],
             Stage::Recording => vec![hold, Cancel],
@@ -589,7 +624,13 @@ pub fn remarks<'a>(remarks: impl IntoIterator<Item = &'a Remark>) -> String {
     said.collect::<Vec<_>>().join("\n\n")
 }
 
-pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Option<&Model>) -> String {
+pub(crate) fn brief(
+    order: &Order,
+    step: &Step,
+    note: Option<&str>,
+    model: Option<&Model>,
+    after: Option<&Order>,
+) -> String {
     let StepKind::Session { skill, team, .. } = &step.kind else { return String::new() };
     let (spec, name, number) = (&order.spec, &step.name, order.next_number(&step.id));
     let mut parts = vec![format!("工厂 {} 号订单，现在做「{name}」这个节点，第 {number} 次。", order.id.0)];
@@ -603,6 +644,9 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     parts.push(format!("怎么算做好：{}", spec.done()));
     if !order.remarks.is_empty() {
         parts.push(format!("## 中途补充\n\n{REMARKS}\n\n{}", remarks(&order.remarks)));
+    }
+    if let Some(after) = after {
+        parts.push(following(after));
     }
     parts.push(format!("## 这个节点\n\n「{name}」，第 {number} 次。"));
     parts.push(match skill {
@@ -634,6 +678,19 @@ pub(crate) fn brief(order: &Order, step: &Step, note: Option<&str>, model: Optio
     parts.join("\n\n")
 }
 
+fn following(after: &Order) -> String {
+    let pull = after
+        .pull
+        .map(|pull| format!("它的 PR 是 #{pull}，先看改了哪些文件、讨论了什么。"))
+        .unwrap_or_default();
+    let (id, title, want) = (after.id, after.spec.title(), after.spec.want());
+    let note = crate::look::outcome(after);
+    let note = if note.is_empty() { String::new() } else { format!("\n\n当时交的结论：{note}") };
+    format!(
+        "## 接着的老单\n\n这张单接着 {id}「{title}」往下做，代码已经在主线上。{pull}\n\n当时要做的：{want}{note}"
+    )
+}
+
 pub fn closes(order: OrderId, text: &str) -> bool {
     const WORDS: [&str; 9] =
         ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"];
@@ -653,6 +710,7 @@ fn describing(order: &Order) -> String {
          用不上的部分照模板说的办，模板没说就写无。\n\n\
          - 标题写在 title 里。模板或者项目自己的说明定了格式，就照它写。没定就不用写，会用订单的标题。\n\
          - 说明里单独写一行「Closes {id}」，把 Issue 关联上，漏了不收。放在模板允许的地方，不影响项目自己的检查。\n\
+         - 写两三句为什么这么做、试过什么不行。以后接着改的会话看不到你的过程，只看得到这份说明。\n\
          - 项目自己有检查 PR 标题和说明的命令，交之前先跑通。\n\n{template}"
     )
 }

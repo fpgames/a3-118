@@ -383,7 +383,7 @@ async fn play(client: Arc<Client>, github: GitHub) {
     for (pipeline, title, want) in ORDERS {
         let order = PlaceOrder {
             key: new_order_key().to_string(),
-            pipeline: text(pipeline),
+            pipeline: Some(text(pipeline)),
             title: text(title),
             want: text(want),
             skip: text("不动别的地方"),

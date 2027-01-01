@@ -157,6 +157,8 @@ impl Works {
             | Event::Commanded { .. }
             | Event::WriteFailed { .. }
             | Event::Found { .. }
+            | Event::Surveyed { .. }
+            | Event::Jotted { .. }
             | Event::Prepared { .. }
             | Event::Preparing { .. }
             | Event::Rechecked { .. }
@@ -172,6 +174,14 @@ impl Works {
     }
 
     fn tell_all(&mut self, event: Event, now_ms: u64) -> Moved {
+        let mut before = Vec::new();
+        if let Event::Tuned { machine, tuning: Tuning { foreman: true, .. } } = &event {
+            let old = self.yard.foreman().filter(|old| old.id != *machine);
+            if let Some(Machine { id, tuning, .. }) = old.cloned() {
+                let tuning = Tuning { foreman: false, ..tuning };
+                before = self.tell_all(Event::Tuned { machine: id, tuning }, now_ms)?.1;
+            }
+        }
         if let Event::Left { machine } = &event {
             let busy: usize = self.shops.values().map(|shop| shop.factory.busy(machine)).sum();
             if busy > 0 {
@@ -184,6 +194,7 @@ impl Works {
             event
         };
         let (receipt, mut moves) = tagged(None, self.yard.advance(event.clone(), now_ms)?);
+        moves.extend(before);
         for (repo, shop) in &mut self.shops {
             let theirs = if let Event::Tuned { machine, tuning } = &event {
                 let Some(only) = shop.given.get(machine) else { continue };

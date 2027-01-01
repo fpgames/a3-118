@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
-    FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Machine, MachineId, MainSession, Model,
-    NOTE_LIMIT, News, ORDER_LIMIT, Offer, Order, OrderId, OrderKey, PULL_TITLE_LIMIT, Person, PipelineId,
-    Placing, Project, Prompt, Question, RUN_LIMIT, RepoId, RunId, SessionId, Skill, Spec, Stage, StepId,
-    StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet, orders::Orders,
+    FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Glance, Look, Machine, MachineId,
+    MainSession, Model, NOTE_LIMIT, News, ORDER_LIMIT, Offer, OpenPull, Order, OrderId, OrderKey,
+    PULL_TITLE_LIMIT, Person, Pipeline, PipelineId, Placing, Project, Prompt, Question, RUN_LIMIT, RepoId,
+    RunId, SessionId, Skill, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write,
+    order::sheet, orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -64,6 +65,13 @@ pub enum RunKind {
     Work,
     Prepare,
     Review,
+    Look,
+}
+
+impl RunKind {
+    pub fn reports(self) -> bool {
+        matches!(self, Self::Review | Self::Look)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -72,24 +80,31 @@ struct RunFlags {
     prepares: bool,
     #[serde(default)]
     review: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    look: bool,
 }
 
 impl TryFrom<RunFlags> for RunKind {
     type Error = &'static str;
 
     fn try_from(flags: RunFlags) -> Result<Self, Self::Error> {
-        match (flags.prepares, flags.review) {
-            (false, false) => Ok(Self::Work),
-            (true, false) => Ok(Self::Prepare),
-            (false, true) => Ok(Self::Review),
-            (true, true) => Err("不能同时准备项目和评审 PR"),
+        match (flags.prepares, flags.review, flags.look) {
+            (false, false, false) => Ok(Self::Work),
+            (true, false, false) => Ok(Self::Prepare),
+            (false, true, false) => Ok(Self::Review),
+            (false, false, true) => Ok(Self::Look),
+            _ => Err("一次执行只能是一种活"),
         }
     }
 }
 
 impl From<RunKind> for RunFlags {
     fn from(kind: RunKind) -> Self {
-        Self { prepares: kind == RunKind::Prepare, review: kind == RunKind::Review }
+        Self {
+            prepares: kind == RunKind::Prepare,
+            review: kind == RunKind::Review,
+            look: kind == RunKind::Look,
+        }
     }
 }
 
@@ -167,7 +182,7 @@ pub enum Event {
     Pushed { run: RunId, machine: MachineId, code: Code },
     Finished { run: RunId, machine: MachineId, outcome: Outcome },
     Configured { config: Result<Config, String>, commit: Option<String> },
-    Placed { key: OrderKey, spec: Spec, by: Person, pipeline: PipelineId },
+    Placed { key: OrderKey, spec: Spec, by: Person, pipeline: Option<PipelineId> },
     Opened { key: OrderKey, order: OrderId },
     PullOpened { order: OrderId, pull: u64, template: String },
     Started { order: OrderId, run: RunId },
@@ -181,6 +196,8 @@ pub enum Event {
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
+    Surveyed { order: OrderId, pulls: Result<Vec<OpenPull>, String> },
+    Jotted { order: OrderId, number: u32 },
     Prepared { machine: MachineId, project: Project },
     Preparing { machine: MachineId, run: RunId },
     Rechecked { machine: MachineId },
@@ -285,6 +302,8 @@ pub enum Refusal {
     NotDelivered,
     #[error("这句话不用交结论，直接回答就行")]
     NothingToDeliver,
+    #[error("现在没有工头，自己选一条流水线")]
+    NoForeman,
     #[error("要说什么不能空着")]
     NothingSaid,
     #[error(
@@ -565,6 +584,7 @@ impl Factory {
 
     pub(crate) fn advance(&mut self, event: Event, now_ms: u64) -> Change {
         let (receipt, mut actions) = self.change(event, now_ms)?;
+        actions.extend(self.orders.release(self.foreman().is_some(), now_ms));
         actions.extend(self.abandon(now_ms));
         actions.extend(self.tidy());
         Ok((receipt, actions))
@@ -653,7 +673,7 @@ impl Factory {
                 (self.config, self.commit) = (Some(config), commit);
                 Ok(done())
             }
-            Event::Placed { key, spec, by, pipeline } => self.place(key, spec, by, &pipeline),
+            Event::Placed { key, spec, by, pipeline } => self.place(key, spec, by, pipeline.as_ref()),
             Event::Opened { key, order } => Ok(self.orders.opened(&key, order, now_ms)),
             Event::PullOpened { order, pull, template } => {
                 self.orders.pull_opened(order, pull, template, now_ms)
@@ -676,7 +696,12 @@ impl Factory {
                 self.command(order, key, &by, command, &run, now_ms)
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
-            Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
+            Event::Found { orders } => Ok(self.orders.found(orders, self.foreman().is_some(), now_ms)),
+            Event::Surveyed { order, pulls } => Ok(self.orders.surveyed(order, pulls, now_ms)),
+            Event::Jotted { order, number } => {
+                self.orders.jotted(order, number);
+                Ok(done())
+            }
             Event::Prepared { machine, project } => {
                 if !self.machines.contains_key(&machine) {
                     return Err(Refusal::UnknownMachine(machine));
@@ -721,10 +746,18 @@ impl Factory {
         run: &RunId,
         now_ms: u64,
     ) -> Change {
+        if let Command::Hand { to, now } = command {
+            return self.hand_over(order, key, by, (to, now), run, now_ms);
+        }
+        let route = self.route(&command)?;
         let answers = matches!(command, Command::Answer { .. });
         let now = matches!(command, Command::Say { now: true, .. });
         let hearing = self.hearing(order).filter(|_| now).map(|run| run.id.clone());
+        let starts = matches!(command, Command::Start { .. });
         let (receipt, mut actions) = self.orders.command(order, key, by, command, run, now_ms)?;
+        if starts && receipt == Receipt::Applied {
+            actions.extend(self.orders.started_anyway(order, by, route));
+        }
         if let Some(run) = hearing.filter(|_| receipt == Receipt::Applied) {
             self.orders.urge(order, &run);
             actions.extend(self.runs.get(&run).into_iter().flat_map(|run| self.nudges(run)));
@@ -732,6 +765,33 @@ impl Factory {
         if answers && receipt == Receipt::Applied {
             let theirs = self.runs.values().filter(|run| run.order == Some(order));
             actions.extend(theirs.flat_map(|run| self.replies(run)));
+        }
+        Ok((receipt, actions))
+    }
+
+    fn route(&self, command: &Command) -> Result<Option<(Pipeline, Option<String>)>, Refusal> {
+        let Command::Start { pipeline: Some(id) } = command else { return Ok(None) };
+        let config = self.config.as_ref().and_then(|config| config.as_ref().ok()).ok_or(Refusal::NoConfig)?;
+        let found = config.find(id).ok_or_else(|| Refusal::UnknownPipeline(id.clone()))?;
+        Ok(Some((found.clone(), self.commit.clone())))
+    }
+
+    fn hand_over(
+        &mut self,
+        order: OrderId,
+        key: CommandKey,
+        by: &Person,
+        (to, now): (OrderId, bool),
+        run: &RunId,
+        now_ms: u64,
+    ) -> Change {
+        let fresh = self.orders.get(order).ok_or(Refusal::UnknownOrder(order))?;
+        let told =
+            (!fresh.commands.contains(&key)).then(|| self.orders.handing(order, to, now)).transpose()?;
+        let command = Command::Hand { to, now };
+        let (receipt, mut actions) = self.orders.command(order, key.clone(), by, command, run, now_ms)?;
+        if let Some(told) = told.filter(|_| receipt == Receipt::Applied) {
+            actions.extend(self.command(to, key, by, told, run, now_ms)?.1);
         }
         Ok((receipt, actions))
     }
@@ -837,8 +897,15 @@ impl Factory {
         let Some(known) = self.machines.get_mut(&machine) else {
             return Err(Refusal::UnknownMachine(machine));
         };
+        let alone = tuning.foreman;
         known.tuning = tuning;
-        self.retuned.insert(machine);
+        self.retuned.insert(machine.clone());
+        let others =
+            self.machines.values_mut().filter(|other| alone && other.tuning.foreman && other.id != machine);
+        for other in others {
+            other.tuning.foreman = false;
+            self.retuned.insert(other.id.clone());
+        }
         Ok(done())
     }
 
@@ -898,7 +965,7 @@ impl Factory {
         for id in &self.sequence {
             let Some(run) = self.runs.get_mut(id) else { continue };
             if run.machine == machine && run.state.is_open() {
-                if !known.allows(run.permission) || run.kind == RunKind::Review && !known.supports_review() {
+                if !known.allows(run.permission) || run.kind.reports() && !known.supports_review() {
                     continue;
                 }
                 if run.state == RunState::Waiting {
@@ -1024,7 +1091,11 @@ impl Factory {
         let late: Vec<_> = self
             .orders()
             .filter_map(|order| {
-                let crate::Phase::Working { since_ms, .. } = order.formal()?.phase else { return None };
+                let since_ms = match (order.formal().map(|review| &review.phase), order.gazed_since()) {
+                    (Some(crate::Phase::Working { since_ms, .. }), _) => *since_ms,
+                    (_, Some(since_ms)) => since_ms,
+                    _ => return None,
+                };
                 (now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS).then_some(order.id)
             })
             .collect();
@@ -1052,6 +1123,7 @@ impl Factory {
             } else {
                 let Some(order) = run.order.and_then(|id| self.orders.get(id)) else { continue };
                 order.reviewer() == Some(&run.id)
+                    || order.looker() == Some(&run.id)
                     || matches!(&order.stage, Stage::Working { run: current, .. } if *current == run.id)
             };
             if !still {
@@ -1063,8 +1135,29 @@ impl Factory {
         dropped
     }
 
+    pub fn foreman(&self) -> Option<&Machine> {
+        self.machines.values().find(|machine| machine.tuning.foreman)
+    }
+
+    fn foreman_at_hand(&self) -> Option<&Machine> {
+        let there = |machine: &&Machine| {
+            let project = self.projects.is_none() || self.project(&machine.id) == Some(&Project::Ready);
+            project && self.online.contains(&machine.id) && machine.supports_review()
+        };
+        self.foreman().filter(there)
+    }
+
+    pub fn survey(&self) -> Option<OrderId> {
+        let next = self.orders.looking()?;
+        let waits = next.look.as_ref().is_some_and(|look| look.glance == Glance::Survey);
+        self.foreman_at_hand().filter(|_| waits).map(|_| next.id)
+    }
+
     fn machine_for(&self, id: OrderId) -> Option<MachineId> {
         let order = self.orders.get(id)?;
+        if order.is_up_for_a_look() {
+            return self.foreman_at_hand().map(|machine| machine.id.clone());
+        }
         let taken = |machine: &MachineId| {
             let theirs = self.runs.values().filter(|run| run.machine == *machine && run.order.is_some());
             let here = theirs.filter(|run| run.state.is_open()).count();
@@ -1082,6 +1175,15 @@ impl Factory {
     }
 
     pub fn wait(&self, order: &Order) -> Option<Wait> {
+        if order.stage == Stage::Looking && order.looker().is_none() {
+            let foreman = self.foreman()?;
+            return Some(match self.foreman_at_hand() {
+                Some(_) => Wait::Busy,
+                None if !self.online.contains(&foreman.id) => Wait::Away,
+                None if !foreman.supports_review() => Wait::NeedsPlugin,
+                None => Wait::Unready,
+            });
+        }
         if order.paused || !matches!(order.stage, Stage::Queued { .. }) {
             return None;
         }
@@ -1132,7 +1234,7 @@ impl Factory {
         Ok(done())
     }
 
-    fn place(&mut self, key: OrderKey, spec: Spec, by: Person, pipeline: &PipelineId) -> Change {
+    fn place(&mut self, key: OrderKey, spec: Spec, by: Person, pipeline: Option<&PipelineId>) -> Change {
         if let Some(settled) = self.orders.again(&key, &spec, pipeline) {
             return settled;
         }
@@ -1141,7 +1243,11 @@ impl Factory {
             Some(Err(problem)) => return Err(Refusal::BadConfig(problem.clone())),
             Some(Ok(config)) => config,
         };
-        let found = config.find(pipeline).ok_or_else(|| Refusal::UnknownPipeline(pipeline.clone()))?;
+        let look = self.foreman().map(|_| Look::new(pipeline.is_none()));
+        let found = match pipeline {
+            Some(id) => config.find(id).ok_or_else(|| Refusal::UnknownPipeline(id.clone()))?,
+            None => config.pipelines.first().filter(|_| look.is_some()).ok_or(Refusal::NoForeman)?,
+        };
         let (pipeline, commit) = (found.clone(), self.commit.clone());
         self.orders.place(Placing {
             sessions: self.sessions.clone(),
@@ -1151,6 +1257,7 @@ impl Factory {
             pipeline,
             commit,
             review: self.review.enabled.then(|| self.review.clone()),
+            look,
         })
     }
 
@@ -1159,6 +1266,9 @@ impl Factory {
             return Err(Refusal::RepeatedRun(run));
         }
         let order = self.orders.get(id).ok_or(Refusal::UnknownOrder(id))?;
+        if order.is_up_for_a_look() {
+            return self.start_looking(id, run, now_ms);
+        }
         if let Some(brief) = order.review_queue() {
             let Some(machine) = self.machine_for(id) else { return Ok((Receipt::AlreadyDone, Vec::new())) };
             let started = Run {
@@ -1220,6 +1330,60 @@ impl Factory {
         self.add(started)?;
         self.orders.working(id, run, now_ms);
         Ok((Receipt::Applied, vec![send]))
+    }
+
+    fn start_looking(&mut self, id: OrderId, run: RunId, now_ms: u64) -> Change {
+        let machine =
+            self.foreman_at_hand().map(|machine| (machine.id.clone(), machine.tuning.model.clone()));
+        let (Some((machine, model)), Some(Ok(config))) = (machine, &self.config) else {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        };
+        let Some(text) = self.orders.look_over(id, config) else {
+            return Ok((Receipt::AlreadyDone, Vec::new()));
+        };
+        let started = Run {
+            id: run.clone(),
+            machine: machine.clone(),
+            order: Some(id),
+            team: false,
+            text,
+            session: None,
+            expects: BTreeSet::new(),
+            files: Vec::new(),
+            asked_at_ms: now_ms,
+            state: RunState::Sent,
+            model,
+            code: None,
+            permission: None,
+            kind: RunKind::Look,
+            tidied: false,
+        };
+        let send = Action::Send { machine, work: work(&started) };
+        self.add(started)?;
+        self.orders.gazing(id, run, now_ms);
+        Ok((Receipt::Applied, vec![send]))
+    }
+
+    fn finish_looking(&mut self, id: &RunId, machine: &MachineId, outcome: Outcome, now_ms: u64) -> Change {
+        let run = self.mine(id, machine)?;
+        let order = run.order.expect("看的是一张订单");
+        let (state, said) = match outcome {
+            Outcome::Answered { session, answer } => {
+                if run.session.as_ref() != Some(&session) {
+                    return Err(Refusal::NotIndependent);
+                }
+                (RunState::Delivered { at_ms: now_ms, by: session }, Ok(answer))
+            }
+            Outcome::Failed { reason, .. } | Outcome::Unfit { reason } => {
+                let reason = clip(&reason, NOTE_LIMIT);
+                (RunState::Failed { at_ms: now_ms, reason: reason.clone() }, Err(reason))
+            }
+            Outcome::Delivered(_) => return Err(Refusal::NothingToDeliver),
+        };
+        run.state = state;
+        self.touched.insert(id.clone());
+        let config = self.config.as_ref().and_then(|config| config.as_ref().ok());
+        Ok((Receipt::Applied, self.orders.looked(order, id, said, (config, self.commit.as_ref()), now_ms)))
     }
 
     fn add(&mut self, run: Run) -> Result<(), Refusal> {
@@ -1295,6 +1459,15 @@ impl Factory {
         if !run.state.is_open() || run.session.as_ref() == Some(&session) {
             return Ok((Receipt::AlreadyDone, Vec::new()));
         }
+        if run.kind == RunKind::Look {
+            let taken = run.session.is_some();
+            if taken || self.runs.values().any(|other| other.session.as_ref() == Some(&session)) {
+                return Err(Refusal::NotIndependent);
+            }
+            self.mine(id, machine)?.session = Some(session);
+            self.touched.insert(id.clone());
+            return Ok(done());
+        }
         if run.kind == RunKind::Review {
             let order = run.order.expect("评审有订单");
             if run.session.is_some()
@@ -1326,7 +1499,7 @@ impl Factory {
 
     fn offer(&mut self, id: &RunId, machine: &MachineId, offers: Vec<Offer>) -> Change {
         let run = self.open_run(id, machine)?;
-        if run.kind == RunKind::Review {
+        if run.kind.reports() {
             return Err(Refusal::NothingToDeliver);
         }
         let mut names = BTreeSet::new();
@@ -1381,7 +1554,7 @@ impl Factory {
 
     fn pushed(&mut self, id: &RunId, machine: &MachineId, code: Code, now_ms: u64) -> Change {
         let run = self.open_run(id, machine)?;
-        if run.kind == RunKind::Review {
+        if run.kind.reports() {
             return Err(Refusal::NoCodeHere);
         }
         if run.code.as_ref() == Some(&code) {
@@ -1437,6 +1610,9 @@ impl Factory {
         }
         if run.kind == RunKind::Review {
             return self.finish_review(id, machine, outcome, now_ms);
+        }
+        if run.kind == RunKind::Look {
+            return self.finish_looking(id, machine, outcome, now_ms);
         }
         if let Outcome::Unfit { reason } = outcome {
             let reason = clip(&reason, NOTE_LIMIT);
@@ -1553,7 +1729,7 @@ fn check(delivery: &Delivery) -> Result<(), Refusal> {
     if delivery.description.as_ref().is_some_and(too_long) { Err(Refusal::NoDescription) } else { Ok(()) }
 }
 
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     let end = (0..=limit.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or_default();
     text.get(..end).unwrap_or_default().to_owned()
 }
@@ -1566,8 +1742,8 @@ fn work(run: &Run) -> Work {
         text: run.text.clone(),
         sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
-        review: run.kind == RunKind::Review,
-        delivers: run.kind != RunKind::Review && (run.order.is_some() || run.kind == RunKind::Prepare),
+        review: run.kind.reports(),
+        delivers: !run.kind.reports() && (run.order.is_some() || run.kind == RunKind::Prepare),
         team: run.team,
         model: run.model.clone(),
         order: run.order,

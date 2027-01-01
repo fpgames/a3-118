@@ -188,6 +188,7 @@ enum What {
     Back,
     Retry,
     Say,
+    Start,
     Pause,
     Resume,
     Cancel,
@@ -200,6 +201,7 @@ impl What {
             Self::Back => OrderCommand::Back { to: to.ok_or("退回要写 --to 节点")?, note },
             Self::Retry => OrderCommand::Retry { note },
             Self::Say => OrderCommand::Say { note, now: true },
+            Self::Start => OrderCommand::Start { pipeline: to },
             Self::Pause => OrderCommand::Pause,
             Self::Resume => OrderCommand::Resume,
             Self::Cancel => OrderCommand::Cancel,
@@ -440,8 +442,12 @@ async fn start(command: Command) -> Result<(), Failure> {
             let client = server.connect()?;
             let key = key.unwrap_or_else(|| new_order_key().to_string());
             let pipeline = match pipeline {
-                Some(pipeline) => pipeline,
-                None => client.shop().await?.pipelines.into_iter().next().ok_or("没有流水线")?.id,
+                Some(pipeline) => Some(pipeline),
+                None => {
+                    let shop = client.shop().await?;
+                    let first = shop.pipelines.into_iter().next().ok_or("没有流水线")?.id;
+                    Some(first).filter(|_| !shop.foreman)
+                }
             };
             info!(key, pipeline, "正在下单");
             print_order(&client.place(&PlaceOrder { key, pipeline, title, want, skip, done }).await?)
@@ -526,6 +532,12 @@ fn state(order: &OrderView) -> String {
     let named = order.pipeline.steps.iter().find(|step| Some(&step.id) == order.step.as_ref());
     let step = named.map_or("", |step| step.name.as_str());
     let text = match &order.state {
+        OrderState::Looking { .. } => "工头在看".to_owned(),
+        OrderState::Advised => match order.look.as_ref().and_then(|look| look.advice.as_ref()) {
+            Some(advice) => format!("工头拦下来了：{}", advice.reason),
+            None => "工头拦下来了".to_owned(),
+        },
+        OrderState::Waiting { on } => format!("等 #{on} 合并"),
         OrderState::Opening => "正在开 PR".to_owned(),
         OrderState::Queued { .. } => format!("「{step}」等机器"),
         OrderState::Working { run, prompt: Some(_), .. } => format!("「{step}」在做 {run}，会话停下来等人点"),

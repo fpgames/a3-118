@@ -131,6 +131,7 @@ impl Problem {
                 | Refusal::NoReason
                 | Refusal::NoAnswer
                 | Refusal::NothingSaid
+                | Refusal::NoForeman
                 | Refusal::BadQuestion => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
                 Refusal::UnknownOrder(_) => (StatusCode::NOT_FOUND, ErrorCode::UnknownOrder),
                 Refusal::RepeatedOrder(_) => (StatusCode::CONFLICT, ErrorCode::RepeatedOrder),

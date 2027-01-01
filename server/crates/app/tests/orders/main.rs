@@ -268,7 +268,7 @@ fn lamp(key: &str, pipeline: &str) -> PlaceOrder {
     let text = |text: &str| text.to_owned();
     PlaceOrder {
         key: text(key),
-        pipeline: text(pipeline),
+        pipeline: Some(text(pipeline)),
         title: text("做一盏灯"),
         want: text("一盏台灯"),
         skip: text("不做开关"),

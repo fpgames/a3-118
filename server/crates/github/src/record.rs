@@ -1,6 +1,6 @@
 use a3_core::{
-    Answer, Attempt, Check, Checked, Choice, Code, Draft, File, NameError, OrderId, OrderKey, Person,
-    PipelineId, Placing, Question, Remark, RunId, Spec, SpecError, StepId, Verdict,
+    Answer, Attempt, Check, Checked, Choice, Code, Draft, File, Glimpse, Jot, NameError, OrderId, OrderKey,
+    Person, PipelineId, Placing, Question, Remark, RunId, Spec, SpecError, StepId, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,19 @@ pub(crate) enum Record {
     Step(AttemptRecord),
     Answer(AnswerRecord),
     Remark(RemarkRecord),
+    Look(LookRecord),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LookRecord {
+    pub order: u64,
+    pub number: u32,
+    pub go: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    pub pipeline: PipelineId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +65,8 @@ pub(crate) struct OrderRecord {
     pipeline: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    look: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +76,7 @@ pub(crate) struct OrderRead {
     pub by: Person,
     pub pipeline: Option<PipelineId>,
     pub commit: Option<String>,
+    pub look: Option<Glimpse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +142,7 @@ fn first() -> u32 {
 
 impl OrderRecord {
     pub fn new(placing: &Placing) -> Self {
-        let Placing { key, spec, by, pipeline, commit, .. } = placing;
+        let Placing { key, spec, by, pipeline, commit, look, .. } = placing;
         Self {
             key: key.to_string(),
             title: spec.title().to_owned(),
@@ -136,18 +152,27 @@ impl OrderRecord {
             by: Some(by.to_string()),
             pipeline: Some(pipeline.id.to_string()),
             commit: commit.clone(),
+            look: look.as_ref().map(|look| look.picks),
         }
     }
 
     pub fn read(self) -> Result<OrderRead, RecordError> {
-        let Self { key, title, want, skip, done, by, pipeline, commit } = self;
+        let Self { key, title, want, skip, done, by, pipeline, commit, look } = self;
         Ok(OrderRead {
             key: OrderKey::parse(&key)?,
             spec: Spec::parse(Draft { title, want, skip, done })?,
             by: Person::parse(by.as_deref().unwrap_or(UNKNOWN))?,
             pipeline: pipeline.as_deref().map(PipelineId::parse).transpose()?,
             commit,
+            look: look.map(|picks| Glimpse { picks, ..Glimpse::default() }),
         })
+    }
+}
+
+impl LookRecord {
+    pub fn new(OrderId(order): OrderId, jot: &Jot) -> Self {
+        let Jot { number, go, after, pipeline, commit, .. } = jot.clone();
+        Self { order, number, go, after: after.map(|OrderId(after)| after), pipeline, commit }
     }
 }
 

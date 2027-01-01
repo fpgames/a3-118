@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+mod gaze;
+
 use crate::{
-    Action, Answer, Asked, Attempt, Code, Command, CommandKey, CommandKind, Delivery, File, Found, Held,
-    MachineId, MainSession, Merging, Model, News, NewsKind, ORDER_LIMIT, Order, OrderId, OrderKey, Person,
-    Pipeline, PipelineId, Placing, Prompt, Pull, PullState, Question, Receipt, Refusal, Remark, RunId, Spec,
-    Stage, Step, StepId, StepKind, Verdict, Write, order::brief, order::closes,
+    Action, Advice, AdviceKind, Answer, Asked, Attempt, Code, Command, CommandKey, CommandKind, Delivery,
+    File, Found, Glance, Held, Look, MachineId, MainSession, Merging, Model, News, NewsKind, ORDER_LIMIT,
+    Order, OrderId, OrderKey, Person, Pipeline, PipelineId, Placing, Prompt, Pull, PullState, Question,
+    Receipt, Refusal, Remark, RunId, Spec, Stage, Step, StepId, StepKind, Verdict, Write, order::brief,
+    order::closes,
 };
 
 const COMMANDS_KEPT: usize = 50;
@@ -62,12 +65,12 @@ impl Orders {
         &self,
         key: &OrderKey,
         spec: &Spec,
-        pipeline: &PipelineId,
+        pipeline: Option<&PipelineId>,
     ) -> Option<Result<Change, Refusal>> {
         let known = self.all().find(|order| order.key == *key).map(|order| (&order.spec, &order.pipeline));
         let waiting = || self.placing.get(key).map(|placing| (&placing.spec, &placing.pipeline));
         let (earlier, on) = known.or_else(waiting)?;
-        let same = earlier == spec && on.id == *pipeline;
+        let same = earlier == spec && pipeline.is_none_or(|pipeline| on.id == *pipeline);
         Some(if same { Ok(ignored()) } else { Err(Refusal::RepeatedOrder(key.clone())) })
     }
 
@@ -81,7 +84,8 @@ impl Orders {
     }
 
     pub fn opened(&mut self, key: &OrderKey, id: OrderId, now_ms: u64) -> Change {
-        let Some(Placing { key, spec, by, pipeline, commit, review, sessions }) = self.placing.remove(key)
+        let Some(Placing { key, spec, by, pipeline, commit, review, look, sessions }) =
+            self.placing.remove(key)
         else {
             return ignored();
         };
@@ -98,7 +102,8 @@ impl Orders {
             commit,
             pull: None,
             attempts: Vec::new(),
-            stage: Stage::Opening,
+            stage: if look.is_some() { Stage::Looking } else { Stage::Opening },
+            look: look.map(Box::new),
             paused: false,
             main: None,
             unfit: BTreeSet::new(),
@@ -148,7 +153,8 @@ impl Orders {
 
     pub fn queued(&self) -> Vec<OrderId> {
         let waits = |order: &&Order| {
-            (matches!(order.stage, Stage::Queued { .. }) || order.review_queue().is_some()) && !order.paused
+            let next = matches!(order.stage, Stage::Queued { .. }) || order.review_queue().is_some();
+            (next || order.is_up_for_a_look()) && !order.paused
         };
         self.all().filter(waits).map(|order| order.id).collect()
     }
@@ -157,13 +163,18 @@ impl Orders {
         let order = self.known.get(&id)?;
         let Stage::Queued { step, note } = &order.stage else { return None };
         let step = order.pipeline.step(step)?;
-        Some((step, brief(order, step, note.as_deref(), model)))
+        let after = order.look.as_ref().and_then(|look| self.known.get(&look.after?));
+        Some((step, brief(order, step, note.as_deref(), model, after)))
     }
 
     pub fn overdue(&mut self, id: OrderId, reason: &str, now_ms: u64) {
         let Ok(order) = self.find(id) else { return };
         if order.reviewer().is_some() {
             self.review_step(id, crate::Phase::Stopped(format!("评审机器故障，请重试。{reason}")), now_ms);
+            return;
+        }
+        if order.looker().is_some() {
+            self.advise(id, failed(reason), now_ms);
             return;
         }
         let Stage::Working { step, .. } = &order.stage else { return };
@@ -522,7 +533,7 @@ impl Orders {
             }
             Write::Pull { order, .. } => (*order, Stage::Opening),
             Write::Attempt { order, .. } => (*order, Stage::Recording),
-            Write::Answer { .. } | Write::Remark { .. } => return Ok(ignored()),
+            Write::Answer { .. } | Write::Remark { .. } | Write::Look { .. } => return Ok(ignored()),
             Write::Ready { order, .. } => (*order, Stage::Finishing),
             Write::Cancel { order, .. } => (*order, Stage::Cancelling),
             Write::Merge { order, .. } => return self.unmerged(*order, reason, now_ms),
@@ -571,6 +582,7 @@ impl Orders {
         let extra = order.commands.len().saturating_sub(COMMANDS_KEPT);
         order.commands.drain(..extra);
         let target = if let Command::Back { to, .. } = &command { Some(to.clone()) } else { at.clone() };
+        let note = if let Command::Hand { to, .. } = &command { to.to_string() } else { note };
         let told = NewsKind::Commanded { by: by.clone(), command: kind, step: target, note: note.clone() };
         let human = |order: &Order, verdict, back| {
             let step = at.clone().unwrap_or_else(|| order.pipeline.first().id.clone());
@@ -605,6 +617,18 @@ impl Orders {
             }
             Command::Say { .. } => {
                 order.remark(by, &note, now_ms);
+                if matches!(order.stage, Stage::Looking | Stage::Advised | Stage::Waiting { .. }) {
+                    order.look_again();
+                }
+                None
+            }
+            Command::Start { .. } => {
+                order.stage = Stage::Opening;
+                None
+            }
+            Command::Hand { to, .. } => {
+                order.stage = Stage::Cancelling;
+                order.jot(format!("转给了 {to}。"), false);
                 None
             }
             Command::Pause => {
@@ -638,13 +662,13 @@ impl Orders {
             }
             None => self.follow(id).1,
         };
-        if matches!(kind, CommandKind::Answer | CommandKind::Say) {
+        if matches!(kind, CommandKind::Answer | CommandKind::Say | CommandKind::Hand) {
             actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
         }
         Ok((Receipt::Applied, actions))
     }
 
-    pub fn found(&mut self, found: Vec<Found>, now_ms: u64) -> Change {
+    pub fn found(&mut self, found: Vec<Found>, foreman: bool, now_ms: u64) -> Change {
         let mut actions = Vec::new();
         for one in found {
             let placing = self.placing.remove(&one.key);
@@ -654,6 +678,10 @@ impl Orders {
             let (id, news) = (one.id, history(&one));
             let mut order = rebuild(one);
             order.review = placing.and_then(|item| item.review).map(crate::Review::new).map(Box::new);
+            let untouched = order.pull.is_none() && order.stage == Stage::Opening;
+            if order.look.as_ref().is_some_and(|look| look.glance == Glance::Survey) && untouched && foreman {
+                order.stage = Stage::Looking;
+            }
             let ended = [(Stage::Merged, NewsKind::Merged), (Stage::Cancelled, NewsKind::Cancelled)];
             let ended = ended.into_iter().find(|(stage, _)| *stage == order.stage).map(|(_, news)| news);
             let known = self.known.get_mut(&id);
@@ -730,7 +758,14 @@ fn unnoted(order: &Order) -> impl Iterator<Item = Action> {
         let step = step.map_or_else(|| answer.step.to_string(), |step| step.name.clone());
         Action::Write(Write::Answer { order: order.id, answer: answer.clone(), step })
     });
-    answers.chain(remarks)
+    let jot = order.look.as_ref().and_then(|look| look.jot.clone());
+    let jot = jot.map(|jot| Action::Write(Write::Look { order: order.id, jot }));
+    answers.chain(remarks).chain(jot)
+}
+
+fn failed(reason: &str) -> Advice {
+    let (kind, reason) = (AdviceKind::Failed, reason.to_owned());
+    Advice { kind, about: None, ours: false, pipeline: None, reason }
 }
 
 fn pending(order: &Order) -> Option<Action> {
@@ -831,7 +866,7 @@ fn history(found: &Found) -> Vec<News> {
 }
 
 fn rebuild(found: Found) -> Order {
-    let Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, answers, remarks, at_ms } =
+    let Found { id, key, spec, by, pipeline, commit, closed, pull, attempts, answers, remarks, look, at_ms } =
         found;
     let trouble = pipeline.as_ref().err().cloned();
     let pipeline = pipeline.unwrap_or_else(|_| Pipeline::plain());
@@ -854,6 +889,7 @@ fn rebuild(found: Found) -> Order {
     Order {
         sessions: Box::default(),
         review: None,
+        look: look.map(Look::recall).map(Box::new),
         id,
         key,
         spec,

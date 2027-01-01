@@ -884,7 +884,8 @@ async fn place(
     body: Body<wire::PlaceOrder>,
 ) -> Result<Json<wire::OrderView>, Problem> {
     let Json(placed) = body?;
-    let (key, pipeline) = (OrderKey::parse(&placed.key)?, PipelineId::parse(&placed.pipeline)?);
+    let pipeline = placed.pipeline.as_deref().map(PipelineId::parse).transpose()?;
+    let key = OrderKey::parse(&placed.key)?;
     let (spec, by, owner) = (Spec::parse(convert::draft(placed))?, member.person, member.owner);
     let order = gate.at(member.repo, |reply| Local::Place { key, spec, by, pipeline, reply }).await??;
     Ok(Json(convert::order(order, owner)))
