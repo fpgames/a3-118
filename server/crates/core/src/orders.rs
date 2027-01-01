@@ -662,8 +662,17 @@ impl Orders {
             }
             None => self.follow(id).1,
         };
-        if matches!(kind, CommandKind::Answer | CommandKind::Say | CommandKind::Hand) {
-            actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
+        let order = self.known.get(&id);
+        if kind == CommandKind::Answer {
+            actions.extend(order.into_iter().flat_map(unnoted));
+        }
+        if let Some(remark) =
+            order.filter(|_| kind == CommandKind::Say).and_then(|order| order.remarks.last())
+        {
+            actions.push(Action::Write(Write::Remark { order: id, remark: remark.clone() }));
+        }
+        if kind == CommandKind::Hand {
+            actions.extend(order.and_then(jotting));
         }
         Ok((Receipt::Applied, actions))
     }
@@ -758,9 +767,12 @@ fn unnoted(order: &Order) -> impl Iterator<Item = Action> {
         let step = step.map_or_else(|| answer.step.to_string(), |step| step.name.clone());
         Action::Write(Write::Answer { order: order.id, answer: answer.clone(), step })
     });
-    let jot = order.look.as_ref().and_then(|look| look.jot.clone());
-    let jot = jot.map(|jot| Action::Write(Write::Look { order: order.id, jot }));
-    answers.chain(remarks).chain(jot)
+    answers.chain(remarks).chain(jotting(order))
+}
+
+fn jotting(order: &Order) -> Option<Action> {
+    let jot = order.look.as_ref()?.jot.clone()?;
+    Some(Action::Write(Write::Look { order: order.id, jot }))
 }
 
 fn failed(reason: &str) -> Advice {

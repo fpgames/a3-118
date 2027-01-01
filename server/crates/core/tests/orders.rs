@@ -1986,6 +1986,10 @@ fn a_word_is_written_down_once_and_never_holds_the_work_back() {
     let again = Factory::new([mac()]).restore(kept(&shop), 0);
     assert!(!again.iter().any(|action| matches!(action, Action::Write(Write::Remark { .. }))), "{again:?}");
 
+    let written = shop.writes.len();
+    shop.says(4, "再矮一点", false).unwrap();
+    shop.says(5, "灯座要圆的", false).unwrap();
+    assert_eq!(shop.writes.len(), written + 2, "每句只写一次");
     shop.does(Event::Saw { run: run(1), machine: mac() });
     shop.passes("main");
     assert!(

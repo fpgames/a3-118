@@ -1,10 +1,10 @@
 use crate::{
     Action, Advice, AdviceKind, Command, CommandKind, Config, Glance, NOTE_LIMIT, NewsKind, OpenPull, Order,
-    OrderId, Person, Pipeline, PipelineId, Receipt, Refusal, RunId, Stage, StepKind, Write,
+    OrderId, Person, Pipeline, PipelineId, Receipt, Refusal, RunId, Stage, StepKind,
     look::{self, Sight},
 };
 
-use super::{Change, Orders, failed, ignored, unnoted};
+use super::{Change, Orders, failed, ignored, jotting};
 
 type Setup<'a> = (Option<&'a Config>, Option<&'a String>);
 
@@ -91,7 +91,7 @@ impl Orders {
         }
         self.advise(id, advice, now_ms);
         let mut actions = self.follow(id).1;
-        actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
+        actions.extend(self.known.get(&id).and_then(jotting));
         actions
     }
 
@@ -204,7 +204,7 @@ impl Orders {
                 None => self.advise(id, failed("现在没有工头，选一条流水线再开工"), now_ms),
             }
             actions.extend(self.follow(id).1);
-            actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
+            actions.extend(self.known.get(&id).and_then(jotting));
         }
         actions
     }
@@ -232,9 +232,9 @@ impl Orders {
         look.glance = Glance::Done;
         let text = format!("{by} 让它直接开工，走「{}」。", order.pipeline.name);
         order.jot(text, true);
-        let jot = order.look.as_ref()?.jot.clone()?;
+        let jot = jotting(order);
         self.touched.insert(id);
-        Some(Action::Write(Write::Look { order: id, jot }))
+        jot
     }
 
     pub fn handing(&self, id: OrderId, to: OrderId, now: bool) -> Result<Command, Refusal> {
