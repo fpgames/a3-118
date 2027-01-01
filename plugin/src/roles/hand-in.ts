@@ -164,6 +164,9 @@ export function resume(run: string): string {
   return `${run} 还没做完。你刚才有条命令在等人点确认，还没点你就停下了，工作区没有坏。成了就接着做，没成就把同一条命令再跑一次，让确认卡片重新弹出来，然后一直等它返回，不要自己结束。做完调用 A3-118 插件的 deliver。`;
 }
 
+export const overheard = ({ run, text }: Reply): string =>
+  `下单的人刚说：\n\n${text}\n\n照这个调整，接着做 ${run}。和原来的要求冲突时以它为准。`;
+
 export function told({ run, by, text }: Reply, team: boolean): string {
   const next = team
     ? `把上面的话一字不改转给协同会话，让它接着做 ${run}。你不替它做，也不替它交。`

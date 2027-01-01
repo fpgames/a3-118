@@ -49,7 +49,7 @@ const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
 const Complaint = z.object({ code: z.string(), message: z.string() });
 const INCOMPLETE = "missing_files";
-const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [], tidies: [] };
+const NOTHING: Heard = { works: [], dropped: [], looks: [], replies: [], remarks: [], tidies: [] };
 
 class LinkDown extends Error {
   readonly minimum: string | undefined;
@@ -157,6 +157,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
         return { ...NOTHING, dropped: [read(Dropped, data).run] };
       case "reply":
         return { ...NOTHING, replies: [read(Told, data)] };
+      case "remark":
+        return { ...NOTHING, remarks: [read(Told, data)] };
       case "tidy":
         return { ...NOTHING, tidies: [read(Tidy, data)] };
       case "probe": {
@@ -187,6 +189,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
       works: parts.flatMap((part) => part.works),
       dropped: parts.flatMap((part) => part.dropped),
       replies: parts.flatMap((part) => part.replies),
+      remarks: parts.flatMap((part) => part.remarks),
       tidies: parts.flatMap((part) => part.tidies),
       looks: parts.flatMap((part) => part.looks),
       ...(hello?.open === undefined ? {} : { open: hello.open }),
@@ -299,6 +302,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     question: (run, question) => ask(`runs/${encodeURIComponent(run)}/question`, question, ResultReply),
     heard: async (run, number) =>
       (await ask(`runs/${encodeURIComponent(run)}/replies/${number}`, {}, ResultReply)).ok,
+    nudged: async (run, number) =>
+      (await ask(`runs/${encodeURIComponent(run)}/remarks/${number}`, {}, ResultReply)).ok,
     tidied: async (run) => (await ask(`runs/${encodeURIComponent(run)}/tidied`, {}, ResultReply)).ok,
     prepared: async (id, project) =>
       (await ask(`project?repo=${encodeURIComponent(id)}`, project, ResultReply)).ok,

@@ -3,7 +3,7 @@ import { CindyError, type Cindy, type Session } from "../cindy/cindy.ts";
 import { Model, type Prompt, type Reply, type RunResult, type Work } from "../generated/protocol.ts";
 import type { Link } from "../link/link.ts";
 import { fit } from "./fit.ts";
-import { briefing, handing, lacking, nudge, resume, told } from "./hand-in.ts";
+import { briefing, handing, lacking, nudge, overheard, resume, told } from "./hand-in.ts";
 import * as models from "./models.ts";
 import { Home, createProjects, type Homes } from "./project.ts";
 
@@ -22,6 +22,7 @@ const Note = z.discriminatedUnion("kind", [
     calls: z.number().default(0),
     asking: z.boolean().default(false),
     answered: z.number().default(0),
+    nudged: z.number().default(0),
   }),
 ]);
 type Note = z.infer<typeof Note>;
@@ -64,6 +65,7 @@ export interface MachineNeeds {
     | "prompt"
     | "isBusy"
     | "send"
+    | "steer"
     | "getRun"
     | "cancel"
     | "archive"
@@ -132,6 +134,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   const alive = new Set<string>();
   const asking = new Set<string>();
   const replies = new Map<string, Reply>();
+  const remarks = new Map<string, Reply>();
   const tidies = new Map<string, Tidying>();
   const seen = new Map<string, Seen>();
   const refused = new Set<string>();
@@ -333,7 +336,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
         ...(work.review === true ? { review: true } : {}),
         ...(model === undefined ? {} : { model }),
       };
-      const start = { reminders: 0, calls: 0, asking: false, answered: 0 };
+      const start = { reminders: 0, calls: 0, asking: false, answered: 0, nudged: 0 };
       await write(run, { kind: "asked", session: session.id, hostRun, ...start, ...about });
       waiting.delete(run);
     } catch (error) {
@@ -385,6 +388,35 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       if (!(error instanceof CindyError)) throw error;
       if (!error.retryable) await giveBack(run, note.session, error.message);
     }
+  };
+
+  const passOn = async (key: string, remark: Reply): Promise<void> => {
+    const { run, number } = remark;
+    const note = (await recall()).get(run);
+    if (note?.kind === "opened" || waiting.has(run)) return;
+    if (note === undefined) {
+      remarks.delete(key);
+      return;
+    }
+    try {
+      if (!note.team && number > note.nudged) {
+        const [requestKey, text] = [`${run}-remark-${number}`, overheard(remark)];
+        const resting = (await cindy.getRun(note.hostRun)).kind === "answered";
+        if (resting && !(await cindy.isBusy(note.session))) {
+          const session = await cindy.getSession(note.session);
+          const hostRun = await cindy.send(session, requestKey, text);
+          const fresh = { reminders: 0, quietSinceMs: undefined, nudged: number };
+          await write(run, { ...note, session: session.id, hostRun, ...fresh });
+        } else {
+          await cindy.steer(note.session, requestKey, text);
+          await write(run, { ...note, nudged: number });
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof CindyError)) throw error;
+      if (error.retryable) return;
+    }
+    if (await link.nudged(run, number)) remarks.delete(key);
   };
 
   const watch = async (run: string, note: Asked): Promise<void> => {
@@ -551,6 +583,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       const heard = await link.next(busy || projects.busy() ? BUSY_WAIT_MS : IDLE_WAIT_MS);
       const { works, dropped, looks, open, repos } = heard;
       for (const reply of heard.replies) replies.set(reply.run, reply);
+      for (const remark of heard.remarks) remarks.set(`${remark.run} ${remark.number}`, remark);
       for (const { run, session } of heard.tidies) tidies.set(run, { session, afterMs: 0 });
       if (repos) projects.want(repos);
       for (const look of looks) void show(look);
@@ -565,6 +598,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
       for (const one of [...waiting.values()]) await ask(one);
       await catchUp();
       for (const [run, reply] of [...replies]) await pass(run, reply);
+      for (const [key, remark] of [...remarks]) await passOn(key, remark);
       for (const [run, note] of await recall()) {
         if (note.kind === "asked") await collect(run, note);
       }

@@ -326,6 +326,7 @@ const DEEDS: Readonly<Record<CommandKind, string>> = {
   resume: "让它继续",
   cancel: "撤销了它",
   merge: "点了合并",
+  say: "又说",
 };
 
 export function tell({ news }: EventView, { pipeline }: OrderView): string {

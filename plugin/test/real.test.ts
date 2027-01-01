@@ -376,6 +376,22 @@ test("在项目里开会话：单独一份工作目录，从这张单的分支�
   expect(await cindy.hasProject("/projects/game")).toBe(false);
 });
 
+test("插话递进正在忙的会话，没赶上就收回，不留到交完以后", async () => {
+  const asked: unknown[] = [];
+  let delivery = "steer";
+  const note = (request: unknown) => {
+    asked.push(request);
+    return Promise.resolve({ taskId: "t1", accepted: true, delivery });
+  };
+  const cindy = realCindy({ ...raw({}), targets: { send: note, resolve: unused, cancel: note } }, unused);
+  const words = { target: { kind: "task", id: "t1" }, requestKey: "k", text: "要蓝的", delivery: "steer" };
+  await cindy.steer("t1", "k", "要蓝的");
+  expect(asked).toEqual([words]);
+  delivery = "queue";
+  await cindy.steer("t1", "k", "要蓝的");
+  expect(asked).toEqual([words, words, { requestKey: "k" }]);
+});
+
 test("请 Cindy 把会话交来的包传出去，凭票据，不碰内容", async () => {
   const asked: unknown[] = [];
   const answers: unknown[] = [

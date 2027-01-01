@@ -156,7 +156,7 @@ impl Machine {
     async fn work(self: Arc<Self>) {
         loop {
             sleep(MOMENT).await;
-            let request = self.http.get(format!("{URL}/v1/work?version=0.5.0")).bearer_auth(&self.token);
+            let request = self.http.get(format!("{URL}/v1/work?version=0.16.0")).bearer_auth(&self.token);
             let Ok(reply) = request.send().await else { continue };
             let mut parts = pin!(reply.bytes_stream());
             let mut heard = String::new();
@@ -179,6 +179,10 @@ impl Machine {
                         }
                         Some("reply") => {
                             tokio::spawn(self.clone().hear(serde_json::from_str(data).unwrap()));
+                        }
+                        Some("remark") => {
+                            let Reply { run, number, .. } = serde_json::from_str(data).unwrap();
+                            self.post(&format!("{run}/remarks/{number}"), &json!({})).await;
                         }
                         Some("probe") => {
                             let token: String = serde_json::from_str(data).unwrap();
@@ -240,7 +244,10 @@ impl Machine {
             "kind": "delivered", "session": session, "verdict": verdict,
             "note": note, "checks": checks, "pull": pull, "used": used,
         });
-        self.post(&format!("{run}/result"), &body).await;
+        if self.post(&format!("{run}/result"), &body).await.status() == reqwest::StatusCode::CONFLICT {
+            sleep(Duration::from_secs(6)).await;
+            self.post(&format!("{run}/result"), &body).await;
+        }
     }
 
     async fn hear(self: Arc<Self>, Reply { run, number, .. }: Reply) {
@@ -386,6 +393,15 @@ async fn play(client: Arc<Client>, github: GitHub) {
         println!("下了 #{number} {title}");
         if title.starts_with(['更', '修']) {
             quick.push(number);
+        }
+        if title.starts_with('新') {
+            while !client.order(number).await.unwrap().hearing {
+                sleep(MOMENT).await;
+            }
+            let command =
+                Command::Say { note: text("背景的水再深一点，别用亮蓝。"), now: true };
+            let said = CommandOrder { key: new_command_key().to_string(), command };
+            client.command(number, &said).await.unwrap();
         }
     }
     let trials: [&[(&str, &str)]; 4] = [
