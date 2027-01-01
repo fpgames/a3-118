@@ -5,15 +5,15 @@ use reqwest::Method;
 
 use super::*;
 
-fn judge(oracle: &Oracle) -> Option<Judge> {
+fn judge(oracle: &Oracle) -> Judge {
     let (url, text) = (oracle.url.clone(), ToOwned::to_owned);
     let settings =
         DecideSettings { url, key: text("sk-1"), model: text("decision-model"), ..DecideSettings::default() };
-    Some(Judge::new(DecideConfig::parse(&settings).unwrap()))
+    Judge::new(DecideConfig::parse(&settings).unwrap())
 }
 
 async fn checking(github: &GitHub, oracle: &Oracle) -> Server {
-    Opening { judge: judge(oracle), ..Opening::new(github) }.open().await
+    Opening { judge: Some(judge(oracle)), ..Opening::new(github) }.open().await
 }
 
 impl Server {

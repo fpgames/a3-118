@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, error::Error, time::Duration};
+use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use reqwest::{Client, StatusCode, header::HOST, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -87,12 +87,12 @@ struct Reply {
 
 #[derive(Debug, Clone)]
 pub struct Judge {
-    config: Config,
+    config: Arc<Config>,
 }
 
 impl Judge {
     pub fn new(config: Config) -> Self {
-        Self { config }
+        Self { config: Arc::new(config) }
     }
 
     pub fn way(&self) -> String {
@@ -112,7 +112,7 @@ impl Judge {
         state: &Value,
         questions: &BTreeMap<String, Question>,
     ) -> Result<Verdicts, DecideError> {
-        let Config { url, host, port, key, model, ssh } = &self.config;
+        let Config { url, host, port, key, model, ssh } = &*self.config;
         let tunnel = match ssh {
             Some(ssh) => Some(Tunnel::open(ssh, host, *port).await?),
             None => None,
