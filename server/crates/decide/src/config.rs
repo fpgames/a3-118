@@ -110,6 +110,13 @@ impl Config {
         Ok(Self { url, host, port, key: key.clone(), model: model.clone(), ssh })
     }
 
+    pub(crate) fn authority(&self) -> String {
+        match self.url.port() {
+            Some(port) => format!("{}:{port}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
     pub fn way(&self) -> String {
         match &self.ssh {
             Some(ssh) => format!("经 {} 的 SSH 通道连 {}", ssh.host, self.host),

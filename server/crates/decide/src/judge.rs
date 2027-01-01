@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, error::Error, time::Duration};
 
-use reqwest::{Client, StatusCode, redirect::Policy};
+use reqwest::{Client, StatusCode, header::HOST, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -117,13 +117,25 @@ impl Judge {
             Some(ssh) => Some(Tunnel::open(ssh, host, *port).await?),
             None => None,
         };
+        let mut address = url.clone();
         let client = Client::builder().redirect(Policy::none());
-        let client = match &tunnel {
-            Some(tunnel) => client.no_proxy().resolve(host, tunnel.entrance),
-            None => client,
+        let client = if let Some(Tunnel { entrance, .. }) = &tunnel {
+            if address.set_port(Some(entrance.port())).is_err() {
+                return Err(DecideError::Network("地址换不成通道的入口".to_owned()));
+            }
+            client.no_proxy().resolve(host, *entrance)
+        } else {
+            client
         };
         let body = json!({ "model": model, "state": state, "questions": questions });
-        let reply = client.build()?.post(url.clone()).bearer_auth(key).json(&body).send().await?;
+        let reply = client
+            .build()?
+            .post(address)
+            .header(HOST, self.config.authority())
+            .bearer_auth(key)
+            .json(&body)
+            .send()
+            .await?;
         let status = reply.status();
         if !status.is_success() {
             return Err(match status {

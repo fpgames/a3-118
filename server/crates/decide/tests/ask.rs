@@ -12,7 +12,10 @@ use std::{
 use a3_decide::{Answer, Config, DecideError, Judge, Question, Settings, TunnelError};
 use axum::{
     Json, Router,
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{
+        HeaderMap, StatusCode,
+        header::{AUTHORIZATION, HOST},
+    },
     response::IntoResponse,
     routing::post,
 };
@@ -30,7 +33,7 @@ use tokio::{
 
 const KEY: &str = "sk-very-secret";
 
-type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+type Heard = Arc<Mutex<Vec<([String; 2], Value)>>>;
 
 struct Model {
     port: u16,
@@ -42,8 +45,9 @@ impl Model {
         let heard = Heard::default();
         let ears = heard.clone();
         let answer = move |headers: HeaderMap, Json(body): Json<Value>| async move {
-            let pass = headers.get(AUTHORIZATION).unwrap().to_str().unwrap().to_owned();
-            ears.lock().unwrap().push((pass, body));
+            let said =
+                [AUTHORIZATION, HOST].map(|name| headers.get(name).unwrap().to_str().unwrap().to_owned());
+            ears.lock().unwrap().push((said, body));
             (StatusCode::from_u16(status).unwrap(), Json(reply)).into_response()
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -199,13 +203,16 @@ async fn the_same_question_gets_the_same_answer_directly_and_through_the_relay()
     }
     assert!(blocked.heard.lock().unwrap().is_empty(), "配了通道就不直接连");
     let heard = model.heard.lock().unwrap();
-    let (pass, body) = heard.first().unwrap();
+    let ([pass, _], body) = heard.first().unwrap();
     assert_eq!(*pass, format!("Bearer {KEY}"));
     assert_eq!(body.pointer("/model").unwrap(), "decision-model");
     assert_eq!(body.pointer("/state/新单").unwrap(), "画一盏灯");
     assert_eq!(body.pointer("/questions/clear/type").unwrap(), "noul");
     assert_eq!(body.pointer("/questions/same/criteria/same").unwrap(), "同一件事");
-    assert!(heard.iter().all(|other| other == heard.first().unwrap()));
+    assert!(heard.iter().all(|(_, other)| other == body), "两条路问的一样");
+    let hosts: Vec<_> = heard.iter().map(|([_, host], _)| host.clone()).collect();
+    let (near, far) = (format!("localhost:{}", model.port), format!("localhost:{}", blocked.port));
+    assert_eq!(hosts, [near, far.clone(), far.clone(), far], "走通道也报本来的地址");
 }
 
 #[tokio::test]
