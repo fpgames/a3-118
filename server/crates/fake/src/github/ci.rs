@@ -1,3 +1,5 @@
+use serde_json::Map;
+
 use super::{GitHub, Json, Reply, Shared, StatusCode, Value, json, refuse};
 
 const NAME: &str = "FactoryCi";
@@ -29,20 +31,20 @@ pub(super) fn seen(shared: &Shared, query: &str) -> Reply {
     if repo.down {
         return Err(refuse(StatusCode::BAD_GATEWAY, "Server Error"));
     }
-    let mut pulls = json!({});
-    for ask in query.split("pullRequest(number:").skip(1) {
-        let pull: u64 = ask.split(')').next().and_then(|number| number.parse().ok()).unwrap_or_default();
-        let rollup = repo.ci.get(&pull).filter(|_| !repo.no_ci).map(|runs| {
-            let nodes: Vec<_> = runs.iter().enumerate().map(run).collect();
-            json!({ "contexts": { "totalCount": nodes.len(), "nodes": nodes } })
-        });
-        pulls[format!("p{pull}")] =
-            json!({ "commits": { "nodes": [{ "commit": { "statusCheckRollup": rollup } }] } });
-    }
-    let mut reply = json!({ "data": { "repository": pulls } });
-    if repo.no_ci {
-        reply["errors"] =
-            json!([{ "type": "FORBIDDEN", "message": "Resource not accessible by integration" }]);
-    }
-    Ok(Json(reply))
+    let pulls: Map<_, _> = query
+        .split("pullRequest(number:")
+        .skip(1)
+        .map(|ask| {
+            let pull = ask.split(')').next().and_then(|number| number.parse().ok()).unwrap_or_default();
+            let rollup = repo.ci.get(&pull).filter(|_| !repo.no_ci).map(|runs| {
+                let nodes: Vec<_> = runs.iter().enumerate().map(run).collect();
+                json!({ "contexts": { "totalCount": nodes.len(), "nodes": nodes } })
+            });
+            let commit = json!({ "statusCheckRollup": rollup });
+            (format!("p{pull}"), json!({ "commits": { "nodes": [{ "commit": commit }] } }))
+        })
+        .collect();
+    let refused = json!([{ "type": "FORBIDDEN", "message": "Resource not accessible by integration" }]);
+    let errors = if repo.no_ci { refused } else { json!([]) };
+    Ok(Json(json!({ "data": { "repository": pulls }, "errors": errors })))
 }

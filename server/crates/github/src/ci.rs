@@ -133,10 +133,8 @@ impl Workspace {
         let home = self.home().await?;
         let name = home.path.rsplit('/').next().ok_or(GitHubError::Conflict)?;
         for some in open.chunks(AT_ONCE) {
-            let asks: String = some
-                .iter()
-                .map(|(_, pull)| format!("p{pull}:pullRequest(number:{pull}){{...Checks}}"))
-                .collect();
+            let ask = |(_, pull): &(_, u64)| format!("p{pull}:pullRequest(number:{pull}){{...Checks}}");
+            let asks = some.iter().map(ask).collect::<Vec<_>>().join(" ");
             let query = format!(
                 "query FactoryCi($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{asks}}}}}\n{CHECKS}"
             );
