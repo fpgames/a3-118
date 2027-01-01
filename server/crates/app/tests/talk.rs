@@ -151,6 +151,7 @@ async fn a_question_goes_out_and_the_answer_comes_back() {
             author: None,
             permission: None,
             review: None,
+            look: None,
         }
     );
     let reply = server.finish(&mac(), &first, &answered("s-1", "在")).await;
