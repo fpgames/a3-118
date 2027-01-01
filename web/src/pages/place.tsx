@@ -12,21 +12,22 @@ const FIELDS = [
   ["skip", "不做什么", 2, "没有就写「无」"],
   ["done", "怎么算做好", 3, "检查的人会照着这里一条条看"],
 ] as const;
+const FOREMAN = { id: "foreman:", name: "工头来定", when: "", route: "工头看完再选", waiting: 0, busy: 0 };
 type Field = (typeof FIELDS)[number][0];
 
 interface PlaceProps {
   readonly api: Api;
   readonly pipelines: readonly PipelineView[];
+  readonly foreman: boolean;
   readonly chosen: string;
   readonly placed: (order: OrderView) => void;
   readonly close: () => void;
 }
 
-export function Place({ api, pipelines, chosen, placed, close }: PlaceProps) {
+export function Place({ api, pipelines, foreman, chosen, placed, close }: PlaceProps) {
   const key = useRef(freshKey("order"));
-  const [pipeline, setPipeline] = useState(
-    pipelines.some((one) => one.id === chosen) ? chosen : (pipelines[0]?.id ?? ""),
-  );
+  const usual = pipelines.some((one) => one.id === chosen) ? chosen : (pipelines[0]?.id ?? "");
+  const [pipeline, setPipeline] = useState(foreman ? FOREMAN.id : usual);
   const [words, setWords] = useState<Readonly<Record<Field, string>>>({
     title: "",
     want: "",
@@ -39,14 +40,22 @@ export function Place({ api, pipelines, chosen, placed, close }: PlaceProps) {
   const send = async (): Promise<void> => {
     setBusy(true);
     setProblem("");
-    const answer = await api.place({ key: key.current, pipeline, ...words });
+    const answer = await api.place({
+      key: key.current,
+      pipeline: pipeline === FOREMAN.id ? null : pipeline,
+      ...words,
+    });
     setBusy(false);
     if (answer.kind === "ok") placed(answer.value);
     else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
   return (
     <Dialog title="下单" onClose={close}>
-      <Picker choices={choices(pipelines, [])} chosen={pipeline} choose={setPipeline} />
+      <Picker
+        choices={[...(foreman ? [FOREMAN] : []), ...choices(pipelines, [])]}
+        chosen={pipeline}
+        choose={setPipeline}
+      />
       <p class="hint">{pipelines.find((one) => one.id === pipeline)?.when}</p>
       {FIELDS.map(([field, name, rows, example]) => (
         <label key={field}>

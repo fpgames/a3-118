@@ -391,6 +391,9 @@ fn a_foreman_that_is_away_slow_or_broken_never_locks_an_order() {
     let failed = Outcome::Failed { session: None, reason: "模型用不了".to_owned() };
     shop.does(Event::Finished { run, machine: lead(), outcome: failed });
     assert_eq!((shop.at(20), shop.advice(20).0), (&Stage::Advised, AdviceKind::Failed));
+    shop.orders(20, 2, Command::Retry { note: String::new() }).unwrap();
+    assert_eq!((shop.at(20), shop.looks.len()), (&Stage::Looking, 2), "没看成就再看一遍");
+    shop.hears(&says("开工", "无", "无"));
 
     shop.places(30, "灯座");
     shop.now_ms += 24 * 60 * 60_000;

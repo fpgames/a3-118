@@ -607,6 +607,10 @@ impl Orders {
         let attempt = match command {
             Command::Approve { .. } => Some(human(order, Verdict::Passed, None)),
             Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to))),
+            Command::Retry { .. } if order.stage == Stage::Advised => {
+                order.look_again();
+                None
+            }
             Command::Retry { .. } => {
                 order.retry(&note);
                 None

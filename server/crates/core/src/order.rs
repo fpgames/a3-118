@@ -595,6 +595,9 @@ impl Order {
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
             Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
+            Stage::Advised if self.look.as_ref().is_some_and(|look| look.has_failed()) => {
+                vec![Retry, Start, Say, Cancel]
+            }
             Stage::Advised if self.look.as_ref().is_some_and(|look| look.names_an_order()) => {
                 vec![Hand, Start, Say, Cancel]
             }

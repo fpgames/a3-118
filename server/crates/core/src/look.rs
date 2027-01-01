@@ -89,6 +89,10 @@ impl Look {
         Self { picks, glance: Glance::Survey, advice: None, after: None, jots: 0, jot: None }
     }
 
+    pub(crate) fn has_failed(&self) -> bool {
+        self.advice.as_ref().is_some_and(|advice| advice.kind == AdviceKind::Failed)
+    }
+
     pub(crate) fn names_an_order(&self) -> bool {
         self.advice.as_ref().is_some_and(|advice| advice.ours && advice.about.is_some())
     }

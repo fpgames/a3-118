@@ -646,6 +646,41 @@ dialog .options {
   overflow-wrap: anywhere;
 }
 
+.banner.foreman a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+}
+.sign {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sign.clash,
+.sign.failed {
+  stroke: var(--warning);
+}
+.sign.look {
+  stroke: var(--spark);
+}
+.badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--secondary-edge);
+  font: 700 14px/28px var(--text);
+}
+.badge .sign {
+  width: 18px;
+  height: 18px;
+}
 .said {
   display: grid;
   gap: 8px;

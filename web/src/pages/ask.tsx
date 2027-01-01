@@ -1,8 +1,10 @@
 import { useRef, useState } from "preact/hooks";
 import { freshKey, type Api } from "../api/api.ts";
-import type { Command, CommandKind, OrderView } from "../generated/protocol.ts";
+import type { Command, CommandKind, OrderView, PipelineView } from "../generated/protocol.ts";
 import { Big } from "../parts/button.tsx";
+import { choices, isRouteOpen, isUnstarted } from "../model/order.ts";
 import { Dialog } from "../parts/dialog.tsx";
+import { Picker } from "../parts/picker.tsx";
 
 export type Question = Exclude<CommandKind, "answer">;
 
@@ -14,6 +16,8 @@ interface Words {
 }
 
 const WORDS: Readonly<Record<Question, Words>> = {
+  start: { title: "直接开工", about: "不等工头，照原话做。", yes: "开工" },
+  hand: { title: "转给老单", about: "原话都带过去，这张单关掉。", yes: "转给它" },
   say: { title: "说一句", about: "交结果之前，它会先看到这句。", note: "想改什么，补什么", yes: "告诉它" },
   approve: {
     title: "满意，往下走",
@@ -47,32 +51,50 @@ interface AskProps {
   readonly api: Api;
   readonly order: OrderView;
   readonly question: Question;
+  readonly pipelines?: readonly PipelineView[];
+  readonly target?: OrderView | undefined;
   readonly put: (order: OrderView) => void;
   readonly close: () => void;
 }
 
+const handed = (target: OrderView | undefined): Partial<Words> => {
+  if (target === undefined) return {};
+  const title = `转给 #${target.number}`;
+  if (target.hearing) return { title, yes: "插话" };
+  return target.can.includes("say") ? { title } : { title, yes: "退回去改" };
+};
+
 const spoken = (order: OrderView): Partial<Words> => {
+  if (isUnstarted(order)) return { about: "工头会带着这句再看一遍。" };
   if (order.hearing) return { about: "插话：马上看到。排队：做完手上的再看。", yes: "插话" };
   return order.state.kind === "working" ? {} : { about: "开工时和需求一起交给它。" };
 };
 
-export function Ask({ api, order, question: asked, put, close }: AskProps) {
+export function Ask({ api, order, question: asked, pipelines = [], target, put, close }: AskProps) {
   const late = asked === "say" && !order.can.includes("say") && order.can.includes("back");
   const question = late ? "back" : asked;
   const words: Words =
-    question === "retry" && order.review
-      ? {
-          title: "重新评审正式 PR",
-          about: "如需补充材料，请先放到 PR 讨论里。工厂会新开独立会话，按当前版本重新评审。",
-          yes: "重新评审",
-        }
-      : { ...WORDS[question], ...(question === "say" ? spoken(order) : {}) };
+    question === "retry" && isUnstarted(order)
+      ? { title: "再看一遍", about: "工头新开一个会话，重新看。", yes: "再看一遍" }
+      : question === "retry" && order.review
+        ? {
+            title: "重新评审正式 PR",
+            about: "如需补充材料，请先放到 PR 讨论里。工厂会新开独立会话，按当前版本重新评审。",
+            yes: "重新评审",
+          }
+        : {
+            ...WORDS[question],
+            ...(question === "say" ? spoken(order) : question === "hand" ? handed(target) : {}),
+          };
   const key = useRef(freshKey("cmd"));
   const steps = order.pipeline.steps;
   const at = steps.findIndex((step) => step.id === order.step);
   const targets = steps.filter((step, index) => !step.human && index <= at);
   const [picked, setTo] = useState<string>();
   const to = picked ?? targets.at(-1)?.id ?? "";
+  const [route, setRoute] = useState(
+    order.look?.advice?.pipeline ?? (isRouteOpen(order) ? "" : order.pipeline.id),
+  );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -85,6 +107,10 @@ export function Ask({ api, order, question: asked, put, close }: AskProps) {
         return { kind: "back", to, note };
       case "say":
         return { kind: "say", note, now };
+      case "start":
+        return { kind: "start", pipeline: route };
+      case "hand":
+        return { kind: "hand", to: target?.number ?? 0, now };
       case "pause":
       case "resume":
       case "cancel":
@@ -102,8 +128,12 @@ export function Ask({ api, order, question: asked, put, close }: AskProps) {
     } else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
   const danger = question === "cancel";
-  const empty = (question === "back" || question === "say") && note.trim() === "";
-  const hearing = question === "say" && order.hearing === true;
+  const deaf = target === undefined || !(target.can.includes("say") || target.can.includes("back"));
+  const empty =
+    ((question === "back" || question === "say") && note.trim() === "") ||
+    (question === "start" && route === "") ||
+    (question === "hand" && deaf);
+  const hearing = (question === "hand" ? target : question === "say" ? order : undefined)?.hearing === true;
   return (
     <Dialog
       title={question === "merge" ? `合并 #${order.number}` : words.title}
@@ -111,7 +141,10 @@ export function Ask({ api, order, question: asked, put, close }: AskProps) {
       onClose={close}
     >
       {question === "merge" && <b>{order.title}</b>}
+      {question === "hand" && <b>{target?.title}</b>}
       <p>{late ? "它刚做完，改成退回。你写的还在。" : words.about}</p>
+      {question === "start" && <Picker choices={choices(pipelines, [])} chosen={route} choose={setRoute} />}
+      {question === "hand" && deaf && <p class="problem">它现在接不了意见，等它停下来或者合并后再说。</p>}
       {question === "back" && (
         <div class="choices" role="radiogroup" aria-label="退回到哪个节点">
           {targets.map((step) => (

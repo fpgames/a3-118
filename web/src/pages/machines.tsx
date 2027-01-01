@@ -4,6 +4,7 @@ import type { KnockView, MachineView, Tuning } from "../generated/protocol.ts";
 import { USUAL_LIMIT, crew, modelText, slotsText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { isReady, readiness, short } from "../model/project.ts";
+import { Sign } from "../parts/sign.tsx";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Count, Field, Segments } from "../parts/field.tsx";
@@ -63,8 +64,23 @@ export function Machines({ api, machines, refresh }: MachinesProps) {
           <header>
             <span class={`lamp ${lamp(machine)}`} />
             <h2>{machine.machine}</h2>
+            {machine.tuning.foreman === true && (
+              <b class="badge">
+                <Sign kind="look" />
+                工头
+              </b>
+            )}
             <span class="standing">{standing(machine, nowMs)}</span>
             <div class="doings">
+              <Small
+                onClick={() =>
+                  void tune(machine, { foreman: machine.tuning.foreman !== true }).then((refused) => {
+                    setProblem(refused ?? "");
+                  })
+                }
+              >
+                {machine.tuning.foreman === true ? "不当工头" : "当工头"}
+              </Small>
               <Small
                 onClick={() =>
                   void tune(machine, { enabled: !machine.tuning.enabled }).then((refused) => {
