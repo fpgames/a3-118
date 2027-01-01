@@ -677,7 +677,7 @@ impl Orders {
         Ok((Receipt::Applied, actions))
     }
 
-    pub fn found(&mut self, found: Vec<Found>, foreman: bool, now_ms: u64) -> Change {
+    pub fn found(&mut self, found: Vec<Found>, now_ms: u64) -> Change {
         let mut actions = Vec::new();
         for one in found {
             let placing = self.placing.remove(&one.key);
@@ -687,8 +687,8 @@ impl Orders {
             let (id, news) = (one.id, history(&one));
             let mut order = rebuild(one);
             order.review = placing.and_then(|item| item.review).map(crate::Review::new).map(Box::new);
-            let untouched = order.pull.is_none() && order.stage == Stage::Opening;
-            if order.look.as_ref().is_some_and(|look| look.glance == Glance::Survey) && untouched && foreman {
+            let unseen = order.look.as_ref().is_some_and(|look| look.glance == Glance::Survey);
+            if unseen && order.pull.is_none() && order.stage == Stage::Opening {
                 order.stage = Stage::Looking;
             }
             let ended = [(Stage::Merged, NewsKind::Merged), (Stage::Cancelled, NewsKind::Cancelled)];

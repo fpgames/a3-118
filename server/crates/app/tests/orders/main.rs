@@ -6,6 +6,7 @@ mod big;
 mod ci;
 mod code;
 mod control;
+mod foreman;
 mod formal;
 mod many;
 mod merge;

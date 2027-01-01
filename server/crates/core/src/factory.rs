@@ -696,7 +696,7 @@ impl Factory {
                 self.command(order, key, &by, command, &run, now_ms)
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
-            Event::Found { orders } => Ok(self.orders.found(orders, self.foreman().is_some(), now_ms)),
+            Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
             Event::Surveyed { order, pulls } => Ok(self.orders.surveyed(order, pulls, now_ms)),
             Event::Jotted { order, number } => {
                 self.orders.jotted(order, number);

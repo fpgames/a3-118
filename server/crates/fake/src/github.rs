@@ -23,6 +23,7 @@ use tokio::{net::TcpListener, sync::Notify};
 use crate::{bigs::Bigs, code};
 mod ci;
 mod review;
+mod survey;
 
 pub const REPO: &str = "someone/game";
 pub const TOOL: &str = "someone/tool";
@@ -74,6 +75,7 @@ type Files = BTreeMap<String, String>;
 
 #[derive(Default)]
 struct Repo {
+    touched: BTreeMap<u64, Vec<String>>,
     node: &'static str,
     entries: Vec<Entry>,
     comments: Vec<Comment>,
@@ -536,7 +538,7 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
     }
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap();
-    let only_looks = path == "/graphql" && ci::asks(&body);
+    let only_looks = path == "/graphql" && (ci::asks(&body) || survey::asks(&body));
     let request = Request::from_parts(parts, Body::from(body));
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
     let fault = {
@@ -782,6 +784,9 @@ async fn permission(State(shared): State<Shared>, Path(person): Path<String>) ->
 async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
     if text(&body, "query").contains("FactoryReview") {
         return review::snapshot(&shared, &body);
+    }
+    if survey::asks(text(&body, "query").as_bytes()) {
+        return survey::seen(&shared);
     }
     if ci::asks(text(&body, "query").as_bytes()) {
         return ci::seen(&shared, text(&body, "query"));

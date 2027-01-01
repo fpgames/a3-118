@@ -291,7 +291,22 @@ impl Workspace {
         open.map(|(id, pull)| (id, pull.number)).collect()
     }
 
+    async fn confirm_pull(&mut self, id: OrderId) -> Result<(), GitHubError> {
+        let doubtful = self.known.get(&id).filter(|known| known.closed).and_then(|known| known.pull);
+        let open = |pull: &Pull| matches!(pull.state, PullState::Draft | PullState::Ready);
+        let Some(Pull { number, .. }) = doubtful.filter(open) else { return Ok(()) };
+        let path = format!("{}/pulls/{number}", self.home().await?.path);
+        if let Some(now) = self.api.get::<PullEntry>(&path).await?
+            && let Some(known) = self.known.get_mut(&id)
+        {
+            let state = pull_state(&now.state, now.merged_at.is_some(), now.draft);
+            known.pull = Some(Pull { number, state });
+        }
+        Ok(())
+    }
+
     async fn found(&mut self, id: OrderId) -> Result<Option<Found>, GitHubError> {
+        self.confirm_pull(id).await?;
         let Some(known) = self.known.get(&id) else { return Ok(None) };
         let (pipeline, commit) = (known.pipeline.clone(), known.commit.clone());
         let pipeline = match (pipeline, commit) {
