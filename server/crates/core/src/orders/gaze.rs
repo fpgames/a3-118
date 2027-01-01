@@ -127,7 +127,6 @@ impl Orders {
                     return Err(format!("工头说到了 {}，但是它已经撤销了", other.id));
                 }
                 (Stage::Merged, AdviceKind::Belongs) => (kind, after) = (AdviceKind::Go, Some(other.id)),
-                (Stage::Merged, AdviceKind::Wait) => kind = AdviceKind::Go,
                 (_, AdviceKind::Wait) if self.waits_for(other, order.id) => {
                     return Err(format!("{} 正等着这张单，两边不能互相等", other.id));
                 }

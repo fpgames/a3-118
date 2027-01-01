@@ -286,6 +286,22 @@ fn handing_over_to_an_order_that_waits_for_a_person_sends_it_back() {
 }
 
 #[test]
+fn only_what_came_first_is_shown_and_the_foreman_alone_is_enough() {
+    let mut shop = Shop::new();
+    shop.does(Event::Disconnected { machine: hand() });
+    for number in [12, 20] {
+        shop.places(number, "灯");
+        shop.hears(&says("说不清", "无", "无"));
+    }
+    assert_eq!(shop.looks.len(), 2, "干活的都不在，也照样看");
+    shop.orders(12, 1, Command::Say { note: "蓝的".to_owned(), now: false }).unwrap();
+    assert!(!shop.looks[2].text.contains("第 20 张"), "后下的还没开工，不拿来说前面的");
+    shop.hears(&says("说不清", "无", "无"));
+    shop.orders(20, 2, Command::Say { note: "红的".to_owned(), now: false }).unwrap();
+    assert!(shop.looks[3].text.contains("第 12 张") && shop.looks[3].text.contains("蓝的"));
+}
+
+#[test]
 fn a_waiting_order_starts_by_itself_once_the_other_is_merged() {
     let mut shop = Shop::new();
     for (number, answer) in
