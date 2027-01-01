@@ -638,8 +638,14 @@ impl Orders {
             }
             None => self.follow(id).1,
         };
-        if matches!(kind, CommandKind::Answer | CommandKind::Say) {
-            actions.extend(self.known.get(&id).into_iter().flat_map(unnoted));
+        let order = self.known.get(&id);
+        if kind == CommandKind::Answer {
+            actions.extend(order.into_iter().flat_map(unnoted));
+        }
+        if let Some(remark) =
+            order.filter(|_| kind == CommandKind::Say).and_then(|order| order.remarks.last())
+        {
+            actions.push(Action::Write(Write::Remark { order: id, remark: remark.clone() }));
         }
         Ok((Receipt::Applied, actions))
     }
