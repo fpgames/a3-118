@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ANSWER_LIMIT, CHECK_LIMIT, CHECKS_LIMIT, Code, Command, CommandKey, Config, DESCRIPTION_LIMIT, Delivery,
-    FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Glance, Look, Machine, MachineId,
-    MainSession, Model, NOTE_LIMIT, News, ORDER_LIMIT, Offer, OpenPull, Order, OrderId, OrderKey,
-    PULL_TITLE_LIMIT, Person, Pipeline, PipelineId, Placing, Project, Prompt, Question, RUN_LIMIT, RepoId,
-    RunId, SessionId, Skill, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write,
-    order::sheet, orders::Orders,
+    FILES_PER_RUN, File, FileKind, FileName, Fit, FitState, Found, Glance, Machine, MachineId, MainSession,
+    Model, NOTE_LIMIT, News, ORDER_LIMIT, Offer, OpenPull, Order, OrderId, OrderKey, PULL_TITLE_LIMIT,
+    Person, Pipeline, PipelineId, Placing, Project, Prompt, Question, RUN_LIMIT, RepoId, RunId, SessionId,
+    Skill, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet,
+    orders::Orders,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -693,7 +693,7 @@ impl Factory {
             Event::Checked { seen } => Ok(self.orders.checked(seen)),
             Event::Cancelled { order } => self.orders.cancelled(order, now_ms),
             Event::Commanded { order, key, by, command, run } => {
-                self.command(order, key, &by, command, &run, now_ms)
+                self.command(order, key, &by, &command, &run, now_ms)
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
             Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
@@ -742,14 +742,14 @@ impl Factory {
         order: OrderId,
         key: CommandKey,
         by: &Person,
-        command: Command,
+        command: &Command,
         run: &RunId,
         now_ms: u64,
     ) -> Change {
-        if let Command::Hand { to, now } = command {
+        if let Command::Hand { to, now } = *command {
             return self.hand_over(order, key, by, (to, now), run, now_ms);
         }
-        let route = self.route(&command)?;
+        let route = self.route(command)?;
         let answers = matches!(command, Command::Answer { .. });
         let now = matches!(command, Command::Say { now: true, .. });
         let hearing = self.hearing(order).filter(|_| now).map(|run| run.id.clone());
@@ -789,9 +789,9 @@ impl Factory {
         let told =
             (!fresh.commands.contains(&key)).then(|| self.orders.handing(order, to, now)).transpose()?;
         let command = Command::Hand { to, now };
-        let (receipt, mut actions) = self.orders.command(order, key.clone(), by, command, run, now_ms)?;
+        let (receipt, mut actions) = self.orders.command(order, key.clone(), by, &command, run, now_ms)?;
         if let Some(told) = told.filter(|_| receipt == Receipt::Applied) {
-            actions.extend(self.command(to, key, by, told, run, now_ms)?.1);
+            actions.extend(self.command(to, key, by, &told, run, now_ms)?.1);
         }
         Ok((receipt, actions))
     }
@@ -1243,7 +1243,7 @@ impl Factory {
             Some(Err(problem)) => return Err(Refusal::BadConfig(problem.clone())),
             Some(Ok(config)) => config,
         };
-        let look = self.foreman().map(|_| Look::new(pipeline.is_none()));
+        let look = self.foreman().map(|_| pipeline.is_none());
         let found = match pipeline {
             Some(id) => config.find(id).ok_or_else(|| Refusal::UnknownPipeline(id.clone()))?,
             None => config.pipelines.first().filter(|_| look.is_some()).ok_or(Refusal::NoForeman)?,

@@ -59,7 +59,7 @@ async fn the_foreman_sees_every_open_pull_and_its_word_is_on_the_issue() {
     let number = server.place("one").await;
     let held = server.until(number, "拦下来", |order| order.state == OrderState::Advised).await;
     assert_eq!((number, state(&held), held.pull), (2, Some(AdviceKind::Clash), None), "停下来就不开 PR");
-    let brief = text(&machine.seen()[0], "text").to_owned();
+    let brief = text(&machine.seen()[0], "text");
     for part in ["#1 换灯泡", "把灯泡换成黄的", "lamp.rs、bulb.rs", "新订单 #2：做一盏灯"]
     {
         assert!(brief.contains(part), "少了 {part}：{brief}");

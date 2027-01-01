@@ -45,11 +45,10 @@ impl Orders {
     pub fn look_over(&self, id: OrderId, config: &Config) -> Option<String> {
         let order = self.known.get(&id)?;
         let Glance::Queued(pulls) = &order.look.as_ref()?.glance else { return None };
-        let counts = |other: &&Order| match other.stage {
-            Stage::Cancelling | Stage::Cancelled => false,
-            Stage::Looking | Stage::Advised => other.id < id,
-            Stage::Waiting { .. } => !self.waits_for(other, id),
-            _ => other.id != id,
+        let counts = |other: &&Order| {
+            let gone = matches!(other.stage, Stage::Cancelling | Stage::Cancelled);
+            let unseen = matches!(other.stage, Stage::Looking | Stage::Advised) && other.id > id;
+            other.id != id && !gone && !unseen && !self.waits_for(other, id)
         };
         let others: Vec<_> = self.all().filter(counts).collect();
         Some(look::brief(order, &others, pulls, config))
@@ -180,14 +179,17 @@ impl Orders {
 
     pub fn release(&mut self, foreman: bool, now_ms: u64) -> Vec<Action> {
         let stage = |on: &OrderId| self.known.get(on).map(|order| &order.stage);
-        let moves = self.all().filter_map(|order| match &order.stage {
-            Stage::Waiting { on } => match stage(on) {
-                Some(Stage::Merged) => Some((order.id, Some(*on))),
-                Some(Stage::Cancelled | Stage::Cancelling) | None => Some((order.id, None)),
-                Some(_) => None,
-            },
-            Stage::Looking if !foreman => Some((order.id, None)),
-            _ => None,
+        let moves = self.all().filter_map(|order| {
+            if let Stage::Waiting { on } = &order.stage {
+                let other = stage(on);
+                let gone = matches!(other, Some(Stage::Cancelled | Stage::Cancelling) | None);
+                return match other {
+                    Some(Stage::Merged) => Some((order.id, Some(*on))),
+                    _ if gone => Some((order.id, None)),
+                    _ => None,
+                };
+            }
+            (order.stage == Stage::Looking && !foreman).then_some((order.id, None))
         });
         let mut actions = Vec::new();
         for (id, on) in moves.collect::<Vec<_>>() {

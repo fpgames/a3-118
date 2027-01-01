@@ -103,7 +103,7 @@ impl Orders {
             pull: None,
             attempts: Vec::new(),
             stage: if look.is_some() { Stage::Looking } else { Stage::Opening },
-            look: look.map(Box::new),
+            look: look.map(Look::new).map(Box::new),
             paused: false,
             main: None,
             unfit: BTreeSet::new(),
@@ -563,7 +563,7 @@ impl Orders {
         id: OrderId,
         key: CommandKey,
         by: &Person,
-        command: Command,
+        command: &Command,
         run: &RunId,
         now_ms: u64,
     ) -> Result<Change, Refusal> {
@@ -577,12 +577,12 @@ impl Orders {
         }
         let note = command.note().trim().to_owned();
         let at = order.standing_at().cloned();
-        order.accepts(&command, &note)?;
+        order.accepts(command, &note)?;
         order.commands.push(key);
         let extra = order.commands.len().saturating_sub(COMMANDS_KEPT);
         order.commands.drain(..extra);
-        let target = if let Command::Back { to, .. } = &command { Some(to.clone()) } else { at.clone() };
-        let note = if let Command::Hand { to, .. } = &command { to.to_string() } else { note };
+        let target = if let Command::Back { to, .. } = command { Some(to.clone()) } else { at.clone() };
+        let note = if let Command::Hand { to, .. } = command { to.to_string() } else { note };
         let told = NewsKind::Commanded { by: by.clone(), command: kind, step: target, note: note.clone() };
         let human = |order: &Order, verdict, back| {
             let step = at.clone().unwrap_or_else(|| order.pipeline.first().id.clone());
@@ -606,50 +606,17 @@ impl Orders {
         order.merging = None;
         let attempt = match command {
             Command::Approve { .. } => Some(human(order, Verdict::Passed, None)),
-            Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to))),
-            Command::Retry { .. } if order.stage == Stage::Advised => {
-                order.look_again();
-                None
-            }
-            Command::Retry { .. } => {
-                order.retry(&note);
-                None
-            }
-            Command::Answer { .. } => {
-                order.settle(by, &note, now_ms);
-                None
-            }
-            Command::Say { .. } => {
-                order.remark(by, &note, now_ms);
-                if matches!(order.stage, Stage::Looking | Stage::Advised | Stage::Waiting { .. }) {
-                    order.look_again();
-                }
-                None
-            }
-            Command::Start { .. } => {
-                order.stage = Stage::Opening;
-                None
-            }
-            Command::Hand { to, .. } => {
-                order.stage = Stage::Cancelling;
-                order.jot(format!("转给了 {to}。"), false);
-                None
-            }
-            Command::Pause => {
-                order.paused = true;
-                None
-            }
-            Command::Resume => {
-                order.paused = false;
-                None
-            }
-            Command::Cancel => {
-                order.stage = Stage::Cancelling;
-                order.paused = false;
-                None
-            }
-            Command::Merge => {
-                order.merging = Some(Merging { by: by.clone(), problem: None });
+            Command::Back { to, .. } => Some(human(order, Verdict::Rejected, Some(to.clone()))),
+            Command::Retry { .. }
+            | Command::Answer { .. }
+            | Command::Say { .. }
+            | Command::Start { .. }
+            | Command::Hand { .. }
+            | Command::Pause
+            | Command::Resume
+            | Command::Cancel
+            | Command::Merge => {
+                order.obey(command, by, &note, now_ms);
                 None
             }
         };
@@ -737,6 +704,30 @@ impl Orders {
 }
 
 impl Order {
+    fn obey(&mut self, command: &Command, by: &Person, note: &str, now_ms: u64) {
+        match command {
+            Command::Approve { .. } | Command::Back { .. } => {}
+            Command::Retry { .. } if self.stage == Stage::Advised => self.look_again(),
+            Command::Retry { .. } => self.retry(note),
+            Command::Answer { .. } => self.settle(by, note, now_ms),
+            Command::Say { .. } => {
+                self.remark(by, note, now_ms);
+                if matches!(self.stage, Stage::Looking | Stage::Advised | Stage::Waiting { .. }) {
+                    self.look_again();
+                }
+            }
+            Command::Start { .. } => self.stage = Stage::Opening,
+            Command::Hand { to, .. } => {
+                self.stage = Stage::Cancelling;
+                self.jot(format!("转给了 {to}。"), false);
+            }
+            Command::Pause => self.paused = true,
+            Command::Resume => self.paused = false,
+            Command::Cancel => (self.stage, self.paused) = (Stage::Cancelling, false),
+            Command::Merge => self.merging = Some(Merging { by: by.clone(), problem: None }),
+        }
+    }
+
     fn settle(&mut self, by: &Person, text: &str, now_ms: u64) {
         let Stage::Working { step, run, since_ms, held, asked, .. } = &mut self.stage else { return };
         let Some(Asked { number, question, since_ms: asked_at_ms }) = asked.take() else { return };

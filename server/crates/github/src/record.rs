@@ -152,7 +152,7 @@ impl OrderRecord {
             by: Some(by.to_string()),
             pipeline: Some(pipeline.id.to_string()),
             commit: commit.clone(),
-            look: look.as_ref().map(|look| look.picks),
+            look: *look,
         }
     }
 

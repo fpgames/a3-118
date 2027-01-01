@@ -20,7 +20,7 @@
 | 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
 | 所有订单的变化，发生一个推一个 | `GET /v1/events` |
 | 下单 | `POST /v1/orders` |
-| 操作一张订单：满意、退回、重试、回答、说一句、暂停、继续、撤销、合并 | `POST /v1/orders/{id}/commands` |
+| 操作一张订单：满意、退回、重试、回答、说一句、直接开工、转给老单、暂停、继续、撤销、合并 | `POST /v1/orders/{id}/commands` |
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |
@@ -74,6 +74,8 @@
 
 有人说过话、会话还没看到时，交「做好了」会收到 409，`message` 里是那些话。照着做完再交一次就收。
 
+下单时不写 `pipeline`，就由工头来定。没有工头会收到 `bad_request`。
+
 `POST /v1/admin/say` 对一台机器说一句话，只给命令行用。
 
 ## 事件
@@ -102,6 +104,7 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 | `returned` | 退回到前面的节点 |
 | `asking` `stopped` | 等人看，停下来等人处理 |
 | `questioned` | 会话有事想问 |
+| `looked` `released` | 工头看完了，等的那张单合并了 |
 | `commanded` | 有人操作了 |
 | `review` | 正式 PR 评审、CI 和合并条件变化 |
 | `finished` `merged` `cancelled` | 做完、合并、撤销 |

@@ -11,7 +11,7 @@ An agent factory: place an order, get it built on a standard pipeline, and keep 
 ## 怎么运转
 
 1. **下单。** 写清要做什么、不做什么、怎么算做好。
-2. **选流水线。** 工头读订单，判断走哪条。
+2. **先看一遍。** 工头看有没有重复和冲突，也能帮着选流水线。
 3. **执行。** 装了 [Cindy](https://github.com/makecindy/cindy) 的机器照流水线一步一步做，需要你看的时候停下来等你。
 
 ![一张订单怎么走](docs/images/order.png)

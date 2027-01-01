@@ -1,4 +1,4 @@
-#![expect(clippy::unwrap_used, clippy::panic, reason = "测试里取不到值就该停下")]
+#![expect(clippy::unwrap_used, reason = "测试里取不到值就该停下")]
 
 use std::collections::BTreeMap;
 
@@ -98,7 +98,12 @@ impl Shop {
                     self.does(Event::Jotted { order, number: jot.number });
                 }
                 Action::Write(Write::Cancel { order, .. }) => self.does(Event::Cancelled { order }),
-                _ => {}
+                Action::Write(_)
+                | Action::Drop { .. }
+                | Action::Reply { .. }
+                | Action::Nudge { .. }
+                | Action::Tidy { .. }
+                | Action::Prepare { .. } => {}
             }
         }
         if let Some(order) = self.factory.survey() {
@@ -344,7 +349,7 @@ fn whatever_the_foreman_says_about_finished_or_unknown_orders_makes_sense() {
             Some("go") => assert!(shop.is_working(20), "{kind}"),
             Some("same") => assert_eq!(shop.advice(20), (AdviceKind::Same, Some(12))),
             Some(_) => {
-                assert_eq!((shop.at(20), shop.advice(20)), (&Stage::Advised, (AdviceKind::Wait, Some(7))))
+                assert_eq!((shop.at(20), shop.advice(20)), (&Stage::Advised, (AdviceKind::Wait, Some(7))));
             }
             None => assert_eq!((shop.at(20), shop.advice(20).0), (&Stage::Advised, AdviceKind::Failed)),
         }
@@ -423,10 +428,11 @@ fn a_look_in_progress_survives_a_restart_and_a_late_report_changes_nothing() {
     shop.does(Event::Connected { machine: hand(), version: Some("0.16.0".to_owned()) });
     let back =
         shop.factory.apply(Event::Connected { machine: lead(), version: Some("0.16.0".to_owned()) }, 0);
-    let sent = back.unwrap().1.into_iter().find_map(|action| match action {
-        Action::Send { work, .. } => Some(work.run),
-        _ => None,
-    });
+    let sent = back
+        .unwrap()
+        .1
+        .into_iter()
+        .find_map(|action| if let Action::Send { work, .. } = action { Some(work.run) } else { None });
     assert_eq!(sent.as_ref(), Some(&look.run), "还是那一次，不重新看");
     shop.orders(12, 1, Command::Start { pipeline: None }).unwrap();
     shop.hears(&says("重复", "#1", "无"));

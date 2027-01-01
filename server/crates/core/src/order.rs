@@ -308,7 +308,7 @@ pub struct Placing {
     #[serde(default)]
     pub review: Option<crate::ReviewPolicy>,
     #[serde(default)]
-    pub look: Option<Look>,
+    pub look: Option<bool>,
     pub key: OrderKey,
     pub spec: Spec,
     pub by: Person,

@@ -441,13 +441,12 @@ async fn start(command: Command) -> Result<(), Failure> {
         Command::Order { server, title, want, skip, done, pipeline, key } => {
             let client = server.connect()?;
             let key = key.unwrap_or_else(|| new_order_key().to_string());
-            let pipeline = match pipeline {
-                Some(pipeline) => Some(pipeline),
-                None => {
-                    let shop = client.shop().await?;
-                    let first = shop.pipelines.into_iter().next().ok_or("没有流水线")?.id;
-                    Some(first).filter(|_| !shop.foreman)
-                }
+            let pipeline = if let Some(pipeline) = pipeline {
+                Some(pipeline)
+            } else {
+                let shop = client.shop().await?;
+                let first = shop.pipelines.into_iter().next().ok_or("没有流水线")?.id;
+                (!shop.foreman).then_some(first)
             };
             info!(key, pipeline, "正在下单");
             print_order(&client.place(&PlaceOrder { key, pipeline, title, want, skip, done }).await?)

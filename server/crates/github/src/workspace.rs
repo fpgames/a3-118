@@ -602,7 +602,7 @@ impl Workspace {
             attempts: Vec::new(),
             answers: Vec::new(),
             remarks: Vec::new(),
-            look: placing.look.as_ref().map(|look| Glimpse { picks: look.picks, ..Glimpse::default() }),
+            look: placing.look.map(|picks| Glimpse { picks, ..Glimpse::default() }),
             has_read_attempts: true,
         };
         self.known.insert(id, known);
