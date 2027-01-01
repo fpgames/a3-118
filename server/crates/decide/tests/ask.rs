@@ -75,6 +75,7 @@ fn packed(key: &PrivateKey) -> String {
 struct Relay {
     guest: PublicKey,
     allowed: u16,
+    leads_to: u16,
     carried: Arc<AtomicUsize>,
 }
 
@@ -106,7 +107,7 @@ impl server::Handler for Relay {
         }
         reply.accept().await;
         self.carried.fetch_add(1, Ordering::Relaxed);
-        let port = self.allowed;
+        let port = self.leads_to;
         tokio::spawn(async move {
             let mut far = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             drop(copy_bidirectional(&mut channel.into_stream(), &mut far).await);
@@ -123,13 +124,13 @@ struct Middle {
 }
 
 impl Middle {
-    async fn start(allowed: u16) -> Self {
+    async fn start(allowed: u16, leads_to: u16) -> Self {
         let (own, guest, carried) = (new_key(), new_key(), Arc::<AtomicUsize>::default());
         let host_key = own.public_key().clone();
         let mut config = server::Config::default();
         config.keys.push(own);
         let config = Arc::new(config);
-        let relay = Relay { guest: guest.public_key().clone(), allowed, carried: carried.clone() };
+        let relay = Relay { guest: guest.public_key().clone(), allowed, leads_to, carried: carried.clone() };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -186,15 +187,17 @@ async fn ask(settings: &Settings) -> Result<BTreeMap<String, Answer>, DecideErro
 #[tokio::test]
 async fn the_same_question_gets_the_same_answer_directly_and_through_the_relay() {
     let model = Model::start(200, good()).await;
-    let relay = Middle::start(model.port).await;
+    let blocked = Model::start(451, json!({})).await;
+    let relay = Middle::start(blocked.port, model.port).await;
     let direct = ask(&model.settings()).await.unwrap();
     assert_eq!(relay.carried(), 0, "没配就不走通道");
     assert_eq!(direct.get("clear"), Some(&Answer::Likely { noul: 0.97 }));
     assert!(matches!(direct.get("same"), Some(Answer::Choice { choice, .. }) if choice == "none"));
     for times in 1..=3 {
-        assert_eq!(ask(&relay.through(model.settings())).await.unwrap(), direct);
+        assert_eq!(ask(&relay.through(blocked.settings())).await.unwrap(), direct);
         assert_eq!(relay.carried(), times, "每问一次走一次通道");
     }
+    assert!(blocked.heard.lock().unwrap().is_empty(), "配了通道就不直接连");
     let heard = model.heard.lock().unwrap();
     let (pass, body) = heard.first().unwrap();
     assert_eq!(*pass, format!("Bearer {KEY}"));
@@ -208,7 +211,7 @@ async fn the_same_question_gets_the_same_answer_directly_and_through_the_relay()
 #[tokio::test]
 async fn a_broken_relay_says_which_part_is_broken_and_never_goes_around() {
     let model = Model::start(200, good()).await;
-    let relay = Middle::start(model.port).await;
+    let relay = Middle::start(model.port, model.port).await;
     let good = relay.through(model.settings());
     let broken = async |change: &dyn Fn(&mut Settings)| {
         let mut settings = good.clone();
