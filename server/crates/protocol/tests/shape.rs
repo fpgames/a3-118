@@ -21,6 +21,7 @@ fn unknown_fields_are_ignored_and_missing_ones_are_refused() {
         author: None,
         permission: None,
         review: None,
+        look: None,
     };
     assert_eq!(work, expected);
     assert!(from_value::<Work>(json!({ "run": "r" })).is_err());

@@ -62,6 +62,8 @@ pub struct Work {
     pub permission: Option<Permission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<u64>,
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,

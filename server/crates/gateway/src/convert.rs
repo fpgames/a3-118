@@ -16,6 +16,7 @@ pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
     wire::Work {
         permission: work.permission.map(permission),
         review: work.review.then_some(true),
+        look: work.look.map(|OrderId(order)| order),
         run: work.run.to_string(),
         session: work.session.map(|id| id.to_string()),
         text: work.text,

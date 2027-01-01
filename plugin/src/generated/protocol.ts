@@ -56,6 +56,7 @@ export type Author = z.infer<typeof Author>;
 export const Work = z.object({
   permission: Permission.nullable().optional(),
   review: z.boolean().nullable().optional(),
+  look: z.int().nonnegative().nullable().optional(),
   run: z.string(),
   session: z.string().nullable().optional(),
   text: z.string(),

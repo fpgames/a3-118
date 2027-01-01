@@ -14,6 +14,9 @@ use crate::{
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
 const AWAY: &str = "那台电脑离线超过 10 分钟";
 const STEP_LIMIT_MS: u64 = 3 * 60 * 60 * 1000;
+const LOOKS: Option<crate::Permission> = Some(crate::Permission::Auto);
+const LOOK_LIMIT_MS: u64 = 10 * 60 * 1000;
+const LOOKED_TOO_LONG: &str = "工头看了十分钟还没看完。去那台电脑的会话里看看是不是在等人点";
 const TOO_LONG: &str = "做了 3 小时还没有交结论";
 const ABANDONED: &str = "这个节点不用做了";
 
@@ -135,6 +138,7 @@ impl Run {
 pub struct Work {
     pub permission: Option<crate::Permission>,
     pub review: bool,
+    pub look: Option<OrderId>,
     pub run: RunId,
     pub session: Option<SessionId>,
     pub text: String,
@@ -1091,14 +1095,17 @@ impl Factory {
         let late: Vec<_> = self
             .orders()
             .filter_map(|order| {
-                let since_ms = match (order.formal().map(|review| &review.phase), order.gazed_since()) {
-                    (Some(crate::Phase::Working { since_ms, .. }), _) => *since_ms,
-                    (_, Some(since_ms)) => since_ms,
-                    _ => return None,
-                };
+                let crate::Phase::Working { since_ms, .. } = order.formal()?.phase else { return None };
                 (now_ms.saturating_sub(since_ms) >= STEP_LIMIT_MS).then_some(order.id)
             })
             .collect();
+        let staring = |order: &&Order| {
+            order.gazed_since().is_some_and(|since_ms| now_ms.saturating_sub(since_ms) >= LOOK_LIMIT_MS)
+        };
+        let staring: Vec<_> = self.orders().filter(staring).map(|order| order.id).collect();
+        for id in staring {
+            self.orders.overdue(id, LOOKED_TOO_LONG, now_ms);
+        }
         for id in late {
             self.orders.overdue(id, TOO_LONG, now_ms);
         }
@@ -1142,7 +1149,7 @@ impl Factory {
     fn foreman_at_hand(&self) -> Option<&Machine> {
         let there = |machine: &&Machine| {
             let project = self.projects.is_none() || self.project(&machine.id) == Some(&Project::Ready);
-            project && self.online.contains(&machine.id) && machine.supports_review()
+            project && self.online.contains(&machine.id) && machine.allows(LOOKS)
         };
         self.foreman().filter(there)
     }
@@ -1180,7 +1187,7 @@ impl Factory {
             return Some(match self.foreman_at_hand() {
                 Some(_) => Wait::Busy,
                 None if !self.online.contains(&foreman.id) => Wait::Away,
-                None if !foreman.supports_review() => Wait::NeedsPlugin,
+                None if !foreman.allows(LOOKS) => Wait::NeedsPlugin,
                 None => Wait::Unready,
             });
         }
@@ -1354,7 +1361,7 @@ impl Factory {
             state: RunState::Sent,
             model,
             code: None,
-            permission: None,
+            permission: LOOKS,
             kind: RunKind::Look,
             tidied: false,
         };
@@ -1743,6 +1750,7 @@ fn work(run: &Run) -> Work {
         sheet: run.team.then(|| sheet(&run.text)).flatten().map(ToOwned::to_owned),
         expects: run.expects.clone(),
         review: run.kind.reports(),
+        look: run.order.filter(|_| run.kind == RunKind::Look),
         delivers: !run.kind.reports() && (run.order.is_some() || run.kind == RunKind::Prepare),
         team: run.team,
         model: run.model.clone(),

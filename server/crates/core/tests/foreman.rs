@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use a3_core::{
     Action, AdviceKind, Command, CommandKey, CommandKind, Config, Draft, Event, Factory, Kept, MachineId,
-    NewsKind, OpenPull, OrderId, OrderKey, Outcome, Person, PipelineId, Receipt, Refusal, Run, RunId,
-    SessionId, Spec, Stage, Tuning, Wait, Work, Write,
+    NewsKind, OpenPull, OrderId, OrderKey, Outcome, Permission, Person, PipelineId, Receipt, Refusal, Run,
+    RunId, SessionId, Spec, Stage, Tuning, Wait, Work, Write,
 };
 
 const PIPELINES: &str = r#"{"pipelines":{
@@ -80,6 +80,10 @@ impl Shop {
                 }
                 Action::Send { machine, work } if work.review => {
                     assert_eq!((machine, work.delivers, work.session.clone()), (lead(), false, None));
+                    assert!(
+                        work.look == work.order && work.permission == Some(Permission::Auto),
+                        "看一眼代码不用人点"
+                    );
                     let session = SessionId::parse(&format!("look-{}", work.run)).unwrap();
                     self.does(Event::Attached { run: work.run.clone(), machine: lead(), session });
                     self.looks.push(work);
@@ -417,7 +421,10 @@ fn a_foreman_that_is_away_slow_or_broken_never_locks_an_order() {
     shop.hears(&says("开工", "无", "无"));
 
     shop.places(30, "灯座");
-    shop.now_ms += 24 * 60 * 60_000;
+    shop.now_ms += 9 * 60_000;
+    shop.does(Event::Ticked);
+    assert_eq!(*shop.at(30), Stage::Looking);
+    shop.now_ms += 60_000;
     shop.does(Event::Ticked);
     assert_eq!((shop.at(30), shop.advice(30).0), (&Stage::Advised, AdviceKind::Failed), "看太久了就不等");
 
