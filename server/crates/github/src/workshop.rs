@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use a3_core::{
     Config as Pipelines, ConfigError, Edit, Event, Person, Pipeline, PipelineId, Proposal, Skill, StepId,
@@ -10,19 +7,17 @@ use futures_util::future::try_join_all;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::sleep;
 
 use crate::{
-    GitHubError, page, template,
+    GitHubError,
+    merge::merge,
+    page, template,
     workspace::{CONFIG, Commit, Home, Target, Workspace},
 };
 
 const BRANCH: &str = "a3-118-config";
 const OWN_SKILLS: &str = ".a3-118/skills";
 const SHARED_SKILLS: &str = ".agents/skills";
-const WAYS: [&str; 3] = ["squash", "merge", "rebase"];
-const MERGE_TRIES: u32 = 4;
-const MERGE_PAUSE: Duration = Duration::from_millis(700);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {
@@ -248,7 +243,7 @@ impl Workspace {
 
     pub async fn accept(&mut self, number: u64) -> Result<Option<Event>, EditError> {
         let home = self.current(number).await?;
-        self.merge(&home, number).await?;
+        merge(&self.api, &format!("{}/pulls/{number}/merge", home.path), None).await?;
         self.clean_up(&home).await;
         Ok(self.configure().await?)
     }
@@ -264,29 +259,6 @@ impl Workspace {
     async fn current(&mut self, number: u64) -> Result<Home, EditError> {
         let open = self.proposal().await?.is_some_and(|proposal| proposal.number == number);
         if open { Ok(self.home().await?) } else { Err(EditError::Gone) }
-    }
-
-    async fn merge(&self, home: &Home, number: u64) -> Result<(), GitHubError> {
-        let path = format!("{}/pulls/{number}/merge", home.path);
-        let mut ways = WAYS.iter().peekable();
-        let mut tries = 0;
-        loop {
-            let way = ways.peek().copied().unwrap_or(&"merge");
-            match self.api.send::<Value>(Method::PUT, &path, &json!({ "merge_method": way })).await {
-                Ok(_) => return Ok(()),
-                Err(GitHubError::Refused { status: 405, message }) if message.contains("not allowed") => {
-                    ways.next();
-                    if ways.peek().is_none() {
-                        return Err(GitHubError::Refused { status: 405, message });
-                    }
-                }
-                Err(GitHubError::Refused { status: 405, .. }) if tries < MERGE_TRIES => {
-                    tries += 1;
-                    sleep(MERGE_PAUSE).await;
-                }
-                Err(problem) => return Err(problem),
-            }
-        }
     }
 
     async fn clean_up(&self, home: &Home) {

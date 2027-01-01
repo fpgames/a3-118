@@ -87,6 +87,8 @@ struct Repo {
     page: usize,
     down: bool,
     only_way: Option<&'static str>,
+    no_merging: Option<&'static str>,
+    merges: Vec<String>,
     code: Option<PathBuf>,
     review: review::Trial,
     lose_comment: Option<u64>,
@@ -305,6 +307,14 @@ impl GitHub {
 
     pub fn merge_only_by(&self, way: &'static str) {
         self.shared.repo().only_way = Some(way);
+    }
+
+    pub fn refuse_merging(&self, reason: Option<&'static str>) {
+        self.shared.repo().no_merging = reason;
+    }
+
+    pub fn merges(&self) -> Vec<String> {
+        self.shared.repo().merges.clone()
     }
 
     pub async fn hung(&self) {
@@ -673,6 +683,18 @@ async fn open_pull(
 async fn pull(State(shared): State<Shared>, Path(number): Path<u64>) -> Reply {
     let repo = shared.repo();
     let mut reply = repo.numbered().nth(index(number)).ok_or_else(missing)?;
+    let head = text(&reply, "head").to_owned();
+    if !head.is_empty() {
+        let tip = repo.code.as_ref().map(|folder| code::tip(folder, &head));
+        let merged = reply.get("merged_at").is_some_and(|at| !at.is_null());
+        let sides = [
+            ("merged", merged.into()),
+            ("head", json!({ "ref": head, "sha": tip.unwrap_or_else(|| "tip".to_owned()) })),
+            ("base", json!({ "ref": MAIN, "sha": "tip-of-main" })),
+        ];
+        let sides = sides.into_iter().map(|(name, side)| (name.to_owned(), side));
+        reply.as_object_mut().unwrap().extend(sides);
+    }
     repo.review.details(&mut reply);
     Ok(Json(reply))
 }
@@ -832,8 +854,16 @@ async fn drop_branch(State(shared): State<Shared>, Path(branch): Path<String>) -
     }
 }
 
-async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(body): Json<Value>) -> Reply {
+async fn merge_pull(
+    State(shared): State<Shared>,
+    Path(number): Path<u64>,
+    Extension(Writer(who)): Extension<Writer>,
+    Json(body): Json<Value>,
+) -> Reply {
     let mut repo = shared.repo();
+    if let Some(reason) = repo.no_merging {
+        return Err(refuse(StatusCode::METHOD_NOT_ALLOWED, reason));
+    }
     if !repo.review.matches(&body) {
         return Err(refuse(StatusCode::CONFLICT, "head changed"));
     }
@@ -842,6 +872,7 @@ async fn merge_pull(State(shared): State<Shared>, Path(number): Path<u64>, Json(
         let message = format!("{way} merges are not allowed on this repository.");
         return Err(refuse(StatusCode::METHOD_NOT_ALLOWED, &message));
     }
+    repo.merges.push(format!("{who} #{number} {way}"));
     repo.merge(number);
     Ok(Json(json!({ "merged": true })))
 }

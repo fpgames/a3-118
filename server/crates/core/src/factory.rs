@@ -173,6 +173,7 @@ pub enum Event {
     Noted { order: OrderId, number: u32 },
     Readied { order: OrderId },
     Cancelled { order: OrderId },
+    Merged { order: OrderId },
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
@@ -655,6 +656,7 @@ impl Factory {
                 Ok(done())
             }
             Event::Readied { order } => self.orders.readied(order, now_ms),
+            Event::Merged { order } => self.orders.merged(order, now_ms),
             Event::Cancelled { order } => self.orders.cancelled(order, now_ms),
             Event::Commanded { order, key, by, command, run } => {
                 let answers = matches!(command, Command::Answer { .. });

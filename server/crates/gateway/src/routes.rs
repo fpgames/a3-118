@@ -82,6 +82,7 @@ struct Visitor {
 struct Member {
     person: Person,
     admin: bool,
+    owner: bool,
     repo: RepoId,
 }
 
@@ -247,7 +248,8 @@ impl FromRequestParts<Gate> for Member {
             (None, [only]) => only.clone(),
             (None, _) => return Err(a3_core::Refusal::WhichRepo.into()),
         };
-        gate.member(visitor, repo).await
+        let owner = gate.is_owner(&visitor).await?;
+        Ok(Member { owner, ..gate.member(visitor, repo).await? })
     }
 }
 
@@ -255,7 +257,7 @@ impl FromRequestParts<Gate> for Manager {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, gate: &Gate) -> Result<Self, Problem> {
-        let Member { person, admin, repo } = Member::from_request_parts(parts, gate).await?;
+        let Member { person, admin, repo, .. } = Member::from_request_parts(parts, gate).await?;
         if admin { Ok(Self { person, repo }) } else { Err(Problem::AdminOnly) }
     }
 }
@@ -303,12 +305,12 @@ impl Gate {
     async fn member(&self, visitor: Visitor, repo: RepoId) -> Result<Member, Problem> {
         let Visitor { person, host } = visitor;
         if host {
-            return Ok(Member { person, admin: true, repo });
+            return Ok(Member { person, admin: true, owner: false, repo });
         }
         match self.standing(&person, &repo, (self.now_ms)()).await? {
             Standing::Outsider => Err(Problem::NotAllowed),
-            Standing::Writer => Ok(Member { person, admin: false, repo }),
-            Standing::Admin => Ok(Member { person, admin: true, repo }),
+            Standing::Writer => Ok(Member { person, admin: false, owner: false, repo }),
+            Standing::Admin => Ok(Member { person, admin: true, owner: false, repo }),
         }
     }
 
@@ -871,27 +873,27 @@ async fn place(
 ) -> Result<Json<wire::OrderView>, Problem> {
     let Json(placed) = body?;
     let (key, pipeline) = (OrderKey::parse(&placed.key)?, PipelineId::parse(&placed.pipeline)?);
-    let (spec, by) = (Spec::parse(convert::draft(placed))?, member.person);
+    let (spec, by, owner) = (Spec::parse(convert::draft(placed))?, member.person, member.owner);
     let order = gate.at(member.repo, |reply| Local::Place { key, spec, by, pipeline, reply }).await??;
-    Ok(Json(convert::order(order)))
+    Ok(Json(convert::order(order, owner)))
 }
 
 async fn orders(
-    Member { repo, .. }: Member,
+    Member { repo, owner, .. }: Member,
     State(gate): State<Gate>,
 ) -> Result<Json<Vec<wire::OrderView>>, Problem> {
     let orders = gate.at(repo, |reply| Local::Orders { reply }).await?;
-    Ok(Json(orders.into_iter().map(convert::order).collect()))
+    Ok(Json(orders.into_iter().map(|order| convert::order(order, owner)).collect()))
 }
 
 async fn order(
-    Member { repo, .. }: Member,
+    Member { repo, owner, .. }: Member,
     State(gate): State<Gate>,
     Path(number): Path<u64>,
 ) -> Result<Json<wire::OrderView>, Problem> {
     let id = OrderId(number);
     let order = gate.at(repo, |reply| Local::Order { order: id, reply }).await?;
-    Ok(Json(convert::order(order.ok_or(a3_core::Refusal::UnknownOrder(id))?)))
+    Ok(Json(convert::order(order.ok_or(a3_core::Refusal::UnknownOrder(id))?, owner)))
 }
 
 async fn entries(
@@ -910,10 +912,13 @@ async fn command(
     body: Body<wire::CommandOrder>,
 ) -> Result<Json<wire::OrderView>, Problem> {
     let Json(wire::CommandOrder { key, command }) = body?;
-    let (order, key, by) = (OrderId(number), CommandKey::parse(&key)?, member.person);
+    let (order, key, by, owner) = (OrderId(number), CommandKey::parse(&key)?, member.person, member.owner);
+    if matches!(command, wire::Command::Merge) && !owner {
+        return Err(Problem::OwnerOnly);
+    }
     let command = convert::command(command)?;
     let order = gate.at(member.repo, |reply| Local::Command { order, key, by, command, reply }).await??;
-    Ok(Json(convert::order(order)))
+    Ok(Json(convert::order(order, owner)))
 }
 
 async fn topology(_: Owner, State(gate): State<Gate>) -> Result<Json<Vec<wire::MachineView>>, Problem> {

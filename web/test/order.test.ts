@@ -283,3 +283,26 @@ describe("动态", () => {
     expect(worthTelling(events).map(({ seq }) => seq)).toEqual([3, 2]);
   });
 });
+
+test("点了合并，看得出正在合、没合上和合好了，一直留在做完那一列", () => {
+  const ready = { step: "check", state: { kind: "ready" } } as const;
+  const cases = [
+    [{ ...ready }, "做完了，等你合并", "done", false],
+    [{ ...ready, merging: { by: "boss" } }, "正在合并", "working", false],
+    [{ ...ready, merging: { by: "boss", problem: "检查没过" } }, "没合上，等你处理", "stopped", true],
+    [{ state: { kind: "merged" }, merging: { by: "boss" } }, "已合并", "gone", false],
+  ] as const;
+  for (const [part, said, feeling, calls] of cases) {
+    const one = order(1, part);
+    expect([status(one, 0), mood(one), needsYou(one)]).toEqual([said, feeling, calls]);
+    expect(lanes(PIPELINE, [one]).at(-1)?.orders).toEqual([one]);
+  }
+  const stuck = order(1, { ...ready, merging: { by: "boss", problem: "检查没过" } });
+  expect(gist(stuck)).toBe("检查没过");
+  const done = lanes(PIPELINE, [stuck, order(2, ready), order(3, ready)]).at(-1)?.orders;
+  expect(done?.map(({ number }) => number)).toEqual([1, 3, 2]);
+  const news = (kind: EventView["news"]): string =>
+    tell({ seq: 1, order: 1, at_ms: 0, news: kind }, order(1, ready));
+  expect(news({ kind: "commanded", by: "boss", command: "merge", note: "" })).toBe("boss 点了合并");
+  expect(news({ kind: "unmerged", reason: "检查没过" })).toBe("没合上。检查没过");
+});

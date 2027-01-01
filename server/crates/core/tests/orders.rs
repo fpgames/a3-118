@@ -726,7 +726,9 @@ fn what_is_on_github_decides_where_to_go_on() {
                 Write::Pull { order, .. } => pull_opened(order.0),
                 Write::Attempt { order, attempt, .. } => Event::Recorded { order, run: attempt.run },
                 Write::Ready { order, .. } => Event::Readied { order },
-                Write::Issue(_) | Write::Cancel { .. } | Write::Answer { .. } => panic!("不该写 {write:?}"),
+                Write::Issue(_) | Write::Cancel { .. } | Write::Answer { .. } | Write::Merge { .. } => {
+                    panic!("不该写 {write:?}")
+                }
             };
             shop.does(event);
         }
@@ -739,6 +741,53 @@ fn what_is_on_github_decides_where_to_go_on() {
     let unreadable = Found { pipeline: Err("读不到".to_owned()), ..found(false, Some(Draft), vec![]) };
     shop.does(Event::Found { orders: vec![unreadable] });
     assert_eq!(shop.at(), "停下 读不到");
+}
+
+fn finished(pipeline: &str) -> Shop {
+    let mut shop = Shop::new(pipeline);
+    while shop.at() != "Finishing" {
+        shop.passes("main");
+    }
+    shop.does(Event::Readied { order: OrderId(12) });
+    shop.writes.clear();
+    shop
+}
+
+#[test]
+fn a_finished_order_is_merged_only_when_someone_says_so() {
+    let mut shop = finished("strict");
+    assert_eq!(shop.order().can(), [CommandKind::Merge, CommandKind::Back, CommandKind::Cancel]);
+    shop.does(Event::Ticked);
+    assert!(shop.writes.is_empty(), "没人点就不合");
+
+    shop.command(31, Command::Merge).unwrap();
+    let Some(Write::Merge { order, pull, by, .. }) = shop.writes.pop() else { panic!("该去合并") };
+    assert_eq!((order, pull, by), (OrderId(12), 13, someone()));
+    assert_eq!(shop.order().can(), [], "正在合，别的都先等着");
+    assert_eq!(shop.command(31, Command::Merge).unwrap(), Receipt::AlreadyDone, "同一次点两下只算一次");
+    assert_eq!(shop.command(32, Command::Merge), Err(Refusal::NotNow(OrderId(12))));
+    assert!(shop.writes.is_empty());
+
+    shop.does(Event::Merged { order });
+    assert_eq!((shop.at().as_str(), shop.order().can()), ("Merged", vec![]));
+    shop.ignores(Event::Merged { order });
+}
+
+#[test]
+fn a_merge_that_is_refused_says_why_and_can_be_tried_again() {
+    let mut shop = finished("strict");
+    shop.command(31, Command::Merge).unwrap();
+    let write = shop.writes.pop().unwrap();
+    let reason = "合并没成功。检查没过".to_owned();
+    shop.does(Event::WriteFailed { write: write.clone(), reason: reason.clone() });
+    let merging = shop.order().merging.clone().unwrap();
+    assert_eq!((shop.at().as_str(), merging.problem), ("Ready", Some(reason.clone())));
+    shop.ignores(Event::WriteFailed { write, reason });
+    assert!(shop.writes.is_empty(), "不自己再试");
+
+    shop.command(32, Command::Merge).unwrap();
+    assert!(matches!(shop.writes.pop(), Some(Write::Merge { .. })));
+    assert_eq!(shop.order().merging.as_ref().unwrap().problem, None);
 }
 
 #[test]
@@ -922,6 +971,14 @@ impl Repo {
                 }
                 Event::Recorded { order, run: attempt.run }
             }
+            Write::Merge { order, .. } => {
+                let found = self.orders.get_mut(&order.0).unwrap();
+                let pull = found.pull.as_mut().unwrap();
+                assert!(matches!(pull.state, PullState::Ready | PullState::Merged), "没转正就要合并");
+                pull.state = PullState::Merged;
+                found.closed = true;
+                Event::Merged { order }
+            }
             Write::Answer { order, answer, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
                 let number = answer.number;
@@ -1091,6 +1148,7 @@ impl Trial {
                     CommandKind::Pause => Command::Pause,
                     CommandKind::Resume => Command::Resume,
                     CommandKind::Cancel => Command::Cancel,
+                    CommandKind::Merge => Command::Merge,
                 };
                 self.count += 1;
                 let (key, run) = (command_key(self.count), run(self.count));
@@ -1123,6 +1181,7 @@ fn any_turn() -> impl Strategy<Value = Turn> {
         1 => Just(Turn::Order(CommandKind::Back)),
         1 => Just(Turn::Order(CommandKind::Retry)),
         1 => Just(Turn::Order(CommandKind::Pause)),
+        2 => Just(Turn::Order(CommandKind::Merge)),
         1 => Just(Turn::Order(CommandKind::Resume)),
         1 => Just(Turn::Leave),
         1 => Just(Turn::Look),
@@ -1158,8 +1217,10 @@ proptest! {
         prop_assert_eq!(trial.repo.orders.len(), orders);
         for (number, found) in &trial.repo.orders {
             let order = trial.factory.order(OrderId(*number)).unwrap();
-            prop_assert_eq!(&order.stage, &Stage::Ready, "{:?}", order);
-            prop_assert_eq!(found.pull.map(|pull| pull.state), Some(PullState::Ready));
+            let over = found.pull.map(|pull| pull.state);
+            let merged = order.stage == Stage::Merged && over == Some(PullState::Merged);
+            let same = merged || (order.stage == Stage::Ready && over == Some(PullState::Ready));
+            prop_assert!(same, "GitHub 上是 {:?}，{:?}", over, order);
             prop_assert_eq!(&found.attempts, &order.attempts);
             let told = |answers: &[Answer]| -> Vec<_> {
                 answers.iter().map(|answer| (answer.number, answer.question.text.clone())).collect()

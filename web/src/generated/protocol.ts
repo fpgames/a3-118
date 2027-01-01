@@ -368,6 +368,7 @@ export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pause") }),
   z.object({ kind: z.literal("resume") }),
   z.object({ kind: z.literal("cancel") }),
+  z.object({ kind: z.literal("merge") }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -448,7 +449,16 @@ export const OrderState = z.discriminatedUnion("kind", [
 ]);
 export type OrderState = z.infer<typeof OrderState>;
 
-export const CommandKind = z.enum(["approve", "back", "retry", "answer", "pause", "resume", "cancel"]);
+export const CommandKind = z.enum([
+  "approve",
+  "back",
+  "retry",
+  "answer",
+  "pause",
+  "resume",
+  "cancel",
+  "merge",
+]);
 export type CommandKind = z.infer<typeof CommandKind>;
 
 export const AttemptView = z.object({
@@ -477,6 +487,9 @@ export const AnswerView = z.object({
 });
 export type AnswerView = z.infer<typeof AnswerView>;
 
+export const MergingView = z.object({ by: z.string(), problem: z.string().nullable().optional() });
+export type MergingView = z.infer<typeof MergingView>;
+
 export const OrderView = z.object({
   review: ReviewView.nullable().optional(),
   number: z.int().nonnegative(),
@@ -495,6 +508,7 @@ export const OrderView = z.object({
   attempts: z.array(AttemptView),
   answers: z.array(AnswerView).optional(),
   placed_at_ms: z.int().nonnegative(),
+  merging: MergingView.nullable().optional(),
 });
 export type OrderView = z.infer<typeof OrderView>;
 
@@ -539,6 +553,7 @@ export const NewsView = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("review"), status: z.string() }),
   z.object({ kind: z.literal("finished") }),
+  z.object({ kind: z.literal("unmerged"), reason: z.string() }),
   z.object({ kind: z.literal("merged") }),
   z.object({ kind: z.literal("cancelled") }),
 ]);

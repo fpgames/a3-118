@@ -63,3 +63,9 @@ pub(crate) fn open_branch(folder: &Path, name: &str, from: &str) {
     let done = Quick::new("git").current_dir(folder).args(["branch", name, from]).status().unwrap();
     assert!(done.success(), "建不了分支 {name}");
 }
+
+pub(crate) fn tip(folder: &Path, branch: &str) -> String {
+    let asked = ["rev-parse", &format!("refs/heads/{branch}")];
+    let done = Quick::new("git").current_dir(folder).args(asked).output().unwrap();
+    String::from_utf8(done.stdout).unwrap().trim().to_owned()
+}

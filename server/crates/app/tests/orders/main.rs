@@ -7,6 +7,7 @@ mod code;
 mod control;
 mod formal;
 mod many;
+mod merge;
 mod ready;
 
 use std::{

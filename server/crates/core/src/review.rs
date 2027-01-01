@@ -177,6 +177,10 @@ impl Review {
             || matches!(&self.phase,Phase::Posted(r) if r.finding!=Finding::Pass || !self.policy.auto_merge)
     }
 
+    pub fn has_passed(&self) -> bool {
+        matches!(&self.phase, Phase::Posted(Report { finding: Finding::Pass, .. }))
+    }
+
     pub fn can_retry(&self) -> bool {
         matches!(
             &self.phase,

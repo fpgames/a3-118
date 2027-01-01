@@ -338,6 +338,14 @@ pub struct Order {
     #[serde(default)]
     pub answers: Vec<Answer>,
     pub placed_at_ms: u64,
+    #[serde(default)]
+    pub merging: Option<Merging>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merging {
+    pub by: Person,
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +357,7 @@ pub enum Command {
     Pause,
     Resume,
     Cancel,
+    Merge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,6 +370,7 @@ pub enum CommandKind {
     Pause,
     Resume,
     Cancel,
+    Merge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,6 +402,12 @@ pub enum Write {
         order: OrderId,
         pull: Option<u64>,
     },
+    Merge {
+        order: OrderId,
+        pull: u64,
+        commit: Option<String>,
+        by: Person,
+    },
 }
 
 impl Order {
@@ -411,6 +427,7 @@ impl Command {
             Self::Pause => CommandKind::Pause,
             Self::Resume => CommandKind::Resume,
             Self::Cancel => CommandKind::Cancel,
+            Self::Merge => CommandKind::Merge,
         }
     }
 
@@ -420,7 +437,7 @@ impl Command {
             | Self::Back { note, .. }
             | Self::Retry { note }
             | Self::Answer { note, .. } => note,
-            Self::Pause | Self::Resume | Self::Cancel => "",
+            Self::Pause | Self::Resume | Self::Cancel | Self::Merge => "",
         }
     }
 }
@@ -474,8 +491,17 @@ impl Order {
         u32::try_from(done + 1).expect("一张订单做不了几十亿次")
     }
 
+    pub fn is_merging(&self) -> bool {
+        self.stage == Stage::Ready && self.merging.as_ref().is_some_and(|merging| merging.problem.is_none())
+    }
+
+    pub(crate) fn handed_in(&self) -> Option<&str> {
+        let code = self.attempts.iter().rev().find_map(|attempt| attempt.code.as_ref())?;
+        Some(&code.commit)
+    }
+
     pub fn can(&self) -> Vec<CommandKind> {
-        use CommandKind::{Answer, Approve, Back, Cancel, Pause, Resume, Retry};
+        use CommandKind::{Answer, Approve, Back, Cancel, Merge, Pause, Resume, Retry};
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
             Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
@@ -487,8 +513,12 @@ impl Order {
                 vec![Retry, Back, Cancel]
             }
             Stage::Stopped { .. } => vec![Retry, Cancel],
-            Stage::Ready if self.formal().is_some_and(crate::Review::can_retry) => vec![Retry, Back, Cancel],
-            Stage::Ready => vec![Back, Cancel],
+            Stage::Ready if self.is_merging() => vec![],
+            Stage::Ready => match self.formal() {
+                Some(review) if review.can_retry() => vec![Retry, Back, Cancel],
+                Some(review) if !review.has_passed() => vec![Back, Cancel],
+                _ => vec![Merge, Back, Cancel],
+            },
             Stage::Finishing => vec![Cancel],
             Stage::Cancelling | Stage::Merged | Stage::Cancelled => vec![],
         }

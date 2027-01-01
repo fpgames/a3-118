@@ -282,6 +282,7 @@ fn failed(write: Write, problem: &GitHubError) -> Event {
         Write::Answer { .. } => "记答案",
         Write::Ready { .. } => "PR 转正",
         Write::Cancel { .. } => "撤销",
+        Write::Merge { .. } => "合并",
     };
     error!(what, "没有写进 GitHub");
     Event::WriteFailed { write, reason: format!("{what}没成功。{problem}") }

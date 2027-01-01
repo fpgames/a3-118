@@ -469,7 +469,9 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
         />
       )}
       {onFloor && !(kind === "machines" ? machines : workshop) && <p class="empty">正在看…</p>}
-      {kind !== "o" && !onFloor && current && <Board key={current.id} pipeline={current} orders={orders} />}
+      {kind !== "o" && !onFloor && current && (
+        <Board key={current.id} api={api} pipeline={current} orders={orders} put={live.put} />
+      )}
       {placing && (
         <Place
           api={api}

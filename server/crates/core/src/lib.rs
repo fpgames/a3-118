@@ -25,7 +25,7 @@ pub use name::{
 pub use news::{Entry, News, NewsKind};
 pub use order::{
     Answer, App, Asked, Attempt, Check, Checked, Choice, Code, Command, CommandKind, Delivery, Draft, Found,
-    Held, MainSession, Order, OrderId, Placing, Prompt, PromptKind, Pull, PullState, Question, Spec,
+    Held, MainSession, Merging, Order, OrderId, Placing, Prompt, PromptKind, Pull, PullState, Question, Spec,
     SpecError, Stage, Verdict, Write, closes,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};

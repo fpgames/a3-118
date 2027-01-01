@@ -20,7 +20,7 @@
 | 一张订单从头到尾发生过什么 | `GET /v1/orders/{id}/events` |
 | 所有订单的变化，发生一个推一个 | `GET /v1/events` |
 | 下单 | `POST /v1/orders` |
-| 操作一张订单：满意、退回、重试、回答、暂停、继续、撤销 | `POST /v1/orders/{id}/commands` |
+| 操作一张订单：满意、退回、重试、回答、暂停、继续、撤销、合并 | `POST /v1/orders/{id}/commands` |
 | 打开一份产物，会跳到一个临时链接 | `GET /v1/runs/{id}/files/{number}/open` |
 | 用执行编号查机器和会话，只有管理员能看 | `GET /v1/runs/{id}` |
 | 每台机器在不在线、在做什么、怎么设置的 | `GET /v1/machines` |

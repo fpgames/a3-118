@@ -59,6 +59,16 @@ impl Desk {
         git(&desk, &["commit", "-q", "-m", "改一下"]);
     }
 
+    pub(crate) fn sneak(&self, branch: &str) {
+        self.commit("夹带.txt", "没经过工厂\n");
+        git(&self.root.join("desk"), &["push", "-q", "../remote", &format!("HEAD:{branch}")]);
+    }
+
+    pub(crate) fn put_back(&self, branch: &str) {
+        self.undo();
+        git(&self.root.join("desk"), &["push", "-q", "-f", "../remote", &format!("HEAD:{branch}")]);
+    }
+
     fn undo(&self) {
         git(&self.root.join("desk"), &["reset", "-q", "--hard", "HEAD~1"]);
     }

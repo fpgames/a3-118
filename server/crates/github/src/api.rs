@@ -35,6 +35,8 @@ pub enum GitHubError {
     Unauthorized,
     #[error("GitHub 不同意，回了 {status}：{message}")]
     Refused { status: u16, message: String },
+    #[error("{0}")]
+    Unmergeable(String),
     #[error("看不懂 GitHub 回的内容：{0}")]
     Unreadable(&'static str),
     #[error(transparent)]
@@ -49,6 +51,7 @@ impl GitHubError {
             Self::Network(_) | Self::Down(_) | Self::Limited { .. } | Self::Conflict => true,
             Self::Unauthorized
             | Self::Refused { .. }
+            | Self::Unmergeable(_)
             | Self::Unreadable(_)
             | Self::Leaked(_)
             | Self::Template(_) => false,

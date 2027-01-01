@@ -3,6 +3,7 @@ mod config;
 mod depot;
 mod door;
 mod keyring;
+mod merge;
 mod mirror;
 mod page;
 mod public;

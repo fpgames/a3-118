@@ -528,6 +528,24 @@ dialog .options {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.slot {
+  min-width: 0;
+}
+.card-act {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--success);
+  border-top: 0;
+  background: var(--glass-inset);
+  color: var(--success);
+  font: 700 15px/22px var(--text);
+  cursor: pointer;
+}
+.card-act:hover {
+  background: var(--success);
+  color: var(--ink);
+}
 .cells {
   display: flex;
   gap: 4px;
