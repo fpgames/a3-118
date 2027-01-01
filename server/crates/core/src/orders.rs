@@ -566,30 +566,7 @@ impl Orders {
         }
         let note = command.note().trim().to_owned();
         let at = order.standing_at().cloned();
-        if let Command::Back { to, .. } = &command {
-            let session = order.pipeline.step(to).is_some_and(|step| step.kind != StepKind::Human);
-            let behind = at.as_ref().is_some_and(|at| order.pipeline.reaches_back(at, to));
-            if !session || !behind {
-                return Err(Refusal::NoSuchStep(to.clone()));
-            }
-            if note.is_empty() {
-                return Err(Refusal::NoReason);
-            }
-        }
-        if let Command::Answer { number, .. } = &command {
-            let Stage::Working { asked: Some(Asked { number: current, .. }), .. } = &order.stage else {
-                return Err(Refusal::NotNow(id));
-            };
-            if current != number {
-                return Err(Refusal::NotNow(id));
-            }
-            if note.is_empty() {
-                return Err(Refusal::NoAnswer);
-            }
-        }
-        if kind == CommandKind::Say && note.is_empty() {
-            return Err(Refusal::NothingSaid);
-        }
+        order.accepts(&command, &note)?;
         order.commands.push(key);
         let extra = order.commands.len().saturating_sub(COMMANDS_KEPT);
         order.commands.drain(..extra);
@@ -627,10 +604,7 @@ impl Orders {
                 None
             }
             Command::Say { .. } => {
-                let number = order.remarks.last().map_or(1, |last| last.number + 1);
-                let (by, text, at_ms) = (by.clone(), note.clone(), now_ms);
-                let (seen, urgent, noted) = (false, None, false);
-                order.remarks.push(Remark { number, by, text, at_ms, seen, urgent, noted });
+                order.remark(by, &note, now_ms);
                 None
             }
             Command::Pause => {

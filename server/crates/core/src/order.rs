@@ -3,8 +3,8 @@ use std::{collections::BTreeSet, fmt};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, RunId, SPEC_LIMIT,
-    SessionId, Skill, Step, StepId, StepKind,
+    CommandKey, Engine, File, MachineId, Model, NOTE_LIMIT, OrderKey, Person, Pipeline, Refusal, RunId,
+    SPEC_LIMIT, SessionId, Skill, Step, StepId, StepKind,
 };
 
 const TITLE_LIMIT: usize = 200;
@@ -525,11 +525,46 @@ impl Order {
         Some(&code.commit)
     }
 
+    pub fn accepts(&self, command: &Command, note: &str) -> Result<(), Refusal> {
+        match command {
+            Command::Back { to, .. } => {
+                let session = self.pipeline.step(to).is_some_and(|step| step.kind != StepKind::Human);
+                let behind = self.standing_at().is_some_and(|at| self.pipeline.reaches_back(at, to));
+                if !session || !behind {
+                    return Err(Refusal::NoSuchStep(to.clone()));
+                }
+                if note.is_empty() { Err(Refusal::NoReason) } else { Ok(()) }
+            }
+            Command::Answer { number, .. } => {
+                let asked = matches!(&self.stage, Stage::Working { asked: Some(asked), .. } if asked.number == *number);
+                if !asked {
+                    return Err(Refusal::NotNow(self.id));
+                }
+                if note.is_empty() { Err(Refusal::NoAnswer) } else { Ok(()) }
+            }
+            Command::Say { .. } if note.is_empty() => Err(Refusal::NothingSaid),
+            Command::Approve { .. }
+            | Command::Retry { .. }
+            | Command::Say { .. }
+            | Command::Pause
+            | Command::Resume
+            | Command::Cancel
+            | Command::Merge => Ok(()),
+        }
+    }
+
+    pub fn remark(&mut self, by: &Person, text: &str, at_ms: u64) {
+        let number = self.remarks.last().map_or(1, |last| last.number + 1);
+        let (by, text) = (by.clone(), text.to_owned());
+        self.remarks.push(Remark { number, by, text, at_ms, seen: false, urgent: None, noted: false });
+    }
+
     pub fn can(&self) -> Vec<CommandKind> {
         use CommandKind::{Answer, Approve, Back, Cancel, Merge, Pause, Resume, Retry, Say};
         let hold = if self.paused { Resume } else { Pause };
         match &self.stage {
             Stage::Working { asked: Some(_), .. } => vec![Answer, hold, Cancel],
+            Stage::Opening if !self.attempts.is_empty() => vec![hold, Cancel],
             Stage::Opening | Stage::Queued { .. } | Stage::Working { .. } => vec![Say, hold, Cancel],
             Stage::Recording => vec![hold, Cancel],
             Stage::Asking { .. } => vec![Approve, Back, Cancel],

@@ -50,7 +50,7 @@ async fn a_word_said_halfway_reaches_the_session_the_issue_and_the_next_step() {
     let told = || machine.remarks().iter().any(|remark| text(remark, "text") == BLUE);
     timeout(SOON, async {
         while !told() {
-            sleep(Duration::from_millis(5)).await
+            sleep(Duration::from_millis(5)).await;
         }
     })
     .await
@@ -66,7 +66,7 @@ async fn a_word_said_halfway_reaches_the_session_the_issue_and_the_next_step() {
     let wrote = |said: &String| said.starts_with("**friend 又说：**") && said.contains(BLUE);
     let noted = async {
         while !github.comments(number).iter().any(wrote) {
-            sleep(Duration::from_millis(5)).await
+            sleep(Duration::from_millis(5)).await;
         }
     };
     timeout(SOON, noted).await.expect("写进 Issue");

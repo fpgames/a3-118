@@ -631,30 +631,16 @@ impl Factory {
             Event::Asked { run, ask } => self.ask(run, ask, now_ms),
             Event::Attached { run, machine, session } => self.attach(&run, &machine, session),
             Event::Prompted { run, machine, prompt } => {
-                let run = self.mine(&run, &machine)?;
-                let (id, order) = (run.id.clone(), run.order);
-                let told = order.map(|order| self.orders.prompted(order, &id, prompt, now_ms));
-                Ok((told.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+                self.about(&run, &machine, |orders, order, run| orders.prompted(order, run, prompt, now_ms))
             }
             Event::Questioned { run, machine, question } => self.question(&run, &machine, question, now_ms),
             Event::Heard { run, machine, number } => {
-                let run = self.mine(&run, &machine)?;
-                let (id, order) = (run.id.clone(), run.order);
-                let heard = order.map(|order| self.orders.heard(order, &id, number));
-                Ok((heard.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+                self.about(&run, &machine, |orders, order, run| orders.heard(order, run, number))
             }
             Event::Nudged { run, machine, number } => {
-                let run = self.mine(&run, &machine)?;
-                let (id, order) = (run.id.clone(), run.order);
-                let nudged = order.map(|order| self.orders.nudged(order, &id, number));
-                Ok((nudged.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+                self.about(&run, &machine, |orders, order, run| orders.nudged(order, run, number))
             }
-            Event::Saw { run, machine } => {
-                let run = self.mine(&run, &machine)?;
-                let (id, order) = (run.id.clone(), run.order);
-                let saw = order.map(|order| self.orders.saw(order, &id));
-                Ok((saw.unwrap_or(Receipt::AlreadyDone), Vec::new()))
-            }
+            Event::Saw { run, machine } => self.about(&run, &machine, Orders::saw),
             Event::Tidied { run, machine } => self.tidied(&run, &machine),
             Event::Offered { run, machine, offers } => self.offer(&run, &machine, offers),
             Event::Stored { run, machine, numbers } => self.store(&run, &machine, &numbers),
@@ -687,19 +673,7 @@ impl Factory {
             Event::Checked { seen } => Ok(self.orders.checked(seen)),
             Event::Cancelled { order } => self.orders.cancelled(order, now_ms),
             Event::Commanded { order, key, by, command, run } => {
-                let answers = matches!(command, Command::Answer { .. });
-                let now = matches!(command, Command::Say { now: true, .. });
-                let hearing = self.hearing(order).filter(|_| now).map(|run| run.id.clone());
-                let (receipt, mut actions) = self.orders.command(order, key, &by, command, &run, now_ms)?;
-                if let Some(run) = hearing.filter(|_| receipt == Receipt::Applied) {
-                    self.orders.urge(order, &run);
-                    actions.extend(self.runs.get(&run).into_iter().flat_map(|run| self.nudges(run)));
-                }
-                if answers && receipt == Receipt::Applied {
-                    let theirs = self.runs.values().filter(|run| run.order == Some(order));
-                    actions.extend(theirs.flat_map(|run| self.replies(run)));
-                }
-                Ok((receipt, actions))
+                self.command(order, key, &by, command, &run, now_ms)
             }
             Event::WriteFailed { write, reason } => self.orders.write_failed(&write, reason, now_ms),
             Event::Found { orders } => Ok(self.orders.found(orders, now_ms)),
@@ -725,6 +699,41 @@ impl Factory {
             Event::ReviewChanged { policy } => self.change_review(policy, now_ms),
             Event::Chosen { step, model } => self.choose(step, model),
         }
+    }
+
+    fn about(
+        &mut self,
+        run: &RunId,
+        machine: &MachineId,
+        tell: impl FnOnce(&mut Orders, OrderId, &RunId) -> Receipt,
+    ) -> Change {
+        let order = self.mine(run, machine)?.order;
+        let told = order.map(|order| tell(&mut self.orders, order, run));
+        Ok((told.unwrap_or(Receipt::AlreadyDone), Vec::new()))
+    }
+
+    fn command(
+        &mut self,
+        order: OrderId,
+        key: CommandKey,
+        by: &Person,
+        command: Command,
+        run: &RunId,
+        now_ms: u64,
+    ) -> Change {
+        let answers = matches!(command, Command::Answer { .. });
+        let now = matches!(command, Command::Say { now: true, .. });
+        let hearing = self.hearing(order).filter(|_| now).map(|run| run.id.clone());
+        let (receipt, mut actions) = self.orders.command(order, key, by, command, run, now_ms)?;
+        if let Some(run) = hearing.filter(|_| receipt == Receipt::Applied) {
+            self.orders.urge(order, &run);
+            actions.extend(self.runs.get(&run).into_iter().flat_map(|run| self.nudges(run)));
+        }
+        if answers && receipt == Receipt::Applied {
+            let theirs = self.runs.values().filter(|run| run.order == Some(order));
+            actions.extend(theirs.flat_map(|run| self.replies(run)));
+        }
+        Ok((receipt, actions))
     }
 
     fn change_review(&mut self, mut policy: crate::ReviewPolicy, now_ms: u64) -> Change {

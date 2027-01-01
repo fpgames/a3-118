@@ -1196,7 +1196,7 @@ impl Trial {
                     CommandKind::Back => Command::Back { to: first, note },
                     CommandKind::Retry => Command::Retry { note },
                     CommandKind::Answer => Command::Answer { number, note },
-                    CommandKind::Say => Command::Say { note, now: self.count % 2 == 0 },
+                    CommandKind::Say => Command::Say { note, now: self.count.is_multiple_of(2) },
                     CommandKind::Pause => Command::Pause,
                     CommandKind::Resume => Command::Resume,
                     CommandKind::Cancel => Command::Cancel,
