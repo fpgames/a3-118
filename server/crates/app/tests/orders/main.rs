@@ -6,6 +6,7 @@ mod big;
 mod ci;
 mod code;
 mod control;
+mod foreman;
 mod formal;
 mod many;
 mod merge;
@@ -268,7 +269,7 @@ fn lamp(key: &str, pipeline: &str) -> PlaceOrder {
     let text = |text: &str| text.to_owned();
     PlaceOrder {
         key: text(key),
-        pipeline: text(pipeline),
+        pipeline: Some(text(pipeline)),
         title: text("做一盏灯"),
         want: text("一盏台灯"),
         skip: text("不做开关"),
@@ -814,4 +815,17 @@ async fn a_bad_token_leaves_orders_out_with_a_reason() {
     let refused = server.client().place(&lamp(&key(), "one")).await.unwrap_err().to_string();
     assert!(refused.contains("还没读到") && !refused.contains("wrong-token"), "{refused}");
     assert_eq!(server.client().orders().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn cancelling_while_the_pull_request_is_being_opened_leaves_nothing_behind() {
+    let github = workshop().await;
+    let server = Server::start(&github).await;
+    for _ in 0..5 {
+        let number = server.place("one").await;
+        server.command(number, Command::Cancel).await;
+        server.until(number, "撤了", |order| order.state == OrderState::Cancelled).await;
+    }
+    let left: Vec<_> = github.pulls().into_iter().filter(|pull| text(pull, "state") == "open").collect();
+    assert!(!github.pulls().is_empty() && left.is_empty(), "草稿 PR 没关：{left:?}");
 }

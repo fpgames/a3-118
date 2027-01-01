@@ -62,6 +62,8 @@ pub struct Work {
     pub permission: Option<Permission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<u64>,
     pub run: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -486,7 +488,8 @@ pub struct RunView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceOrder {
     pub key: String,
-    pub pipeline: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<String>,
     pub title: String,
     pub want: String,
     pub skip: String,
@@ -496,11 +499,32 @@ pub struct PlaceOrder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
-    Approve { note: String },
-    Back { to: String, note: String },
-    Retry { note: String },
-    Answer { number: u32, note: String },
-    Say { note: String, now: bool },
+    Approve {
+        note: String,
+    },
+    Back {
+        to: String,
+        note: String,
+    },
+    Retry {
+        note: String,
+    },
+    Answer {
+        number: u32,
+        note: String,
+    },
+    Say {
+        note: String,
+        now: bool,
+    },
+    Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pipeline: Option<String>,
+    },
+    Hand {
+        to: u64,
+        now: bool,
+    },
     Pause,
     Resume,
     Cancel,
@@ -515,6 +539,8 @@ pub enum CommandKind {
     Retry,
     Answer,
     Say,
+    Start,
+    Hand,
     Pause,
     Resume,
     Cancel,
@@ -543,6 +569,16 @@ pub enum Wait {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OrderState {
+    Looking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait: Option<Wait>,
+    },
+    Advised,
+    Waiting {
+        on: u64,
+    },
     Opening,
     Queued {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -595,6 +631,8 @@ pub struct PipelineView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Shop {
     pub repo_url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub foreman: bool,
     pub pipelines: Vec<PipelineView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -657,10 +695,44 @@ pub struct ReviewView {
     pub report: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AdviceKind {
+    Go,
+    Belongs,
+    Same,
+    Wait,
+    Clash,
+    Unclear,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AdviceView {
+    pub kind: AdviceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<u64>,
+    pub ours: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LookView {
+    pub picks: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<AdviceView>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OrderView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<LookView>,
     pub number: u64,
     pub key: String,
     pub title: String,
@@ -788,6 +860,15 @@ pub enum NewsView {
     Review {
         status: String,
     },
+    Looked {
+        advice: AdviceKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<u64>,
+        reason: String,
+    },
+    Released {
+        on: u64,
+    },
     Finished,
     Unmerged {
         reason: String,
@@ -808,6 +889,8 @@ pub struct Me {
 pub struct Tuning {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_access: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreman: Option<bool>,
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<usize>,

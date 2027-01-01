@@ -6,7 +6,9 @@ use std::{
     time::Duration,
 };
 
-use a3_core::{Ci, Edit, Event, Observation, Order, OrderId, Person, Proposal, RepoId, StepId, Write};
+use a3_core::{
+    Ci, Edit, Event, Observation, OpenPull, Order, OrderId, Person, Proposal, RepoId, StepId, Write,
+};
 use a3_gateway::Trouble;
 use a3_github::{EditError, GitHubError, Workspace};
 use tokio::{
@@ -34,6 +36,7 @@ type Reply<T> = oneshot::Sender<Result<T, Trouble>>;
 #[derive(Debug)]
 pub(crate) enum Errand {
     Write(Write),
+    Survey(OrderId),
     Inspect { order: Box<Order>, authorized: bool, current: Arc<AtomicBool> },
     Edit { edit: Edit, seen: Option<String>, by: Person, reply: Reply<Proposal> },
     Accept { number: u64, reply: Reply<()> },
@@ -45,6 +48,7 @@ pub(crate) enum Errand {
 pub(crate) enum Heard {
     Event(Box<Event>),
     Observed(OrderId, u64, Box<Observation>),
+    Surveyed(OrderId, Result<Vec<OpenPull>, String>),
     Proposal(Option<Proposal>),
     Settled(Box<dyn FnOnce() + Send>),
 }
@@ -138,6 +142,13 @@ impl Clerk {
                     Observation::Unavailable("版本已变".into())
                 };
                 drop(self.tell(Heard::Observed(order.id, generation, Box::new(observation))).await);
+            }
+            Errand::Survey(order) => {
+                let seen = self.survey().await.map_err(|problem| {
+                    warn!(order = order.0, "看不了没合并的 PR。{problem}");
+                    format!("看不了没合并的 PR。{problem}")
+                });
+                drop(self.tell(Heard::Surveyed(order, seen)).await);
             }
             Errand::Write(write) => {
                 self.watching = true;
@@ -255,6 +266,16 @@ impl Clerk {
         Ok((!orders.is_empty()).then_some(Event::Found { orders }))
     }
 
+    async fn survey(&mut self) -> Result<Vec<OpenPull>, GitHubError> {
+        let mut tries = 0;
+        loop {
+            match self.workspace.survey().await {
+                Ok(pulls) => return Ok(pulls),
+                Err(problem) => self.wait(problem, &mut tries).await?,
+            }
+        }
+    }
+
     async fn write(&mut self, write: Write) -> Event {
         if !self.has_read {
             match self.read().await {
@@ -310,6 +331,7 @@ fn failed(write: Write, problem: &GitHubError) -> Event {
         Write::Attempt { .. } => "记结果",
         Write::Answer { .. } => "记答案",
         Write::Remark { .. } => "记补充的话",
+        Write::Look { .. } => "记工头的结论",
         Write::Ready { .. } => "PR 转正",
         Write::Cancel { .. } => "撤销",
         Write::Merge { .. } => "合并",

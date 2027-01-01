@@ -73,6 +73,7 @@ pub struct Tools {
 struct Shop {
     desk: Desk,
     inspecting: BTreeMap<OrderId, (u64, Arc<AtomicBool>)>,
+    surveying: Option<OrderId>,
     url: String,
     proposal: Option<a3_core::Proposal>,
 }
@@ -194,7 +195,8 @@ impl Engine {
         let url = workspace.url();
         let (pace, now_ms) = (self.world.pace, self.world.now_ms.clone());
         let desk = Desk::open(repo.clone(), workspace, pace, now_ms, self.telling.clone());
-        self.shops.insert(repo, Shop { desk, url, proposal: None, inspecting: BTreeMap::new() });
+        self.shops
+            .insert(repo, Shop { desk, url, proposal: None, inspecting: BTreeMap::new(), surveying: None });
         self.keep().await;
         self.act(moves).await;
         Ok(())
@@ -242,6 +244,12 @@ impl Engine {
                             && current.load(Ordering::Acquire) {
                             self.hear(&repo, Event::Observed{order,generation,observation}).await;
                         }
+                    }
+                    Heard::Surveyed(order, pulls) => {
+                        if let Some(shop) = self.shops.get_mut(&repo) {
+                            shop.surveying = None;
+                        }
+                        self.hear(&repo, Event::Surveyed { order, pulls }).await;
                     }
                     Heard::Event(event) => self.hear(&repo, *event).await,
                     Heard::Proposal(proposal) => {
@@ -561,11 +569,12 @@ impl Engine {
             let seen = async {
                 let mut workspace = workspace?;
                 let repo_url = workspace.url();
+                let foreman = false;
                 let config = match workspace.configure().await? {
                     Some(Event::Configured { config, .. }) => Some(config),
                     _ => None,
                 };
-                Ok(Shopfront { repo_url, config })
+                Ok(Shopfront { repo_url, config, foreman })
             };
             let seen: Result<_, GitHubError> = seen.await;
             answer(reply, seen.map_err(|problem| Trouble::GitHub(problem.to_string())));
@@ -623,7 +632,7 @@ impl Engine {
 
     fn front(&self, repo: &RepoId, factory: &Factory) -> Shopfront {
         let repo_url = self.shops.get(repo).map(|shop| shop.url.clone()).unwrap_or_default();
-        Shopfront { repo_url, config: factory.config().cloned() }
+        Shopfront { repo_url, config: factory.config().cloned(), foreman: factory.foreman().is_some() }
     }
 
     fn summary(&self, repo: &RepoId) -> Option<Summary> {
@@ -699,6 +708,16 @@ impl Engine {
                 title: order.spec.title().to_owned(),
                 step: "正式 PR 独立评审".into(),
                 since_ms: *since_ms,
+                prompted: false,
+            });
+        }
+        if let Some(since_ms) = order.gazed_since() {
+            return Some(Doing {
+                repo,
+                order: order.id,
+                title: order.spec.title().to_owned(),
+                step: "工头在看".into(),
+                since_ms,
                 prompted: false,
             });
         }
@@ -836,10 +855,10 @@ impl Engine {
     async fn place(
         &mut self,
         repo: RepoId,
-        (key, spec, by, pipeline): (OrderKey, Spec, Person, PipelineId),
+        (key, spec, by, pipeline): (OrderKey, Spec, Person, Option<PipelineId>),
         reply: Placing,
     ) {
-        let placed = if self.storage.is_none() && self.needs_storage(&repo, &pipeline) {
+        let placed = if self.storage.is_none() && self.needs_storage(&repo, pipeline.as_ref()) {
             Err(Trouble::NoStorage)
         } else {
             let placed = Event::Placed { key: key.clone(), spec, by, pipeline };
@@ -854,11 +873,12 @@ impl Engine {
         self.settle();
     }
 
-    fn needs_storage(&self, repo: &RepoId, pipeline: &PipelineId) -> bool {
+    fn needs_storage(&self, repo: &RepoId, pipeline: Option<&PipelineId>) -> bool {
         let config = self.works.at(repo).ok().and_then(Factory::config);
         let config = config.and_then(|config| config.as_ref().ok());
-        let steps = config.and_then(|config| config.find(pipeline)).map(|pipeline| pipeline.steps.as_slice());
-        steps.unwrap_or_default().iter().any(|step| match &step.kind {
+        let pipelines = config.into_iter().flat_map(|config| &config.pipelines);
+        let chosen = pipelines.filter(|known| pipeline.is_none_or(|pipeline| known.id == *pipeline));
+        chosen.flat_map(|pipeline| &pipeline.steps).any(|step| match &step.kind {
             a3_core::StepKind::Session { output, .. } => output.iter().any(|kind| *kind != FileKind::Code),
             a3_core::StepKind::Human => false,
         })
@@ -913,7 +933,7 @@ impl Engine {
         let ordered = self.is_ordered(&run);
         let outcome = match outcome {
             Outcome::Answered { session, answer }
-                if self.works.run(&run).is_some_and(|r| r.kind == a3_core::RunKind::Review) =>
+                if self.works.run(&run).is_some_and(|r| r.kind.reports()) =>
             {
                 if self.screen([answer.as_str()]).is_err() {
                     Outcome::Failed { session: Some(session), reason: HIDDEN.into() }
@@ -1172,6 +1192,13 @@ impl Engine {
                 }
             }
         }
+        for (repo, shop) in &mut self.shops {
+            let next = self.works.at(repo).ok().and_then(Factory::survey);
+            if let Some(order) = next.filter(|_| shop.surveying.is_none()) {
+                shop.surveying = Some(order);
+                shop.desk.send(Errand::Survey(order));
+            }
+        }
         self.feed.tell(entries);
         if rearranged {
             self.feed.changed();
@@ -1295,8 +1322,11 @@ fn waits(order: &Order) -> Option<(OrderId, String, String)> {
     let what = match &order.stage {
         Stage::Asking { step } => order.pipeline.step(step).map(|step| step.name.clone())?,
         Stage::Stopped { .. } => "停下来了".to_owned(),
+        Stage::Advised => "工头拦下来了".to_owned(),
         Stage::Working { asked: Some(_), .. } => "会话想问你".to_owned(),
-        Stage::Opening
+        Stage::Looking
+        | Stage::Waiting { .. }
+        | Stage::Opening
         | Stage::Queued { .. }
         | Stage::Working { .. }
         | Stage::Recording

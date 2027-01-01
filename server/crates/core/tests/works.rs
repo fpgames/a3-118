@@ -55,7 +55,7 @@ fn placed(number: usize, pipeline: &str) -> Event {
     let text = |text: &str| text.to_owned();
     let draft = Draft { title: text("灯"), want: text("亮"), skip: text("无"), done: text("会亮") };
     let (by, pipeline) = (Person::parse("someone").unwrap(), PipelineId::parse(pipeline).unwrap());
-    Event::Placed { key: key(number), spec: Spec::parse(draft).unwrap(), by, pipeline }
+    Event::Placed { key: key(number), spec: Spec::parse(draft).unwrap(), by, pipeline: Some(pipeline) }
 }
 
 struct Yard {

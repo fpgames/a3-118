@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use a3_core::{
-    Answer, Attempt, Config as Pipelines, Event, Found, OrderId, OrderKey, Person, Pipeline, PipelineId,
-    Placing, Pull, PullState, Remark, RunId, Spec, Verdict, Write,
+    Answer, Attempt, Config as Pipelines, Event, Found, Glimpse, Jot, OpenPull, OrderId, OrderKey, Person,
+    Pipeline, PipelineId, Placing, Pull, PullState, Remark, RunId, Spec, Verdict, Write,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures_util::future::try_join_all;
@@ -17,7 +17,7 @@ use crate::{
     depot::branch,
     page,
     public::{Public, Screen},
-    record::{AnswerRecord, AttemptRecord, OrderRead, OrderRecord, Record, RemarkRecord},
+    record::{AnswerRecord, AttemptRecord, LookRecord, OrderRead, OrderRecord, Record, RemarkRecord},
     seal::Seal,
     template,
 };
@@ -37,6 +37,10 @@ const READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pull
                      {pullRequest{isDraft}}}";
 const DRAFT: &str = "mutation($id:ID!){convertPullRequestToDraft(input:{pullRequestId:$id})\
                      {pullRequest{isDraft}}}";
+
+const SURVEY: &str = "query FactorySurvey($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
+                      pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){nodes{\
+                      number title body files(first:60){nodes{path}}}}}}";
 
 #[derive(Clone)]
 pub(crate) struct Home {
@@ -58,6 +62,7 @@ struct Known {
     attempts: Vec<Attempt>,
     answers: Vec<Answer>,
     remarks: Vec<Remark>,
+    look: Option<Glimpse>,
     has_read_attempts: bool,
 }
 
@@ -128,6 +133,24 @@ struct Reference {
 #[derive(Deserialize)]
 pub(crate) struct Commit {
     pub tree: Target,
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    number: u64,
+    title: String,
+    body: String,
+    files: Option<Files>,
+}
+
+#[derive(Deserialize)]
+struct Files {
+    nodes: Vec<Touched>,
+}
+
+#[derive(Deserialize)]
+struct Touched {
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -268,7 +291,22 @@ impl Workspace {
         open.map(|(id, pull)| (id, pull.number)).collect()
     }
 
+    async fn confirm_pull(&mut self, id: OrderId) -> Result<(), GitHubError> {
+        let doubtful = self.known.get(&id).filter(|known| known.closed).and_then(|known| known.pull);
+        let open = |pull: &Pull| matches!(pull.state, PullState::Draft | PullState::Ready);
+        let Some(Pull { number, .. }) = doubtful.filter(open) else { return Ok(()) };
+        let path = format!("{}/pulls/{number}", self.home().await?.path);
+        if let Some(now) = self.api.get::<PullEntry>(&path).await?
+            && let Some(known) = self.known.get_mut(&id)
+        {
+            let state = pull_state(&now.state, now.merged_at.is_some(), now.draft);
+            known.pull = Some(Pull { number, state });
+        }
+        Ok(())
+    }
+
     async fn found(&mut self, id: OrderId) -> Result<Option<Found>, GitHubError> {
+        self.confirm_pull(id).await?;
         let Some(known) = self.known.get(&id) else { return Ok(None) };
         let (pipeline, commit) = (known.pipeline.clone(), known.commit.clone());
         let pipeline = match (pipeline, commit) {
@@ -290,6 +328,7 @@ impl Workspace {
             attempts: known.attempts.clone(),
             answers: known.answers.clone(),
             remarks: known.remarks.clone(),
+            look: known.look.clone(),
             at_ms: page::read_moment(&known.opened_at).unwrap_or_default(),
         }))
     }
@@ -332,6 +371,10 @@ impl Workspace {
                 self.jot(*order, remark).await?;
                 Event::Remarked { order: *order, number: remark.number }
             }
+            Write::Look { order, jot } => {
+                self.glance(*order, jot).await?;
+                Event::Jotted { order: *order, number: jot.number }
+            }
             Write::Ready { order, pull } => {
                 self.turn(*order, *pull, PullState::Draft, READY, PullState::Ready).await?;
                 Event::Readied { order: *order }
@@ -349,7 +392,8 @@ impl Workspace {
 
     async fn cancel(&mut self, id: OrderId, pull: Option<u64>) -> Result<(), GitHubError> {
         let home = self.home().await?;
-        if let Some(pull) = pull {
+        let opened = self.known.get(&id).and_then(|known| known.pull).map(|pull| pull.number);
+        if let Some(pull) = pull.or(opened) {
             let path = format!("{}/pulls/{pull}", home.path);
             self.api.send::<Value>(Method::PATCH, &path, &json!({ "state": "closed" })).await?;
         }
@@ -428,7 +472,7 @@ impl Workspace {
             known.closed = closed;
             return Some(id);
         }
-        let OrderRead { key, spec, by, pipeline, commit } =
+        let OrderRead { key, spec, by, pipeline, commit, look } =
             self.seal.open(repo, entry.body.as_deref()?).into_iter().find_map(|record| {
                 if let Record::Order(order) = record { order.read().ok() } else { None }
             })?;
@@ -448,6 +492,7 @@ impl Workspace {
             attempts: Vec::new(),
             answers: Vec::new(),
             remarks: Vec::new(),
+            look,
             has_read_attempts: false,
         };
         self.known.insert(id, known);
@@ -495,6 +540,7 @@ impl Workspace {
             let found = attempts(&self.seal, home.id, id, &body);
             let answered = answers(&self.seal, home.id, id, &body);
             let remarked = remarks(&self.seal, home.id, id, &body);
+            let looked = looks(&self.seal, home.id, id, &body);
             let Some(known) = self.known.get_mut(&id).filter(|known| !known.has_read_attempts) else {
                 continue;
             };
@@ -512,6 +558,9 @@ impl Workspace {
                 if known.remarks.iter().all(|earlier| earlier.number != remark.number) {
                     known.remarks.push(remark);
                 }
+            }
+            for look in looked {
+                known.recall(look);
             }
         }
         for known in self.known.values_mut() {
@@ -554,6 +603,7 @@ impl Workspace {
             attempts: Vec::new(),
             answers: Vec::new(),
             remarks: Vec::new(),
+            look: placing.look.map(|picks| Glimpse { picks, ..Glimpse::default() }),
             has_read_attempts: true,
         };
         self.known.insert(id, known);
@@ -740,6 +790,35 @@ impl Workspace {
         Ok(())
     }
 
+    async fn glance(&mut self, id: OrderId, jot: &Jot) -> Result<(), GitHubError> {
+        let home = self.home().await?;
+        let path = format!("{}/issues/{}/comments", home.path, id.0);
+        let comments: Vec<Comment> = self.api.list(&format!("{path}?per_page=100")).await?;
+        let bodies = comments.iter().filter_map(|comment| comment.body.as_deref());
+        let mut written = bodies.flat_map(|body| looks(&self.seal, home.id, id, body));
+        if written.any(|earlier| earlier.number >= jot.number) {
+            return Ok(());
+        }
+        let record = LookRecord::new(id, jot);
+        let seal = self.seal.close(home.id, &Record::Look(record.clone()));
+        let body = self.screen.pass(jot.text.clone())?.sealed(&seal);
+        self.say::<Value>(None, &path, &json!({ "body": body.as_str() })).await?;
+        if let Some(known) = self.known.get_mut(&id) {
+            known.recall(record);
+        }
+        Ok(())
+    }
+
+    pub async fn survey(&mut self) -> Result<Vec<OpenPull>, GitHubError> {
+        let home = self.home().await?;
+        let name = home.path.rsplit('/').next().ok_or(GitHubError::Conflict)?;
+        let mut reply = self.api.mutate(SURVEY, json!({ "owner": home.owner, "name": name })).await?;
+        let pulls = reply.pointer_mut("/data/repository/pullRequests/nodes").map(Value::take);
+        let pulls: Vec<Seen> = serde_json::from_value(pulls.unwrap_or_default())
+            .map_err(|_| GitHubError::Unreadable("没合并的 PR 看不懂"))?;
+        Ok(pulls.into_iter().map(Seen::read).collect())
+    }
+
     async fn log(&mut self, OrderId(order): OrderId, attempt: &Attempt) -> Result<(), GitHubError> {
         let home = self.home().await?;
         if self.tip(&home, LOG_BRANCH).await?.is_none() {
@@ -833,6 +912,32 @@ fn answers(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Answ
         }
     });
     ours.filter_map(|answer| answer.read().ok()).collect()
+}
+
+impl Known {
+    fn recall(&mut self, LookRecord { number, go, after, pipeline, commit, .. }: LookRecord) {
+        let look = self.look.get_or_insert_default();
+        if number > look.jots {
+            (look.jots, look.go, look.after) = (number, go, after.map(OrderId));
+            (self.pipeline, self.commit) = (Some(pipeline), commit);
+        }
+    }
+}
+
+impl Seen {
+    fn read(self) -> OpenPull {
+        let Self { number, title, body, files } = self;
+        let files = files.into_iter().flat_map(|files| files.nodes).map(|file| file.path).collect();
+        OpenPull { number, title, body, files }
+    }
+}
+
+fn looks(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<LookRecord> {
+    let records = seal.open(repo, body).into_iter();
+    let ours = records.filter_map(|record| {
+        if let Record::Look(look) = record { Some(look).filter(|look| look.order == id) } else { None }
+    });
+    ours.collect()
 }
 
 fn remarks(seal: &Seal, repo: u64, OrderId(id): OrderId, body: &str) -> Vec<Remark> {

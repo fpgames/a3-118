@@ -998,6 +998,22 @@ test("旧的 Server 没有单独给任务单，就照原来的整份交给主会
   expect(JSON.stringify([...cindy.sent.values()])).toContain("画一盏灯");
 });
 
+test("工头看一张单，新开主线会话，名字里写着是哪张，只照材料里的格式答", async () => {
+  link.repos = [REPO];
+  await steps(1);
+  await breathe();
+  await steps(1);
+  const look = { review: true, look: 12, permission: "auto", branch: "HEAD", repo: REPO.id } as const;
+  link.coming.push({ run: "r1", text: "看一遍", ...look });
+  await steps(1);
+  expect(cindy.titles.get("s-1")).toBe("工头看 #12");
+  expect(cindy.places.get("s-1")).toMatchObject({ branch: "HEAD", review: true, permission: "auto" });
+  expect(cindy.sent.get("host-r1")?.text).toBe("看一遍");
+  cindy.finish("r1", "结论：开工");
+  await steps(2);
+  expect(link.results).toEqual([["r1", { kind: "answered", session: "s-1", answer: "结论：开工" }]]);
+});
+
 test("独立评审新开主线会话，重连只能取自己的材料，直接答复报告", async () => {
   link.repos = [REPO];
   await steps(1);

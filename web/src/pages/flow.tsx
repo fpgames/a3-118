@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { OrderView } from "../generated/protocol.ts";
-import { cells, clock, lastOf, mood, status, verdict, type Cell } from "../model/order.ts";
+import { cells, clock, isUnstarted, lastOf, mood, status, verdict, type Cell } from "../model/order.ts";
 import { usePhone } from "../parts/hooks.ts";
 
 const SIGNS: Readonly<Partial<Record<Cell, string>>> = { done: "✓", bad: "!" };
@@ -82,7 +82,7 @@ function say(order: OrderView, id: string, human: boolean, team: boolean, nowMs:
     const number = order.attempts.filter((attempt) => attempt.step === id).length + 1;
     return `第 ${number} 次 · 在做 ${clock(nowMs - order.state.since_ms)}`;
   }
-  if (order.step === id && mood(order) === "asking") return status(order, nowMs);
+  if (order.step === id && mood(order) === "asking" && !isUnstarted(order)) return status(order, nowMs);
   if (!last) return human ? "停下来等你" : who;
   return human
     ? last.note === ""

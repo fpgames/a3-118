@@ -1,6 +1,7 @@
 mod ci;
 mod factory;
 mod file;
+mod look;
 mod machine;
 mod name;
 mod news;
@@ -17,6 +18,7 @@ pub use factory::{
     StepKey, Work,
 };
 pub use file::{File, FileKind, FileName, Md5, Offer};
+pub use look::{Advice, AdviceKind, Glance, Glimpse, Jot, Look, OpenPull};
 pub use machine::{
     Engine, Fast, Fit, FitState, Machine, Model, Permission, Profile, Project, Sessions, Tuning, Wait,
     plugin_version,

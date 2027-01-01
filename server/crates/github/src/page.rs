@@ -43,6 +43,9 @@ fn closes(order: OrderId) -> String {
 }
 
 pub(crate) fn placed(placing: &Placing) -> String {
+    if placing.look == Some(true) {
+        return format!("由 {} 下单，流水线由工头来定。", placing.by);
+    }
     format!("由 {} 下单，走「{}」这条流水线。", placing.by, placing.pipeline.name)
 }
 

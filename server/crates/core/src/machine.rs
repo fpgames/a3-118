@@ -41,6 +41,8 @@ pub struct Model {
 pub struct Tuning {
     #[serde(default)]
     pub full_access: bool,
+    #[serde(default)]
+    pub foreman: bool,
     pub enabled: bool,
     pub slots: Option<usize>,
     pub pipelines: Option<BTreeSet<PipelineId>>,
@@ -122,7 +124,7 @@ impl Model {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { full_access: false, enabled: true, slots: None, pipelines: None, model: None }
+        Self { full_access: false, foreman: false, enabled: true, slots: None, pipelines: None, model: None }
     }
 }
 

@@ -193,6 +193,7 @@ pub struct Offers {
 pub struct Shopfront {
     pub repo_url: String,
     pub config: Option<Result<Config, String>>,
+    pub foreman: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -334,7 +335,7 @@ pub enum Local {
         key: OrderKey,
         spec: Spec,
         by: Person,
-        pipeline: PipelineId,
+        pipeline: Option<PipelineId>,
         reply: oneshot::Sender<Result<Shown, Trouble>>,
     },
     Orders {

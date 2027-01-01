@@ -56,6 +56,7 @@ export type Author = z.infer<typeof Author>;
 export const Work = z.object({
   permission: Permission.nullable().optional(),
   review: z.boolean().nullable().optional(),
+  look: z.int().nonnegative().nullable().optional(),
   run: z.string(),
   session: z.string().nullable().optional(),
   text: z.string(),
@@ -165,6 +166,7 @@ export type ProjectState = z.infer<typeof ProjectState>;
 
 export const Tuning = z.object({
   full_access: z.boolean().nullable().optional(),
+  foreman: z.boolean().nullable().optional(),
   enabled: z.boolean(),
   slots: z.int().nonnegative().nullable().optional(),
   pipelines: z.array(z.string()).nullable().optional(),
@@ -352,7 +354,7 @@ export type Inputs = z.infer<typeof Inputs>;
 
 export const PlaceOrder = z.object({
   key: z.string(),
-  pipeline: z.string(),
+  pipeline: z.string().nullable().optional(),
   title: z.string(),
   want: z.string(),
   skip: z.string(),
@@ -366,6 +368,8 @@ export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("retry"), note: z.string() }),
   z.object({ kind: z.literal("answer"), number: z.int().nonnegative(), note: z.string() }),
   z.object({ kind: z.literal("say"), note: z.string(), now: z.boolean() }),
+  z.object({ kind: z.literal("start"), pipeline: z.string().nullable().optional() }),
+  z.object({ kind: z.literal("hand"), to: z.int().nonnegative(), now: z.boolean() }),
   z.object({ kind: z.literal("pause") }),
   z.object({ kind: z.literal("resume") }),
   z.object({ kind: z.literal("cancel") }),
@@ -387,6 +391,25 @@ export const ReviewView = z.object({
   report: z.string().nullable().optional(),
 });
 export type ReviewView = z.infer<typeof ReviewView>;
+
+export const AdviceKind = z.enum(["go", "belongs", "same", "wait", "clash", "unclear", "failed"]);
+export type AdviceKind = z.infer<typeof AdviceKind>;
+
+export const AdviceView = z.object({
+  kind: AdviceKind,
+  about: z.int().nonnegative().nullable().optional(),
+  ours: z.boolean(),
+  pipeline: z.string().nullable().optional(),
+  reason: z.string(),
+});
+export type AdviceView = z.infer<typeof AdviceView>;
+
+export const LookView = z.object({
+  picks: z.boolean(),
+  after: z.int().nonnegative().nullable().optional(),
+  advice: AdviceView.nullable().optional(),
+});
+export type LookView = z.infer<typeof LookView>;
 
 export const StepView = z.object({
   id: z.string(),
@@ -429,6 +452,13 @@ export const Asked = z.object({
 export type Asked = z.infer<typeof Asked>;
 
 export const OrderState = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("looking"),
+    since_ms: z.int().nonnegative().nullable().optional(),
+    wait: Wait.nullable().optional(),
+  }),
+  z.object({ kind: z.literal("advised") }),
+  z.object({ kind: z.literal("waiting"), on: z.int().nonnegative() }),
   z.object({ kind: z.literal("opening") }),
   z.object({ kind: z.literal("queued"), wait: Wait.nullable().optional() }),
   z.object({
@@ -456,6 +486,8 @@ export const CommandKind = z.enum([
   "retry",
   "answer",
   "say",
+  "start",
+  "hand",
   "pause",
   "resume",
   "cancel",
@@ -516,6 +548,7 @@ export type CiView = z.infer<typeof CiView>;
 
 export const OrderView = z.object({
   review: ReviewView.nullable().optional(),
+  look: LookView.nullable().optional(),
   number: z.int().nonnegative(),
   key: z.string(),
   title: z.string(),
@@ -541,6 +574,7 @@ export type OrderView = z.infer<typeof OrderView>;
 
 export const Shop = z.object({
   repo_url: z.string(),
+  foreman: z.boolean().optional(),
   pipelines: z.array(PipelineView),
   problem: z.string().nullable().optional(),
 });
@@ -579,6 +613,13 @@ export const NewsView = z.discriminatedUnion("kind", [
     note: z.string(),
   }),
   z.object({ kind: z.literal("review"), status: z.string() }),
+  z.object({
+    kind: z.literal("looked"),
+    advice: AdviceKind,
+    about: z.int().nonnegative().nullable().optional(),
+    reason: z.string(),
+  }),
+  z.object({ kind: z.literal("released"), on: z.int().nonnegative() }),
   z.object({ kind: z.literal("finished") }),
   z.object({ kind: z.literal("unmerged"), reason: z.string() }),
   z.object({ kind: z.literal("merged") }),

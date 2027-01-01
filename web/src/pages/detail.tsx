@@ -1,10 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Api } from "../api/api.ts";
-import type { AttemptView, EventView, FileView, OrderView } from "../generated/protocol.ts";
+import type { AttemptView, EventView, FileView, OrderView, PipelineView } from "../generated/protocol.ts";
 import {
   amount,
   doorway,
   fileUrl,
+  isUnstarted,
   moment,
   mood,
   returns,
@@ -21,6 +22,7 @@ import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
 import { Checks } from "./checks.tsx";
 import { Flow } from "./flow.tsx";
+import { Foreman } from "./foreman.tsx";
 import { Reply } from "./reply.tsx";
 import { Said } from "./said.tsx";
 
@@ -31,11 +33,13 @@ interface DetailProps {
   readonly api: Api;
   readonly order: OrderView;
   readonly repo: string;
+  readonly pipelines: readonly PipelineView[];
+  readonly other: (number: number) => OrderView | undefined;
   readonly heard: number;
   readonly put: (order: OrderView) => void;
 }
 
-export function Detail({ api, order, repo, heard, put }: DetailProps) {
+export function Detail({ api, order, repo, pipelines, other, heard, put }: DetailProps) {
   const here = useHere();
   const nowMs = useNow(1_000);
   const [question, setQuestion] = useState<Question>();
@@ -87,6 +91,19 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
       </div>
       {order.ci && <Checks ci={order.ci} page={`${repo}/pull/${order.pull ?? ""}/checks`} />}
       <Banner order={order} ask={ask} />
+      {isUnstarted(order) && (
+        <Foreman
+          order={order}
+          repo={repo}
+          nowMs={nowMs}
+          pipeline={
+            order.look?.picks === true
+              ? undefined
+              : pipelines.find(({ id }) => id === order.look?.advice?.pipeline)?.name
+          }
+          ask={ask}
+        />
+      )}
       {state.kind === "working" && state.asked && (
         <Reply key={state.asked.number} api={api} order={order} asked={state.asked} put={put} />
       )}
@@ -101,6 +118,8 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
           api={api}
           order={order}
           question={question}
+          pipelines={pipelines}
+          target={other(order.look?.advice?.about ?? 0)}
           put={put}
           close={() => {
             setQuestion(undefined);
@@ -151,6 +170,10 @@ function Banner({ order, ask }: BannerProps) {
   const phone = usePhone();
   const door = state.kind === "working" && state.prompt ? doorway(state.prompt, phone) : undefined;
   switch (state.kind) {
+    case "looking":
+    case "advised":
+    case "waiting":
+      return null;
     case "stopped":
       return (
         <section class="banner bad">
@@ -461,6 +484,7 @@ function Side({ api, order, heard, nowMs }: SideProps) {
               ["不做什么", order.skip],
               ["怎么算做好", order.done],
               ["谁下的单", order.by],
+              ...(typeof order.look?.after === "number" ? [["接着哪张做", `#${order.look.after}`]] : []),
             ].map(([name, text]) => (
               <div class="word" key={name}>
                 <h3>{name}</h3>

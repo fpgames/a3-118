@@ -1,4 +1,6 @@
 import type {
+  AdviceKind,
+  AdviceView,
   AttemptView,
   CiState,
   Code,
@@ -48,9 +50,13 @@ const FORMAL = "pr/review";
 
 export function mood({ state, review, merging }: OrderView): Mood {
   switch (state.kind) {
+    case "looking":
+    case "waiting":
     case "opening":
     case "queued":
       return "waiting";
+    case "advised":
+      return "asking";
     case "working":
       return state.prompt || state.asked ? "asking" : "working";
     case "recording":
@@ -70,6 +76,25 @@ export function mood({ state, review, merging }: OrderView): Mood {
       return "gone";
   }
 }
+
+const UNSTARTED: readonly OrderView["state"]["kind"][] = ["looking", "advised", "waiting"];
+export const isUnstarted = ({ state }: OrderView): boolean => UNSTARTED.includes(state.kind);
+
+export const isRouteOpen = (order: OrderView): boolean =>
+  order.look?.picks === true && !order.look.advice?.pipeline && isUnstarted(order);
+
+const ADVICE: Readonly<Record<AdviceKind, string>> = {
+  go: "可以开工",
+  belongs: "像是 # 的意见",
+  same: "和 # 重复",
+  wait: "要等 #",
+  clash: "和 # 冲突",
+  unclear: "还没说清楚",
+  failed: "工头没看成",
+};
+
+export const advised = ({ kind, about }: Pick<AdviceView, "kind" | "about">): string =>
+  ADVICE[kind].replace("#", `#${about ?? ""}`);
 
 export const needsYou = (order: OrderView): boolean => ["asking", "stopped"].includes(mood(order));
 
@@ -99,9 +124,10 @@ export function ago(atMs: number, nowMs: number): string {
 
 export function progress(order: OrderView): string | undefined {
   const { steps } = order.pipeline;
+  if (isRouteOpen(order)) return "流水线等工头来定";
   if (steps.length < 2) return undefined;
   if (order.state.kind === "ready" || order.state.kind === "merged") return `${steps.length} 步都做完了`;
-  const at = steps.findIndex((step) => step.id === order.step);
+  const at = isUnstarted(order) ? -1 : steps.findIndex((step) => step.id === order.step);
   return at < 0 ? `共 ${steps.length} 步` : `第 ${at + 1} 步，共 ${steps.length} 步`;
 }
 
@@ -132,6 +158,13 @@ export function status(order: OrderView, nowMs: number): string {
   if (paused && state.kind === "queued") return "暂停了";
   const held = paused ? "，做完就停" : "";
   switch (state.kind) {
+    case "looking":
+      if (typeof state.since_ms === "number") return `工头在看 ${clock(nowMs - state.since_ms)}`;
+      return state.wait === "away" ? "等工头上线" : "等工头来看";
+    case "advised":
+      return order.look?.advice ? advised(order.look.advice) : "等你定";
+    case "waiting":
+      return `等 #${state.on} 合并`;
     case "opening":
       return "正在开工";
     case "queued":
@@ -183,6 +216,7 @@ export function cells(order: OrderView): readonly Cell[] {
   const feeling = mood(order);
   if (order.state.kind === "ready" || order.state.kind === "merged") return steps.map(() => "done");
   const at = steps.findIndex((step) => step.id === order.step);
+  if (isUnstarted(order)) return steps.map(() => "rest");
   return steps.map((_, index) => {
     if (index < at) return "done";
     if (index > at || feeling === "gone") return "rest";
@@ -198,7 +232,7 @@ export function lanes(pipeline: PipelineView, orders: readonly OrderView[]): rea
     const feeling = mood(order);
     if (order.state.kind === "ready" && order.review) return FORMAL;
     if (feeling === "gone" || ["ready", "finishing"].includes(order.state.kind)) return DONE;
-    if (feeling === "waiting" && order.attempts.length === 0) return QUEUE;
+    if (isUnstarted(order) || (feeling === "waiting" && order.attempts.length === 0)) return QUEUE;
     return order.step !== undefined && order.step !== null && known.has(order.step) ? order.step : QUEUE;
   };
   const placed = Map.groupBy(ours, place);
@@ -286,6 +320,7 @@ export function light({ ci }: OrderView): Light | undefined {
 export function gist(order: OrderView): string | undefined {
   if (order.merging?.problem) return order.merging.problem;
   if (order.state.kind === "stopped") return order.state.reason;
+  if (isUnstarted(order)) return order.look?.advice?.reason;
   if (order.state.kind === "working" && order.state.asked) return order.state.asked.question;
   return order.attempts.findLast((attempt) => attempt.note !== "")?.note;
 }
@@ -327,6 +362,8 @@ const DEEDS: Readonly<Record<CommandKind, string>> = {
   cancel: "撤销了它",
   merge: "点了合并",
   say: "又说",
+  start: "让它直接开工",
+  hand: "转给了",
 };
 
 export function tell({ news }: EventView, { pipeline }: OrderView): string {
@@ -361,11 +398,16 @@ export function tell({ news }: EventView, { pipeline }: OrderView): string {
     case "stopped":
       return `停下来了。${news.reason}`;
     case "commanded": {
+      if (news.command === "hand") return `${news.by} 转给了 ${news.note}`;
       const to = news.command === "back" && typeof news.step === "string" ? step(news.step) : "";
       return `${news.by} ${DEEDS[news.command]}${to}${said(news.note)}`;
     }
     case "review":
       return news.status;
+    case "looked":
+      return `工头：${advised({ kind: news.advice, about: news.about ?? null })}。${news.reason}`;
+    case "released":
+      return `#${news.on} 合并了，开工`;
     case "finished":
       return "全部做完，PR 转正了";
     case "unmerged":

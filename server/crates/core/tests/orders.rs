@@ -70,7 +70,7 @@ fn spec(title: &str) -> Spec {
 
 fn placed(number: usize, title: &str, pipeline: &str) -> Event {
     let pipeline = PipelineId::parse(pipeline).unwrap();
-    Event::Placed { key: key(number), spec: spec(title), by: someone(), pipeline }
+    Event::Placed { key: key(number), spec: spec(title), by: someone(), pipeline: Some(pipeline) }
 }
 
 fn says(verdict: Verdict, by: &str, note: &str) -> Outcome {
@@ -212,7 +212,10 @@ impl Shop {
             Stage::Queued { step, .. } => format!("等着做 {step}"),
             Stage::Asking { step } => format!("等人 {step}"),
             Stage::Stopped { reason, .. } => format!("停下 {reason}"),
-            Stage::Opening
+            Stage::Looking
+            | Stage::Advised
+            | Stage::Waiting { .. }
+            | Stage::Opening
             | Stage::Recording
             | Stage::Finishing
             | Stage::Ready
@@ -700,6 +703,7 @@ fn found(closed: bool, pull: Option<PullState>, attempts: Vec<a3_core::Attempt>)
         attempts,
         answers: vec![],
         remarks: vec![],
+        look: None,
         at_ms: 1,
     }
 }
@@ -734,6 +738,7 @@ fn what_is_on_github_decides_where_to_go_on() {
                 | Write::Cancel { .. }
                 | Write::Answer { .. }
                 | Write::Remark { .. }
+                | Write::Look { .. }
                 | Write::Merge { .. } => {
                     panic!("不该写 {write:?}")
                 }
@@ -825,6 +830,7 @@ fn a_session_is_tidied_only_after_its_order_is_merged_or_cancelled() {
                 attempts,
                 answers,
                 remarks: Vec::new(),
+                look: None,
                 at_ms,
             };
             Event::Found { orders: vec![found] }
@@ -983,6 +989,7 @@ impl Repo {
                             attempts,
                             answers,
                             remarks: Vec::new(),
+                            look: None,
                             at_ms,
                         },
                     );
@@ -1029,6 +1036,15 @@ impl Repo {
                 }
                 Event::Remarked { order, number }
             }
+            Write::Look { order, jot } => {
+                let found = self.orders.get_mut(&order.0).unwrap();
+                let look = found.look.get_or_insert_default();
+                if jot.number > look.jots {
+                    (look.jots, look.go, look.after) = (jot.number, jot.go, jot.after);
+                    found.pipeline = Ok(config().find(&jot.pipeline).unwrap().clone());
+                }
+                Event::Jotted { order, number: jot.number }
+            }
             Write::Ready { order, .. } => {
                 let found = self.orders.get_mut(&order.0).unwrap();
                 assert_eq!(found.attempts.last().map(|last| last.verdict), Some(Verdict::Passed));
@@ -1043,6 +1059,17 @@ impl Repo {
     }
 }
 
+fn crew(foreman: bool) -> Factory {
+    let mut factory = Factory::new([mac()]);
+    let tuning = Tuning { foreman, ..Tuning::default() };
+    factory.apply(Event::Tuned { machine: mac(), tuning }, 0).unwrap();
+    factory
+}
+
+fn advice(kind: &str, about: &str) -> String {
+    format!("结论：{kind}\n哪张：{about}\n流水线：review\n接着：无\n理由：看过了")
+}
+
 struct Trial {
     factory: Factory,
     repo: Repo,
@@ -1051,12 +1078,13 @@ struct Trial {
     sent: Vec<Work>,
     replies: Vec<Reply>,
     nudges: Vec<Reply>,
+    foreman: bool,
     count: usize,
 }
 
 impl Trial {
-    fn new() -> Self {
-        let factory = Factory::new([mac()]);
+    fn new(foreman: bool) -> Self {
+        let factory = crew(foreman);
         let mut trial = Self {
             factory,
             repo: Repo::default(),
@@ -1065,6 +1093,7 @@ impl Trial {
             sent: vec![],
             replies: vec![],
             nudges: vec![],
+            foreman,
             count: 0,
         };
         trial.wake();
@@ -1082,6 +1111,9 @@ impl Trial {
         self.disk.keep(&mut self.factory);
         self.disk.has_all_of(&self.factory);
         self.act(actions);
+        if let Some(order) = self.factory.survey() {
+            self.hear(Event::Surveyed { order, pulls: Ok(vec![]) });
+        }
         true
     }
 
@@ -1117,7 +1149,7 @@ impl Trial {
     }
 
     fn crash(&mut self, keeping: bool) {
-        self.factory = Factory::new([mac()]);
+        self.factory = crew(self.foreman);
         self.waiting.clear();
         self.sent.clear();
         self.replies.clear();
@@ -1155,6 +1187,18 @@ impl Trial {
             Turn::Work(verdict) => {
                 if !self.sent.is_empty() {
                     let work = self.sent.remove(0);
+                    if work.review {
+                        let first = self.factory.orders().next().unwrap().id;
+                        let answer = match verdict {
+                            Verdict::Passed => advice("开工", "无"),
+                            Verdict::Rejected => advice("等", &first.to_string()),
+                            Verdict::Blocked => "看不出来".to_owned(),
+                        };
+                        let session = session(&format!("independent-{}", work.run));
+                        let (run, outcome) = (work.run, Outcome::Answered { session, answer });
+                        assert!(self.hear(Event::Finished { run, machine: mac(), outcome }));
+                        return;
+                    }
                     let by = if work.team { "worker" } else { "main" };
                     let outcome = says_for(work.order.unwrap().0, verdict, by, "说明");
                     let run = work.run.clone();
@@ -1197,6 +1241,8 @@ impl Trial {
                     CommandKind::Retry => Command::Retry { note },
                     CommandKind::Answer => Command::Answer { number, note },
                     CommandKind::Say => Command::Say { note, now: self.count.is_multiple_of(2) },
+                    CommandKind::Start => Command::Start { pipeline: None },
+                    CommandKind::Hand => return,
                     CommandKind::Pause => Command::Pause,
                     CommandKind::Resume => Command::Resume,
                     CommandKind::Cancel => Command::Cancel,
@@ -1235,6 +1281,7 @@ fn any_turn() -> impl Strategy<Value = Turn> {
         1 => Just(Turn::Order(CommandKind::Retry)),
         1 => Just(Turn::Order(CommandKind::Pause)),
         3 => Just(Turn::Order(CommandKind::Say)),
+        1 => Just(Turn::Order(CommandKind::Start)),
         2 => Just(Turn::Order(CommandKind::Merge)),
         1 => Just(Turn::Order(CommandKind::Resume)),
         1 => Just(Turn::Leave),
@@ -1247,8 +1294,9 @@ proptest! {
     fn nothing_is_lost_or_done_twice_wherever_the_server_stops(
         turns in proptest::collection::vec(any_turn(), 0..80),
         orders in 1..5_usize,
+        foreman in any::<bool>(),
     ) {
-        let mut trial = Trial::new();
+        let mut trial = Trial::new(foreman);
         let place = |trial: &mut Trial| {
             for (number, pipeline) in (0..orders).zip(["review", "poster", "strict", "review"]) {
                 trial.hear(placed(number, &format!("订单 {number}"), pipeline));
@@ -1264,7 +1312,7 @@ proptest! {
             trial.turn(Turn::Order(CommandKind::Answer));
             trial.turn(Turn::Hear);
             trial.turn(Turn::Work(Verdict::Passed));
-            for kind in [CommandKind::Resume, CommandKind::Approve, CommandKind::Retry] {
+            for kind in [CommandKind::Resume, CommandKind::Approve, CommandKind::Retry, CommandKind::Start] {
                 trial.turn(Turn::Order(kind));
             }
         }
@@ -1563,6 +1611,7 @@ fn answers_come_back_from_github() {
         attempts: vec![],
         answers,
         remarks: vec![],
+        look: None,
         at_ms: 0,
     };
     let mut shop = Shop::empty();

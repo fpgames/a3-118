@@ -72,6 +72,34 @@ const ORDERS: [(&str, &str, &str); 11] = [
     ("quick", "修好登录页的错别字", "「帐号」改成「账号」"),
 ];
 
+const LATER: [(Option<&str>, &str, &str); 6] = [
+    (None, "结算页加一行最高连击", "打完一局，能看到这一局最长连了多少下。"),
+    (Some("review"), "商店价格一直要准", "打开商店看到的价格，必须是当时的，不能是旧的。"),
+    (None, "信号灯加上闪烁", "用做好的信号灯模型，黄灯每秒闪一次。"),
+    (Some("poster"), "登场图的裙摆短一点", "新角色那张，裙摆到膝盖上面。"),
+    (None, "按钮弄好看一点", "现在的按钮不好看。"),
+    (None, "排行榜能翻页", "一页二十个人，能翻到第五页。"),
+];
+
+fn advise(brief: &str) -> Option<String> {
+    let (kind, about, reason) = match brief.split_once("# 新订单 #")?.1.split_once('：')?.1.chars().next()?
+    {
+        '结' => ("重复", "战斗结算页", "两张都是在结算页显示这一局的最高连击，做一张就够。"),
+        '商' => ("冲突", "把商店", "那张为了快，会先显示旧价格。这张要求价格一直是准的。两个只能选一个。"),
+        '信' => ("等", "信号灯模型", "要用那张单做出来的模型。"),
+        '登' => ("转给老单", "新角色", "那张还在画，放进去一起改更顺。"),
+        '按' => ("说不清", "", "没说是哪些按钮，也没说要什么样。说说看哪个页面，或者贴一张喜欢的样子。"),
+        _ => return None,
+    };
+    let number = brief
+        .split("### #")
+        .find_map(|part| part.split_once(' ').filter(|(_, rest)| rest.starts_with(about)));
+    let about = number
+        .filter(|_| !about.is_empty())
+        .map_or_else(|| "无".to_owned(), |(number, _)| format!("#{number}"));
+    Some(format!("结论：{kind}\n哪张：{about}\n流水线：review\n接着：无\n理由：{reason}"))
+}
+
 fn act(title: &str, step: &str, number: usize) -> Act {
     let plain =
         |seconds, note| Act { seconds, verdict: "passed", note, checks: json!([]), files: Vec::new() };
@@ -208,6 +236,16 @@ impl Machine {
     }
 
     async fn answer(self: Arc<Self>, work: Work) {
+        if work.review == Some(true) {
+            let session = format!("s-{}", work.run);
+            self.post(&format!("{}/session", work.run), &json!({ "session": session })).await;
+            if let Some(answer) = advise(&work.text) {
+                sleep(Duration::from_secs(1)).await;
+                let body = json!({ "kind": "answered", "session": session, "answer": answer });
+                self.post(&format!("{}/result", work.run), &body).await;
+            }
+            return;
+        }
         if work.branch.as_deref() == Some("HEAD") {
             return self.check(&work.run).await;
         }
@@ -383,7 +421,7 @@ async fn play(client: Arc<Client>, github: GitHub) {
     for (pipeline, title, want) in ORDERS {
         let order = PlaceOrder {
             key: new_order_key().to_string(),
-            pipeline: text(pipeline),
+            pipeline: Some(text(pipeline)),
             title: text(title),
             want: text(want),
             skip: text("不动别的地方"),
@@ -430,6 +468,20 @@ async fn play(client: Arc<Client>, github: GitHub) {
         sleep(MOMENT).await;
     }
     github.refuse_merging(None);
+    let tuning = json!({ "enabled": true, "foreman": true });
+    let tuned = reqwest::Client::new().put(format!("{URL}/v1/machines/mac-7")).bearer_auth("a".repeat(40));
+    assert!(tuned.json(&tuning).send().await.unwrap().status().is_success(), "没当上工头");
+    for (pipeline, title, want) in LATER {
+        let order = PlaceOrder {
+            key: new_order_key().to_string(),
+            pipeline: pipeline.map(text),
+            title: text(title),
+            want: text(want),
+            skip: text("不动别的地方"),
+            done: text("照上面说的做到"),
+        };
+        println!("下了 #{} {title}", client.place(&order).await.unwrap().number);
+    }
     pending::<()>().await;
 }
 

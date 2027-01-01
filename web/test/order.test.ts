@@ -309,6 +309,38 @@ test("点了合并，看得出正在合、没合上和合好了，一直留在�
   expect(news({ kind: "commanded", by: "boss", command: "say", note: "要蓝的" })).toBe("boss 又说：要蓝的");
 });
 
+test("工头看着的、拦下的、排着队的都在排队那一栏，拦下的算等你处理", () => {
+  const advice = (kind: "clash" | "wait" | "unclear", about?: number) => ({
+    picks: false,
+    advice: { kind, ours: true, reason: "都改刷新率", ...(about === undefined ? {} : { about }) },
+  });
+  const cases = [
+    [{ state: { kind: "looking", wait: "away" } }, "等工头上线", "waiting", false, undefined],
+    [{ state: { kind: "looking", since_ms: 0 } }, "工头在看 0:12", "waiting", false, undefined],
+    [{ state: { kind: "advised" }, look: advice("clash", 7) }, "和 #7 冲突", "asking", true, "都改刷新率"],
+    [{ state: { kind: "advised" }, look: advice("unclear") }, "还没说清楚", "asking", true, "都改刷新率"],
+    [
+      { state: { kind: "waiting", on: 7 }, look: advice("wait", 7) },
+      "等 #7 合并",
+      "waiting",
+      false,
+      "都改刷新率",
+    ],
+  ] as const;
+  for (const [part, said, feeling, calls, why] of cases) {
+    const one = order(1, { ...part, step: "do" });
+    expect([status(one, 12_000), mood(one), needsYou(one), gist(one)]).toEqual([said, feeling, calls, why]);
+    expect(lanes(PIPELINE, [one])[0]?.orders).toEqual([one]);
+    expect(new Set(cells(one))).toEqual(new Set(["rest"]));
+  }
+  const open = order(1, { state: { kind: "looking" }, look: { picks: true } });
+  expect(progress(open)).toBe("流水线等工头来定");
+  const news = (kind: EventView["news"]): string => tell({ seq: 1, order: 1, at_ms: 0, news: kind }, open);
+  expect(news({ kind: "looked", advice: "same", about: 7, reason: "一样" })).toBe("工头：和 #7 重复。一样");
+  expect(news({ kind: "released", on: 7 })).toBe("#7 合并了，开工");
+  expect(news({ kind: "commanded", by: "boss", command: "hand", note: "#7" })).toBe("boss 转给了 #7");
+});
+
 test("自动检查只亮最要紧的那一个", () => {
   const run = (state: CiState) => ({ name: state, state });
   const lit = (ci: OrderView["ci"]) => light(order(1, { ci }));

@@ -444,7 +444,15 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
         </section>
       )}
       {kind === "o" && order && (
-        <Detail api={api} order={order} repo={view.shop.repo_url} heard={view.heard} put={live.put} />
+        <Detail
+          api={api}
+          order={order}
+          repo={view.shop.repo_url}
+          pipelines={view.shop.pipelines}
+          other={(number) => view.orders.get(number)}
+          heard={view.heard}
+          put={live.put}
+        />
       )}
       {kind === "o" && !order && <p class="empty">没有 #{id} 这张订单。</p>}
       {kind === "machines" && machines && (
@@ -476,6 +484,7 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
         <Place
           api={api}
           pipelines={view.shop.pipelines}
+          foreman={view.shop.foreman === true}
           chosen={current?.id ?? ""}
           close={() => {
             setPlacing(false);

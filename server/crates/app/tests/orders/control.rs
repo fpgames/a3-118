@@ -6,7 +6,7 @@ const LUNA: &str = r#"{"engine":"codex","provider":"coast","model":"coast-3","ef
     "device":"share:1","name":"Coast 3","source":"Coast · 小林分享"}"#;
 
 impl Server {
-    async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
         self.call_as(&format!("Bearer {}", admin_token()), "", method, path, body).await
     }
 

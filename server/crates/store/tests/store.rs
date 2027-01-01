@@ -25,6 +25,7 @@ fn placing() -> Placing {
     Placing {
         sessions: Box::default(),
         review: None,
+        look: None,
         key,
         spec: Spec::parse(draft).unwrap(),
         by,
@@ -38,6 +39,7 @@ fn order(stage: Stage) -> Order {
     Order {
         sessions: Box::default(),
         review: None,
+        look: None,
         id: OrderId(12),
         key,
         spec,

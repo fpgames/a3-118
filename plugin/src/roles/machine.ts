@@ -240,7 +240,7 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
   };
 
   const fresh = async (
-    { run, branch, repo, review, permission }: Work,
+    { run, branch, repo, review, look, permission }: Work,
     model: Model | undefined,
   ): Promise<Session> => {
     const directory = projects.directory(repo ?? undefined);
@@ -259,9 +259,11 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     if (review === true && (!place || branch !== "HEAD"))
       throw new CindyError("NOT_READY", "评审只能在主线新开会话", false);
     const title =
-      review === true
-        ? "工厂独立评审 " + (repo?.split("/").at(-1) ?? "")
-        : titled(run, branch ?? undefined, repo ?? undefined);
+      typeof look === "number"
+        ? `工头看 #${look}`
+        : review === true
+          ? "工厂独立评审 " + (repo?.split("/").at(-1) ?? "")
+          : titled(run, branch ?? undefined, repo ?? undefined);
     return open(run, await cindy.createSession(`${run}-open`, title, model, place));
   };
 
@@ -297,14 +299,16 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     const sheet = sheetOf(work);
     if (sheet !== undefined) sheets.set(run, sheet + briefing(work));
     const text =
-      work.review === true
-        ? work.text +
-          "\n本次执行编号 " +
-          run +
-          "，只用 get_files 取先前的产物。直接回复完整报告，不调用 deliver、交代码、改文件、评论、批准或合并。"
-        : sheet === undefined
-          ? work.text + briefing(work)
-          : leadOf(work.text, sheet) + handing(run);
+      typeof work.look === "number"
+        ? work.text
+        : work.review === true
+          ? work.text +
+            "\n本次执行编号 " +
+            run +
+            "，只用 get_files 取先前的产物。直接回复完整报告，不调用 deliver、交代码、改文件、评论、批准或合并。"
+          : sheet === undefined
+            ? work.text + briefing(work)
+            : leadOf(work.text, sheet) + handing(run);
     const note = (await recall()).get(run);
     if (note?.kind === "asked") {
       waiting.delete(run);
