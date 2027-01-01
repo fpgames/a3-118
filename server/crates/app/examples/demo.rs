@@ -97,7 +97,7 @@ fn advise(brief: &str) -> Option<String> {
     let about = number
         .filter(|_| !about.is_empty())
         .map_or_else(|| "无".to_owned(), |(number, _)| format!("#{number}"));
-    Some(format!("结论：{kind}\n订单：{about}\n流水线：review\n接着：无\n理由：{reason}"))
+    Some(format!("结论：{kind}\n哪张：{about}\n流水线：review\n接着：无\n理由：{reason}"))
 }
 
 fn act(title: &str, step: &str, number: usize) -> Act {

@@ -33,7 +33,7 @@ fn key(number: u64) -> OrderKey {
 }
 
 fn says(kind: &str, about: &str, after: &str) -> String {
-    format!("结论：{kind}\n订单：{about}\n流水线：dev\n接着：{after}\n理由：都改灯的颜色。")
+    format!("结论：{kind}\n哪张：{about}\n流水线：dev\n接着：{after}\n理由：都改灯的颜色。")
 }
 
 struct Shop {
@@ -341,6 +341,7 @@ fn orders_never_wait_for_each_other() {
     shop.orders(12, 1, Command::Say { note: "蓝的".to_owned(), now: false }).unwrap();
     assert!(!shop.looks.last().unwrap().text.contains("第 20 张"), "在等它的不列出来");
     shop.hears(&says("等", "#20", "无"));
+    shop.hears(&says("等", "#20", "无"));
     assert_eq!(shop.advice(12).0, AdviceKind::Failed);
     shop.orders(12, 2, Command::Start { pipeline: None }).unwrap();
     assert!(shop.is_working(12));
@@ -355,6 +356,7 @@ fn whatever_the_foreman_says_about_finished_or_unknown_orders_makes_sense() {
         ("重复", "#99", None),
         ("等", "#7", Some("wait")),
         ("看着办", "无", None),
+        ("等", "#20", None),
     ];
     for (kind, about, expected) in cases {
         let mut shop = Shop::new();
@@ -365,6 +367,10 @@ fn whatever_the_foreman_says_about_finished_or_unknown_orders_makes_sense() {
             vec![OpenPull { number: 7, title: "灯泡".to_owned(), body: String::new(), files: vec![] }];
         shop.places(20, "灯再亮一点");
         shop.hears(&says(kind, about, "无"));
+        if expected.is_none() {
+            assert_eq!((shop.at(20), shop.looks.len()), (&Stage::Looking, 3), "说不通就自己再看一次");
+            shop.hears(&says(kind, about, "无"));
+        }
         match expected {
             Some("go") => assert!(shop.is_working(20), "{kind}"),
             Some("same") => assert_eq!(shop.advice(20), (AdviceKind::Same, Some(12))),
@@ -394,6 +400,7 @@ fn the_foreman_picks_the_pipeline_only_when_asked_to() {
     assert_eq!((order.pipeline.name.as_str(), advised.map(PipelineId::as_str)), ("开发", Some("poster")));
     shop.placing(30, "随便", None).unwrap();
     shop.does(Event::Opened { key: key(30), order: OrderId(30) });
+    shop.hears(&says("开工", "无", "无").replace("dev", "没有的"));
     shop.hears(&says("开工", "无", "无").replace("dev", "没有的"));
     assert_eq!(shop.advice(30).0, AdviceKind::Failed);
     shop.appoint(false);

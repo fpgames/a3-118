@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Config, NOTE_LIMIT, Order, OrderId, PipelineId, RunId, Stage, StepKind, Verdict, remarks};
 
-const LABELS: [&str; 5] = ["结论", "订单", "流水线", "接着", "理由"];
+const LABELS: [&str; 5] = ["结论", "哪张", "流水线", "接着", "理由"];
 const WANT_LIMIT: usize = 1_200;
 const BRIEF_LIMIT: usize = 40_000;
 const FILES_SHOWN: usize = 30;
@@ -63,6 +63,8 @@ pub struct Look {
     pub glance: Glance,
     pub advice: Option<Advice>,
     pub after: Option<OrderId>,
+    #[serde(default)]
+    pub again: bool,
     pub jots: u32,
     pub jot: Option<Jot>,
 }
@@ -86,7 +88,7 @@ pub(crate) struct Sight {
 
 impl Look {
     pub fn new(picks: bool) -> Self {
-        Self { picks, glance: Glance::Survey, advice: None, after: None, jots: 0, jot: None }
+        Self { picks, glance: Glance::Survey, advice: None, after: None, again: false, jots: 0, jot: None }
     }
 
     pub(crate) fn has_failed(&self) -> bool {
@@ -123,7 +125,7 @@ impl Order {
 
     pub(crate) fn look_again(&mut self) {
         if let Some(look) = &mut self.look {
-            (look.glance, look.advice) = (Glance::Survey, None);
+            (look.glance, look.advice, look.again) = (Glance::Survey, None, false);
             self.stage = Stage::Looking;
         }
     }
@@ -161,14 +163,11 @@ impl Sight {
             let text = parts.get(label).map(|lines| lines.join("\n").trim().to_owned());
             text.filter(|text| !matches!(text.as_str(), "" | "无" | "无。"))
         };
-        let number = |label: &str| match part(label) {
-            None => Ok(None),
-            Some(text) => text
-                .split_whitespace()
-                .next()
-                .and_then(|word| word.trim_start_matches('#').parse().ok())
-                .map(Some)
-                .ok_or("订单号看不懂"),
+        let number = |label: &str| {
+            let Some(text) = part(label) else { return Ok(None) };
+            let mut digits =
+                text.split(|one: char| !one.is_ascii_digit()).filter(|digits| !digits.is_empty());
+            digits.next().and_then(|digits| digits.parse().ok()).map(Some).ok_or("单号看不懂")
         };
         let kind = match part("结论").ok_or("没有写结论")?.trim_end_matches('。') {
             "开工" => AdviceKind::Go,
@@ -179,11 +178,11 @@ impl Sight {
             "说不清" => AdviceKind::Unclear,
             _ => return Err("结论不在六种里"),
         };
-        let about = number("订单")?;
+        let about = number("哪张")?;
         let named =
             matches!(kind, AdviceKind::Belongs | AdviceKind::Same | AdviceKind::Wait | AdviceKind::Clash);
         if named && about.is_none() {
-            return Err("没有写是哪张订单");
+            return Err("没有写是哪张单");
         }
         let reason = crate::factory::clip(&part("理由").ok_or("没有写理由")?, NOTE_LIMIT);
         let about = about.filter(|_| named);
@@ -339,7 +338,7 @@ const RULES: &str = "# 怎么判断\n\n\
 # 怎么交\n\n\
 最后一条回复只写下面五行，照这个格式，别的都不写：\n\n\
 结论：说不清、重复、转给老单、冲突、等、开工，选一个\n\
-订单：#编号，没有就写无\n\
+哪张：结论说的另外那张单或者 PR，写 #编号，只写最要紧的一张，不是新订单自己的。没有就写无\n\
 流水线：上面列的编号\n\
 接着：#编号，没有就写无\n\
 理由：一两句话，写给下单的人看。停下来的，写清要他定什么。不写本机路径和机器名";
@@ -350,15 +349,17 @@ mod tests {
 
     #[test]
     fn only_the_agreed_form_is_a_conclusion() {
-        let good = "看完了。\n\n**结论：** 冲突\n订单：#12\n流水线：`dev`\n接着：无\n理由：都改刷新率，\n一个升一个降。";
+        let good = "看完了。\n\n**结论：** 冲突\n哪张：#12\n流水线：`dev`\n接着：无\n理由：都改刷新率，\n一个升一个降。";
         let sight = Sight::read(good).expect("五行都在");
         assert_eq!((sight.kind, sight.about, sight.after), (AdviceKind::Clash, Some(12), None));
         assert_eq!(
             (sight.pipeline.as_deref(), &*sight.reason),
             (Some("dev"), "都改刷新率，\n一个升一个降。")
         );
+        let two = Sight::read(&good.replace("#12", "#31、#12")).expect("写了两张就认第一张");
+        assert_eq!(two.about, Some(31));
         let go =
-            Sight::read("结论:开工。\r\n订单:#3\r\n流水线:dev\r\n接着:#9 灯\r\n理由:没事").expect("半角也行");
+            Sight::read("结论:开工。\r\n哪张:#3\r\n流水线:dev\r\n接着:#9 灯\r\n理由:没事").expect("半角也行");
         assert_eq!((go.kind, go.about, go.after), (AdviceKind::Go, None, Some(9)));
         for bad in [
             "",

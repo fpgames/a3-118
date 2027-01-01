@@ -74,9 +74,14 @@ impl Orders {
         let Some(order) = self.known.get(&id).filter(|order| order.looker() == Some(run)) else {
             return Vec::new();
         };
+        let unsaid = said.is_err();
         let sight =
             said.and_then(|text| Sight::read(&text).map_err(|problem| format!("工头没说清楚：{problem}")));
         let judged = sight.and_then(|sight| self.judge(order, sight, config));
+        let fresh = order.look.as_ref().is_some_and(|look| !look.again);
+        if judged.is_err() && !unsaid && fresh {
+            return self.ask_again(id);
+        }
         let (advice, after) = match judged {
             Ok(judged) => judged,
             Err(reason) => (failed(&reason), None),
@@ -92,6 +97,17 @@ impl Orders {
         let mut actions = self.follow(id).1;
         actions.extend(self.known.get(&id).and_then(jotting));
         actions
+    }
+
+    fn ask_again(&mut self, id: OrderId) -> Vec<Action> {
+        if let Ok(order) = self.find(id) {
+            order.look_again();
+            if let Some(look) = &mut order.look {
+                look.again = true;
+            }
+            self.touched.insert(id);
+        }
+        Vec::new()
     }
 
     fn judge(
@@ -115,6 +131,9 @@ impl Orders {
         let mut after =
             after.and_then(find).filter(|other| other.stage == Stage::Merged).map(|other| other.id);
         let other = about.and_then(find);
+        if about == Some(order.id.0) || (about.is_some() && about == order.pull) {
+            return Err("工头说的是这张单自己".to_owned());
+        }
         if let Some(number) = about
             && other.is_none()
             && !pulls.contains(&number)

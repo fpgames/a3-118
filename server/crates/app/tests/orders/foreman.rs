@@ -4,7 +4,7 @@ use reqwest::Method;
 use super::*;
 
 fn report(work: &Value, kind: &str, about: &str) -> Value {
-    let answer = format!("结论：{kind}\n订单：{about}\n流水线：one\n接着：无\n理由：都是做灯");
+    let answer = format!("结论：{kind}\n哪张：{about}\n流水线：one\n接着：无\n理由：都是做灯");
     let session = format!("review-{}", text(work, "run"));
     json!({ "kind": "answered", "session": session, "answer": answer })
 }

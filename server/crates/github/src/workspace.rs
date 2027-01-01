@@ -392,7 +392,8 @@ impl Workspace {
 
     async fn cancel(&mut self, id: OrderId, pull: Option<u64>) -> Result<(), GitHubError> {
         let home = self.home().await?;
-        if let Some(pull) = pull {
+        let opened = self.known.get(&id).and_then(|known| known.pull).map(|pull| pull.number);
+        if let Some(pull) = pull.or(opened) {
             let path = format!("{}/pulls/{pull}", home.path);
             self.api.send::<Value>(Method::PATCH, &path, &json!({ "state": "closed" })).await?;
         }

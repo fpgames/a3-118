@@ -1067,7 +1067,7 @@ fn crew(foreman: bool) -> Factory {
 }
 
 fn advice(kind: &str, about: &str) -> String {
-    format!("结论：{kind}\n订单：{about}\n流水线：review\n接着：无\n理由：看过了")
+    format!("结论：{kind}\n哪张：{about}\n流水线：review\n接着：无\n理由：看过了")
 }
 
 struct Trial {
