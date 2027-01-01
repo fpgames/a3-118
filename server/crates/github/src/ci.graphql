@@ -1,0 +1,35 @@
+fragment Checks on PullRequest {
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          contexts(first: 100) {
+            totalCount
+            nodes {
+              __typename
+              ... on CheckRun {
+                databaseId
+                name
+                status
+                conclusion
+                detailsUrl
+                checkSuite {
+                  workflowRun {
+                    workflow {
+                      name
+                    }
+                  }
+                }
+              }
+              ... on StatusContext {
+                context
+                state
+                targetUrl
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

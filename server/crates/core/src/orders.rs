@@ -112,6 +112,7 @@ impl Orders {
             answers: Vec::new(),
             placed_at_ms: now_ms,
             merging: None,
+            ci: crate::Ci::default(),
         };
         self.known.insert(id, order);
         self.follow(id)
@@ -297,6 +298,8 @@ impl Orders {
         let Stage::Working { step, run: current, .. } = &order.stage else { return };
         if current == run {
             let step = step.clone();
+            order.ci = crate::Ci::default();
+            self.touched.insert(id);
             self.tell(id, now_ms, NewsKind::Pushed { step, commits, files });
         }
     }
@@ -439,6 +442,16 @@ impl Orders {
         order.stage = Stage::Merged;
         self.tell(id, now_ms, NewsKind::Merged);
         Ok(self.follow(id))
+    }
+
+    pub fn checked(&mut self, seen: BTreeMap<OrderId, crate::Ci>) -> Change {
+        for (id, ci) in seen {
+            if let Some(order) = self.known.get_mut(&id).filter(|order| order.ci != ci) {
+                order.ci = ci;
+                self.touched.insert(id);
+            }
+        }
+        (Receipt::Applied, Vec::new())
     }
 
     pub fn cancelled(&mut self, id: OrderId, now_ms: u64) -> Result<Change, Refusal> {
@@ -815,6 +828,7 @@ fn rebuild(found: Found) -> Order {
         answers,
         placed_at_ms: at_ms,
         merging: None,
+        ci: crate::Ci::default(),
     }
 }
 

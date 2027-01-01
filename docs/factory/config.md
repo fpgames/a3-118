@@ -51,9 +51,9 @@
 | `A3_GITHUB_WEB` | GitHub 网页的地址，用企业版才要改 | `https://github.com` |
 | `A3_LFS_HOSTS` | 信得过哪些项目自己的 [Git LFS 服务](machines.md#走-git-lfs-的大文件)，写域名，多个用逗号隔开。会把授权带过去，别写不认识的 | 只用 GitHub 自带的 |
 
-开启[正式 PR 评审](review.md)时，工厂还要能读取 Actions、检查、提交状态和主线规则。自动合并另由项目管理员在网页授权。
+看[自动检查](orders.md#自动检查)和开启[正式 PR 评审](review.md)，工厂都要能读取 Actions、检查和提交状态，评审还要能读主线规则。自动合并另由项目管理员在网页授权。
 
-**建议用 GitHub App。** 在 GitHub 的 Settings → Developer settings 里建一个，给 Issues、Pull requests、Contents 读写权限，生成一把私钥，回调地址见[登录](#登录)。要给别的账号或组织的项目用，把它设成公开的，别人装了也没用，工厂只碰主人加进来的项目。再把它装到要用的账号上，勾选项目。
+**建议用 GitHub App。** 在 GitHub 的 Settings → Developer settings 里建一个，给 Issues、Pull requests、Contents 读写权限，Checks、Commit statuses、Actions 只读权限，生成一把私钥，回调地址见[登录](#登录)。要给别的账号或组织的项目用，把它设成公开的，别人装了也没用，工厂只碰主人加进来的项目。再把它装到要用的账号上，勾选项目。
 
 | | GitHub App | PAT |
 |---|---|---|

@@ -19,6 +19,7 @@ import { useHere } from "../parts/here.ts";
 import { go, useNow, usePhone } from "../parts/hooks.ts";
 import { useSize } from "../parts/plate.tsx";
 import { Ask, type Question } from "./ask.tsx";
+import { Checks } from "./checks.tsx";
 import { Flow } from "./flow.tsx";
 import { Reply } from "./reply.tsx";
 
@@ -82,6 +83,7 @@ export function Detail({ api, order, repo, heard, put }: DetailProps) {
           )}
         </div>
       </div>
+      {order.ci && <Checks ci={order.ci} page={`${repo}/pull/${order.pull ?? ""}/checks`} />}
       <Banner order={order} ask={ask} />
       {state.kind === "working" && state.asked && (
         <Reply key={state.asked.number} api={api} order={order} asked={state.asked} put={put} />
@@ -180,9 +182,7 @@ function Banner({ order, ask }: BannerProps) {
           <section class="banner formal">
             <div>
               <h2>{status}</h2>
-              <p>
-                {ci || "正在查询正式 CI"} · {merge ? "已授权自动合并" : "手动合并"}
-              </p>
+              {merge && <p>{ci || "正在查询正式 CI"} · 已授权自动合并</p>}
               {next && <p>{next}</p>}
               {head && (
                 <p>

@@ -12,6 +12,7 @@ const FAIR_BYTES: u8 = 252;
 const RANDOM_LETTERS: usize = 12;
 const PACE: Pace = Pace {
     refresh: Duration::from_secs(60),
+    checking: Duration::from_secs(15),
     first_wait: Duration::from_secs(1),
     longest_wait: Duration::from_secs(300),
     tick: Duration::from_secs(30),

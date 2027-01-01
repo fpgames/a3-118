@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use a3_core::{Edit, Event, Observation, Order, OrderId, Person, Proposal, RepoId, StepId, Write};
+use a3_core::{Ci, Edit, Event, Observation, Order, OrderId, Person, Proposal, RepoId, StepId, Write};
 use a3_gateway::Trouble;
 use a3_github::{EditError, GitHubError, Workspace};
 use tokio::{
@@ -23,6 +23,7 @@ type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 #[derive(Debug, Clone, Copy)]
 pub struct Pace {
     pub refresh: Duration,
+    pub checking: Duration,
     pub first_wait: Duration,
     pub longest_wait: Duration,
     pub tick: Duration,
@@ -60,7 +61,10 @@ impl Desk {
         let (errands, waiting) = mpsc::unbounded_channel();
         let mut clerk = JoinSet::new();
         let known = None;
-        clerk.spawn(Clerk { repo, workspace, pace, now_ms, telling, has_read: false, known }.work(waiting));
+        clerk.spawn(
+            Clerk { repo, workspace, pace, now_ms, telling, has_read: false, known, watching: false }
+                .work(waiting),
+        );
         Self { errands, _clerk: clerk }
     }
 
@@ -76,6 +80,7 @@ struct Clerk {
     now_ms: Clock,
     telling: Telling,
     has_read: bool,
+    watching: bool,
     known: Option<Proposal>,
 }
 
@@ -94,15 +99,22 @@ impl Clerk {
                 _ = timer.tick() => {
                     self.configure().await;
                     self.look_at_proposal().await;
-                    self.read().await.unwrap_or_else(|problem| {
+                    let found = self.read().await.unwrap_or_else(|problem| {
                         error!("读不了工作仓库。{problem}");
                         None
-                    })
+                    });
+                    if let Some(found) = found
+                        && self.tell(Heard::Event(Box::new(found))).await.is_err()
+                    {
+                        return;
+                    }
+                    self.look_at_ci().await
                 }
                 errand = waiting.recv() => match errand {
                     Some(errand) => self.run(errand).await,
                     None => return,
                 },
+                () = sleep(self.pace.checking), if self.watching => self.look_at_ci().await,
             };
             if let Some(news) = news
                 && self.tell(Heard::Event(Box::new(news))).await.is_err()
@@ -127,7 +139,10 @@ impl Clerk {
                 };
                 drop(self.tell(Heard::Observed(order.id, generation, Box::new(observation))).await);
             }
-            Errand::Write(write) => return Some(self.write(write).await),
+            Errand::Write(write) => {
+                self.watching = true;
+                return Some(self.write(write).await);
+            }
             Errand::Edit { edit, seen, by, reply } => {
                 let made = self.workspace.propose(&edit, seen.as_deref(), &by).await;
                 if let Ok(proposal) = &made {
@@ -185,6 +200,20 @@ impl Clerk {
             }
             Ok(_) => {}
             Err(problem) => warn!("看不了流水线的改动。{problem}"),
+        }
+    }
+
+    async fn look_at_ci(&mut self) -> Option<Event> {
+        match self.workspace.ci().await {
+            Ok(seen) => {
+                self.watching = seen.values().any(Ci::is_running);
+                (!seen.is_empty()).then_some(Event::Checked { seen })
+            }
+            Err(problem) => {
+                warn!("看不了自动检查。{problem}");
+                self.watching = false;
+                None
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 import type {
   AttemptView,
+  CiState,
   Code,
   CommandKind,
   EventView,
@@ -264,6 +265,22 @@ export function cover(order: OrderView): string | undefined {
     if (image) return fileUrl(run, image);
   }
   return undefined;
+}
+
+export type Light = CiState | "unknown";
+
+export const LIGHTS: Readonly<Record<Light, string>> = {
+  failed: "没过",
+  running: "在跑",
+  passed: "通过",
+  skipped: "跳过",
+  unknown: "看不全",
+};
+
+export function light({ ci }: OrderView): Light | undefined {
+  if (!ci) return undefined;
+  const worst = ci.runs[0]?.state;
+  return ci.problem && worst !== "failed" ? "unknown" : worst;
 }
 
 export function gist(order: OrderView): string | undefined {

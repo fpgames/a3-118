@@ -1,9 +1,9 @@
 use a3_core::{
-    Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Code, Command, CommandKind, Config, Delivery,
-    Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId, Md5, Model,
-    NameError, NewsKind, Offer, OrderId, Outcome, Pipeline, PipelineId, Project, Prompt, PromptKind,
-    Proposal, Question, Receipt, Reply, RepoId, Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId,
-    StepKind, Tuning, Verdict, Wait,
+    Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Ci, CiRun, CiState, Code, Command, CommandKind,
+    Config, Delivery, Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId,
+    Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline, PipelineId, Project, Prompt,
+    PromptKind, Proposal, Question, Receipt, Reply, RepoId, Run, RunId, RunState, SessionId, Skill, Stage,
+    Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
@@ -264,6 +264,7 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
 pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
+    let over = matches!(order.stage, Stage::Merged | Stage::Cancelling | Stage::Cancelled);
     wire::OrderView {
         review: order.formal().map(|r| {
             let mut view = review_view(r);
@@ -296,10 +297,25 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire:
         attempts: order.attempts.into_iter().map(attempt).collect(),
         answers: order.answers.into_iter().map(answer).collect(),
         placed_at_ms: order.placed_at_ms,
+        ci: if over { None } else { ci(order.ci) },
         merging: order
             .merging
             .map(|merging| wire::MergingView { by: merging.by.to_string(), problem: merging.problem }),
     }
+}
+
+fn ci(Ci { runs, problem }: Ci) -> Option<wire::CiView> {
+    let run = |CiRun { name, state, url }| {
+        let state = match state {
+            CiState::Failed => wire::CiState::Failed,
+            CiState::Running => wire::CiState::Running,
+            CiState::Passed => wire::CiState::Passed,
+            CiState::Skipped => wire::CiState::Skipped,
+        };
+        wire::CiRunView { name, state, url }
+    };
+    let runs: Vec<_> = runs.into_iter().map(run).collect();
+    (!runs.is_empty() || problem.is_some()).then_some(wire::CiView { runs, problem })
 }
 
 fn waiting(wait: Wait) -> wire::Wait {

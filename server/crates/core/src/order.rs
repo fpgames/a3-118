@@ -340,6 +340,8 @@ pub struct Order {
     pub placed_at_ms: u64,
     #[serde(default)]
     pub merging: Option<Merging>,
+    #[serde(default)]
+    pub ci: crate::Ci,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

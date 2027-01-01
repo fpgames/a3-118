@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { EventView, OrderView } from "../src/generated/protocol.ts";
+import type { CiState, EventView, OrderView } from "../src/generated/protocol.ts";
 import {
   DONE,
   QUEUE,
@@ -14,6 +14,7 @@ import {
   doorway,
   gist,
   lanes,
+  light,
   mood,
   needsYou,
   pipelines,
@@ -305,4 +306,15 @@ test("点了合并，看得出正在合、没合上和合好了，一直留在�
     tell({ seq: 1, order: 1, at_ms: 0, news: kind }, order(1, ready));
   expect(news({ kind: "commanded", by: "boss", command: "merge", note: "" })).toBe("boss 点了合并");
   expect(news({ kind: "unmerged", reason: "检查没过" })).toBe("没合上。检查没过");
+});
+
+test("自动检查只亮最要紧的那一个", () => {
+  const run = (state: CiState) => ({ name: state, state });
+  const lit = (ci: OrderView["ci"]) => light(order(1, { ci }));
+  expect(lit(undefined)).toBeUndefined();
+  expect(lit({ runs: [run("failed"), run("running"), run("passed")] })).toBe("failed");
+  expect(lit({ runs: [run("passed"), run("skipped")] })).toBe("passed");
+  expect(lit({ runs: [], problem: "没有权限" })).toBe("unknown");
+  expect(lit({ runs: [run("passed")], problem: "没列全" })).toBe("unknown");
+  expect(lit({ runs: [run("failed")], problem: "没列全" })).toBe("failed");
 });

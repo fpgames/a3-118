@@ -384,16 +384,28 @@ async fn play(client: Arc<Client>, github: GitHub) {
         };
         let OrderView { number, .. } = client.place(&order).await.unwrap();
         println!("下了 #{number} {title}");
-        if title.starts_with('修') {
+        if title.starts_with(['更', '修']) {
             quick.push(number);
         }
+    }
+    let trials: [&[(&str, &str)]; 4] = [
+        &[("check", "SUCCESS"), ("image", "SUCCESS")],
+        &[],
+        &[("check", "FAILURE"), ("image", "RUNNING"), ("docs", "SKIPPED"), ("lint", "SUCCESS")],
+        &[("check", "RUNNING"), ("image", "RUNNING"), ("lint", "SUCCESS")],
+    ];
+    for (number, trial) in quick.iter().zip(trials) {
+        while client.order(*number).await.unwrap().pull.is_none() {
+            sleep(MOMENT).await;
+        }
+        github.check(client.order(*number).await.unwrap().pull.unwrap(), trial);
     }
     for number in &quick {
         while client.order(*number).await.unwrap().state != OrderState::Ready {
             sleep(MOMENT).await;
         }
     }
-    let [merged, stuck, ..] = quick[..] else { panic!("要有几张修东西的单子") };
+    let [_, merged, stuck, ..] = quick[..] else { panic!("要有几张修东西的单子") };
     github.merge(client.order(merged).await.unwrap().pull.unwrap());
     github.refuse_merging(Some("Required status check \"check\" is expected."));
     let merge = CommandOrder { key: new_command_key().to_string(), command: Command::Merge };

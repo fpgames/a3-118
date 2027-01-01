@@ -174,6 +174,7 @@ pub enum Event {
     Readied { order: OrderId },
     Cancelled { order: OrderId },
     Merged { order: OrderId },
+    Checked { seen: BTreeMap<OrderId, crate::Ci> },
     Commanded { order: OrderId, key: CommandKey, by: Person, command: Command, run: RunId },
     WriteFailed { write: Write, reason: String },
     Found { orders: Vec<Found> },
@@ -657,6 +658,7 @@ impl Factory {
             }
             Event::Readied { order } => self.orders.readied(order, now_ms),
             Event::Merged { order } => self.orders.merged(order, now_ms),
+            Event::Checked { seen } => Ok(self.orders.checked(seen)),
             Event::Cancelled { order } => self.orders.cancelled(order, now_ms),
             Event::Commanded { order, key, by, command, run } => {
                 let answers = matches!(command, Command::Answer { .. });

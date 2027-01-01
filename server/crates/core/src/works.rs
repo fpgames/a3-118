@@ -149,6 +149,7 @@ impl Works {
             | Event::Noted { .. }
             | Event::Readied { .. }
             | Event::Merged { .. }
+            | Event::Checked { .. }
             | Event::Cancelled { .. }
             | Event::Commanded { .. }
             | Event::WriteFailed { .. }

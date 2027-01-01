@@ -60,6 +60,7 @@ fn order(stage: Stage) -> Order {
         answers: vec![],
         placed_at_ms: 1,
         merging: None,
+        ci: a3_core::Ci::default(),
     }
 }
 

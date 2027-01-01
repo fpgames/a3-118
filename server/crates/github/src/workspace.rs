@@ -261,6 +261,12 @@ impl Workspace {
         Ok(config)
     }
 
+    pub(crate) fn open_pulls(&self) -> Vec<(OrderId, u64)> {
+        let pulls = self.known.iter().filter_map(|(id, known)| Some((*id, known.pull?)));
+        let open = pulls.filter(|(_, pull)| matches!(pull.state, PullState::Draft | PullState::Ready));
+        open.map(|(id, pull)| (id, pull.number)).collect()
+    }
+
     async fn found(&mut self, id: OrderId) -> Result<Option<Found>, GitHubError> {
         let Some(known) = self.known.get(&id) else { return Ok(None) };
         let (pipeline, commit) = (known.pipeline.clone(), known.commit.clone());

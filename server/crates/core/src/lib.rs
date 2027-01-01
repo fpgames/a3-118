@@ -1,3 +1,4 @@
+mod ci;
 mod factory;
 mod file;
 mod machine;
@@ -8,6 +9,7 @@ mod orders;
 mod pipeline;
 mod review;
 mod works;
+pub use ci::{Ci, CiRun, CiState};
 pub use review::{Finding, Observation, Phase, Report, Review, ReviewPolicy, Version};
 
 pub use factory::{

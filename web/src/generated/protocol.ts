@@ -490,6 +490,19 @@ export type AnswerView = z.infer<typeof AnswerView>;
 export const MergingView = z.object({ by: z.string(), problem: z.string().nullable().optional() });
 export type MergingView = z.infer<typeof MergingView>;
 
+export const CiState = z.enum(["failed", "running", "passed", "skipped"]);
+export type CiState = z.infer<typeof CiState>;
+
+export const CiRunView = z.object({
+  name: z.string(),
+  state: CiState,
+  url: z.string().nullable().optional(),
+});
+export type CiRunView = z.infer<typeof CiRunView>;
+
+export const CiView = z.object({ runs: z.array(CiRunView), problem: z.string().nullable().optional() });
+export type CiView = z.infer<typeof CiView>;
+
 export const OrderView = z.object({
   review: ReviewView.nullable().optional(),
   number: z.int().nonnegative(),
@@ -509,6 +522,7 @@ export const OrderView = z.object({
   answers: z.array(AnswerView).optional(),
   placed_at_ms: z.int().nonnegative(),
   merging: MergingView.nullable().optional(),
+  ci: CiView.nullable().optional(),
 });
 export type OrderView = z.infer<typeof OrderView>;
 
