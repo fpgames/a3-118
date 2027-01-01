@@ -313,6 +313,9 @@ pub(crate) fn advice(Advice { concerns, problem }: Advice) -> wire::AdviceView {
         Concern::Same { order: OrderId(order), title, sure } => {
             wire::ConcernView::Same { order, title, sure: percent(sure) }
         }
+        Concern::Wait { order: OrderId(order), title, sure } => {
+            wire::ConcernView::Wait { order, title, sure: percent(sure) }
+        }
         Concern::Touch { order: OrderId(order), title, sure } => {
             wire::ConcernView::Touch { order, title, sure: percent(sure) }
         }

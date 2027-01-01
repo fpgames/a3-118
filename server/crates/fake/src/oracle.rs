@@ -36,6 +36,14 @@ impl Oracle {
     }
 }
 
+fn share(option: &str, choice: &str, chance: f64) -> f64 {
+    match option {
+        _ if option == choice => chance,
+        "apart" => 1.0 - chance,
+        _ => 0.0,
+    }
+}
+
 pub fn sure(body: &Value, wanted: &[(&str, &str, f64)]) -> Value {
     let empty = serde_json::Map::new();
     let questions = body.get("questions").and_then(Value::as_object).unwrap_or(&empty);
@@ -45,11 +53,11 @@ pub fn sure(body: &Value, wanted: &[(&str, &str, f64)]) -> Value {
             let said = wanted.iter().find(|(asked, ..)| asked == name);
             let answer = if let Some(options) = question.get("criteria").and_then(Value::as_object) {
                 let first = options.keys().next().map_or("none", String::as_str);
-                let idle = if options.contains_key("none") { ("none", 0.99) } else { (first, 0.5) };
+                let idle = if options.contains_key("apart") { ("apart", 0.99) } else { (first, 0.5) };
                 let (choice, chance) = said.map_or(idle, |(_, choice, chance)| (*choice, *chance));
                 let chances: serde_json::Map<_, _> = options
                     .keys()
-                    .map(|option| (option.clone(), json!(if option == choice { chance } else { 0.0 })))
+                    .map(|option| (option.clone(), json!(share(option, choice, chance))))
                     .collect();
                 json!({ "type": "choice", "choice": choice, "probabilities": chances })
             } else {

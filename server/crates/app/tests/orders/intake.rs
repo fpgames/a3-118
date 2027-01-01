@@ -29,14 +29,23 @@ impl Server {
     }
 }
 
+fn says(oracle: &Oracle, wanted: &[(u64, &'static str, f64)]) {
+    let wanted: Vec<_> = wanted.iter().map(|(order, said, sure)| (order.to_string(), *said, *sure)).collect();
+    oracle.now(move |body| {
+        let wanted: Vec<_> =
+            wanted.iter().map(|(order, said, sure)| (order.as_str(), *said, *sure)).collect();
+        (200, sure(body, &wanted))
+    });
+}
+
 #[tokio::test]
-async fn a_new_order_is_compared_with_the_ones_before_it_and_nothing_is_placed() {
+async fn a_new_order_is_compared_with_every_one_before_it_and_nothing_is_placed() {
     let (github, oracle) = (workshop().await, Oracle::start(|body| (200, sure(body, &[]))).await);
     let server = checking(&github, &oracle).await;
     let _machine = server.machine();
     let new = PlaceOrder { title: "画一盏台灯".to_owned(), ..lamp(&key(), "one") };
     assert_eq!(server.advice(&new).await.concerns, [], "第一张单没有可比的");
-    assert!(oracle.heard()[0].pointer("/questions/same").is_none(), "没有可比的就不问");
+    assert_eq!(oracle.heard().len(), 1);
 
     let (done, open) = (server.place("one").await, server.place("one").await);
     github.merge(server.ready(done).await.pull.unwrap());
@@ -48,36 +57,66 @@ async fn a_new_order_is_compared_with_the_ones_before_it_and_nothing_is_placed()
     let placed = server.client().orders().await.unwrap().len();
     assert_eq!(server.advice(&new).await, AdviceView { concerns: Vec::new(), problem: None });
 
-    let asked = oracle.heard().pop().unwrap();
-    let options = |name: &str| {
-        let options = asked.pointer(&format!("/questions/{name}/criteria")).unwrap().as_object().unwrap();
-        options.keys().cloned().collect::<Vec<_>>()
-    };
-    let (done_name, open_name) = (done.to_string(), open.to_string());
-    let mut both = vec![done_name.clone(), open_name.clone(), "none".to_owned()];
-    both.sort();
-    assert_eq!(options("same"), both, "撤销的不比");
-    assert_eq!(options("touch"), [open_name.clone(), "none".to_owned()], "做完的不会撞车");
-    assert_eq!(asked.pointer("/state/新单/标题").unwrap(), "画一盏台灯");
+    let asked = oracle.heard().split_off(1);
+    assert_eq!(asked.len(), 2, "新单自己一份，和别的单比一份");
+    let compared = asked.iter().find(|one| one.pointer("/state/已有的单").is_some()).unwrap();
+    let told = compared.pointer("/state/已有的单").unwrap().as_object().unwrap();
+    assert_eq!(told.len(), 2, "撤销的不比");
+    assert!(told.get(&done.to_string()).unwrap().as_str().unwrap().starts_with("做完了：做一盏灯"));
+    assert!(told.get(&open.to_string()).unwrap().as_str().unwrap().starts_with("正在做：做一盏灯"));
+    assert_eq!(compared.pointer("/state/新单/标题").unwrap(), "画一盏台灯");
 
-    let says = |wanted: Vec<(&'static str, String, f64)>| {
-        oracle.now(move |body| {
-            let wanted: Vec<_> =
-                wanted.iter().map(|(name, said, sure)| (*name, said.as_str(), *sure)).collect();
-            (200, sure(body, &wanted))
-        });
-    };
     let title = || "做一盏灯".to_owned();
-    says(vec![("same", done_name, 0.9), ("touch", open_name.clone(), 0.7), ("vague", String::new(), 0.9)]);
-    let same = ConcernView::Same { order: done, title: title(), sure: 90 };
-    let touch = ConcernView::Touch { order: open, title: title(), sure: 70 };
-    assert_eq!(server.advice(&new).await.concerns, [same, touch, ConcernView::Unclear]);
-    says(vec![("same", open_name.clone(), 0.9), ("touch", open_name.clone(), 0.99)]);
-    let same = ConcernView::Same { order: open, title: title(), sure: 90 };
-    assert_eq!(server.advice(&new).await.concerns, [same], "说过是同一件事，就不再说撞车");
-    says(vec![("same", open_name.clone(), 0.79), ("touch", open_name, 0.59), ("vague", String::new(), 0.79)]);
-    assert_eq!(server.advice(&new).await.concerns, [], "拿不准就不说");
+    let same = |order, sure| ConcernView::Same { order, title: title(), sure };
+    let wait = |order, sure| ConcernView::Wait { order, title: title(), sure };
+    let touch = |order, sure| ConcernView::Touch { order, title: title(), sure };
+    let cases = [
+        (vec![(done, "same", 0.9), (open, "same", 0.95)], vec![same(open, 95), same(done, 90)]),
+        (vec![(open, "touches", 0.9), (done, "same", 0.6)], vec![same(done, 60), touch(open, 90)]),
+        (vec![(open, "needs", 0.97)], vec![wait(open, 97)]),
+        (vec![(open, "follows", 0.98)], vec![wait(open, 98)]),
+        (vec![(done, "follows", 0.98)], vec![]),
+        (vec![(done, "touches", 0.98)], vec![]),
+        (vec![(open, "same", 0.49), (done, "same", 0.49)], vec![]),
+        (vec![(open, "touches", 0.69)], vec![]),
+    ];
+    for (said, shown) in cases {
+        says(&oracle, &said);
+        assert_eq!(server.advice(&new).await.concerns, shown, "{said:?}");
+    }
+    oracle.now(|body| (200, sure(body, &[("vague", "", 0.9)])));
+    assert_eq!(server.advice(&new).await.concerns, [ConcernView::Unclear]);
+    oracle.now(|body| (200, sure(body, &[("vague", "", 0.79)])));
+    assert_eq!(server.advice(&new).await.concerns, []);
     assert_eq!(server.client().orders().await.unwrap().len(), placed, "只是问问，没有下单");
+}
+
+#[tokio::test]
+async fn many_orders_are_asked_about_a_few_at_a_time_and_the_closest_come_first() {
+    let (github, oracle) = (workshop().await, Oracle::start(|body| (200, sure(body, &[]))).await);
+    let server = checking(&github, &oracle).await;
+    let mut orders = Vec::new();
+    for _ in 0..27 {
+        orders.push(server.place("one").await);
+    }
+    let all: Vec<_> = orders.iter().map(|order| (*order, "touches", 0.8)).collect();
+    says(&oracle, &all);
+    let new = lamp(&key(), "one");
+    assert_eq!(server.advice(&new).await.concerns.len(), 5, "最多说五张");
+    let asked = oracle.heard();
+    let sizes: Vec<_> =
+        asked.iter().map(|one| one.get("questions").unwrap().as_object().unwrap().len()).collect();
+    assert_eq!((sizes.len(), sizes.iter().sum::<usize>()), (4, 28), "每张都问到了");
+    assert!(sizes.iter().all(|size| *size <= 12), "{sizes:?}");
+
+    let last = orders[0].to_string();
+    oracle.now(move |body| {
+        let here = body.pointer("/questions").and_then(|all| all.get(&last)).is_some();
+        if here { (429, json!({})) } else { (200, sure(body, &[("vague", "", 0.9)])) }
+    });
+    let advice = server.advice(&new).await;
+    assert_eq!(advice.concerns, [ConcernView::Unclear], "问到的照说");
+    assert!(advice.problem.unwrap().contains("忙不过来"), "没问到的也说");
 }
 
 #[tokio::test]

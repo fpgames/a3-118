@@ -1,123 +1,164 @@
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use a3_core::{Factory, Order, OrderId, Pipeline, PipelineId, Spec, Stage};
 use a3_decide::{Answer, Judge, Question, Verdicts};
 use a3_gateway::{Advice, Concern};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use tracing::warn;
 
-const OPEN_LIMIT: usize = 180;
+const OPEN_LIMIT: usize = 60;
 const DONE_LIMIT: usize = 60;
+const AT_ONCE: usize = 12;
+const SHOWN: usize = 5;
 const WANT_LIMIT: usize = 200;
-const SURELY_SAME: f64 = 0.8;
-const SURELY_TOUCH: f64 = 0.6;
-const SURELY_ELSEWHERE: f64 = 0.8;
+const SURELY_SAME: f64 = 0.5;
+const HARDLY_APART: f64 = 0.3;
 const SURELY_VAGUE: f64 = 0.8;
-const NONE: &str = "none";
+const SURELY_ELSEWHERE: f64 = 0.8;
+const VAGUE: &str = "vague";
+const PIPELINE: &str = "pipeline";
+const SAME: &str = "same";
+const NEEDS: &str = "needs";
+const FOLLOWS: &str = "follows";
+const TOUCHES: &str = "touches";
+const APART: &str = "apart";
+const RELATIONS: [(&str, &str); 5] = [
+    (SAME, "要的结果一模一样，那张做完，新单就完全不用做了"),
+    (NEEDS, "新单要用到那张做出来的东西，得先有它"),
+    (FOLLOWS, "在那张做好的基础上接着改，比如修它的毛病、改回去、再加点东西"),
+    (TOUCHES, "是两件不同的事，但要改同一个页面或同一个功能"),
+    (APART, "没有关系"),
+];
 
-pub(crate) struct Intake {
+struct Known {
+    id: OrderId,
+    title: String,
+    about: String,
+    open: bool,
+}
+
+struct Paper {
     state: Value,
     questions: BTreeMap<String, Question>,
+}
+
+pub(crate) struct Intake {
+    papers: Vec<Paper>,
+    known: Vec<Known>,
     chosen: PipelineId,
     pipelines: Vec<Pipeline>,
-    orders: BTreeMap<String, (OrderId, String)>,
 }
 
-fn choice(instructions: &str, criteria: BTreeMap<String, String>) -> Question {
-    Question::Choice { instructions: instructions.to_owned(), criteria }
+impl Known {
+    fn read(order: &Order, open: bool) -> Self {
+        let want: String = order.spec.want().chars().take(WANT_LIMIT).collect();
+        let (title, state) = (order.spec.title().to_owned(), if open { "正在做" } else { "做完了" });
+        Self { id: order.id, about: format!("{state}：{title}。{want}"), title, open }
+    }
+
+    fn ask(&self) -> (String, Question) {
+        let criteria = RELATIONS.map(|(name, about)| (name.to_owned(), about.to_owned())).into();
+        let instructions = format!("新单和已有的第 {} 号是什么关系", self.id.0);
+        (self.id.0.to_string(), Question::Choice { instructions, criteria })
+    }
+
+    fn concern(&self, answers: &Verdicts) -> Option<Concern> {
+        let Answer::Choice { probabilities, .. } = answers.get(&self.id.0.to_string())? else { return None };
+        let chance = |name: &str| probabilities.get(name).copied().unwrap_or_default();
+        let (order, title) = (self.id, self.title.clone());
+        let (same, wait, touch) = (chance(SAME), chance(NEEDS) + chance(FOLLOWS), chance(TOUCHES));
+        if same >= SURELY_SAME {
+            return Some(Concern::Same { order, title, sure: same });
+        }
+        if !self.open || chance(APART) > HARDLY_APART {
+            return None;
+        }
+        Some(if wait >= touch {
+            Concern::Wait { order, title, sure: wait }
+        } else {
+            Concern::Touch { order, title, sure: touch }
+        })
+    }
 }
 
-fn names<'a>(orders: impl Iterator<Item = &'a &'a Order>, none: &str) -> BTreeMap<String, String> {
-    let named = orders.map(|order| (order.id.0.to_string(), format!("第 {} 号", order.id.0)));
-    named.chain([(NONE.to_owned(), none.to_owned())]).collect()
+fn weight(concern: &Concern) -> (u8, f64) {
+    match concern {
+        Concern::Same { sure, .. } => (0, *sure),
+        Concern::Wait { sure, .. } => (1, *sure),
+        Concern::Touch { sure, .. } => (2, *sure),
+        Concern::Unclear | Concern::Pipeline { .. } => (3, 1.0),
+    }
 }
 
 impl Intake {
     pub fn new(factory: &Factory, spec: &Spec, chosen: PipelineId) -> Self {
         let mut all: Vec<_> = factory.orders().collect();
-        all.sort_by_key(|order| std::cmp::Reverse(order.id));
-        let open =
-            |order: &&&Order| !matches!(order.stage, Stage::Merged | Stage::Cancelling | Stage::Cancelled);
-        let open: Vec<_> = all.iter().filter(open).copied().take(OPEN_LIMIT).collect();
-        let done: Vec<_> =
-            all.iter().filter(|order| order.stage == Stage::Merged).copied().take(DONE_LIMIT).collect();
+        all.sort_by_key(|order| Reverse(order.id));
+        let over =
+            |order: &Order| matches!(order.stage, Stage::Merged | Stage::Cancelling | Stage::Cancelled);
+        let open = all.iter().filter(|order| !over(order)).take(OPEN_LIMIT);
+        let done = all.iter().filter(|order| order.stage == Stage::Merged).take(DONE_LIMIT);
+        let known: Vec<_> = open
+            .map(|order| Known::read(order, true))
+            .chain(done.map(|order| Known::read(order, false)))
+            .collect();
         let pipelines = factory.config().and_then(|config| config.as_ref().ok());
         let pipelines = pipelines.map(|config| config.pipelines.clone()).unwrap_or_default();
 
-        let about = |order: &Order| {
-            let want: String = order.spec.want().chars().take(WANT_LIMIT).collect();
-            format!("{}：{want}", order.spec.title())
-        };
-        let doing: BTreeMap<_, _> = open.iter().map(|order| (order.id.0.to_string(), about(order))).collect();
-        let finished: BTreeMap<_, _> =
-            done.iter().map(|order| (order.id.0.to_string(), order.spec.title())).collect();
-        let state = json!({
-            "新单": {
-                "标题": spec.title(), "要做什么": spec.want(),
-                "不做什么": spec.skip(), "怎么算做好": spec.done(),
-            },
-            "正在做的单": doing,
-            "做完的单": finished,
+        let new = json!({
+            "标题": spec.title(), "要做什么": spec.want(),
+            "不做什么": spec.skip(), "怎么算做好": spec.done(),
         });
-
-        let vague = "新单太笼统，看不出到底要改什么东西、想要什么结果";
-        let mut questions =
-            BTreeMap::from([("vague".to_owned(), Question::Likely { instructions: vague.to_owned() })]);
-        if !(open.is_empty() && done.is_empty()) {
-            let same = "新单要的东西，和哪一张单要的是同一件事，那张做了新单就不用再做";
-            let options = names(open.iter().chain(&done), "没有，是一件新的事");
-            questions.insert("same".to_owned(), choice(same, options));
-        }
-        if !open.is_empty() {
-            let touch = "新单要改的页面或功能，和哪一张正在做的单是同一块，同时做会互相影响";
-            questions.insert("touch".to_owned(), choice(touch, names(open.iter(), "没有，可以同时做")));
-        }
+        let vague = "新单太笼统，看不出到底要改什么东西、想要什么结果".to_owned();
+        let mut own = BTreeMap::from([(VAGUE.to_owned(), Question::Likely { instructions: vague })]);
         if pipelines.len() > 1 && pipelines.iter().all(|pipeline| !pipeline.when.is_empty()) {
-            let options = pipelines.iter().map(|one| (one.id.to_string(), one.when.clone())).collect();
-            questions.insert("pipeline".to_owned(), choice("新单符合哪一种情况", options));
+            let criteria = pipelines.iter().map(|one| (one.id.to_string(), one.when.clone())).collect();
+            let instructions = "新单符合哪一种情况".to_owned();
+            own.insert(PIPELINE.to_owned(), Question::Choice { instructions, criteria });
         }
-        let orders = open.iter().chain(&done);
-        let orders =
-            orders.map(|one| (one.id.0.to_string(), (one.id, one.spec.title().to_owned()))).collect();
-        Self { state, questions, chosen, pipelines, orders }
+        let compared = known.chunks(AT_ONCE).map(|some| {
+            let about: BTreeMap<_, _> = some.iter().map(|one| (one.id.0.to_string(), &one.about)).collect();
+            let state = json!({ "新单": new, "已有的单": about });
+            Paper { state, questions: some.iter().map(Known::ask).collect() }
+        });
+        let alone = Paper { state: json!({ "新单": new }), questions: own };
+        let papers = [alone].into_iter().chain(compared).collect();
+        Self { papers, known, chosen, pipelines }
     }
 
     pub async fn ask(self, judge: &Judge) -> Advice {
-        match judge.ask(&self.state, &self.questions).await {
-            Ok(answers) => Advice { concerns: self.concerns(&answers), problem: None },
-            Err(problem) => {
-                warn!("接单时没查成。{problem}");
-                Advice { concerns: Vec::new(), problem: Some(problem.to_string()) }
+        let asking = self.papers.iter().map(|paper| judge.ask(&paper.state, &paper.questions));
+        let (mut answers, mut problem) = (Verdicts::new(), None);
+        for reply in join_all(asking).await {
+            match reply {
+                Ok(some) => answers.extend(some),
+                Err(reason) => {
+                    warn!("接单时没查成。{reason}");
+                    problem = Some(reason.to_string());
+                }
             }
         }
+        Advice { concerns: self.concerns(&answers), problem }
     }
 
     fn concerns(&self, answers: &Verdicts) -> Vec<Concern> {
-        let best = |name: &str| match answers.get(name) {
-            Some(Answer::Choice { choice, probabilities }) => {
-                Some((choice.as_str(), probabilities.get(choice).copied()?))
-            }
-            Some(Answer::Likely { .. }) | None => None,
-        };
-        let order = |name: &str, enough: f64| {
-            let (choice, sure) = best(name).filter(|(_, sure)| *sure >= enough)?;
-            let (order, title) = self.orders.get(choice)?;
-            Some((*order, title.clone(), sure))
-        };
-        let same = order("same", SURELY_SAME);
-        let touch = order("touch", SURELY_TOUCH)
-            .filter(|(order, ..)| same.as_ref().is_none_or(|(known, ..)| known != order));
-        let unclear = match answers.get("vague") {
-            Some(Answer::Likely { noul }) if *noul >= SURELY_VAGUE => Some(Concern::Unclear),
-            _ => None,
-        };
-        let elsewhere = best("pipeline")
-            .filter(|(choice, sure)| *sure >= SURELY_ELSEWHERE && *choice != self.chosen.as_str());
-        let elsewhere =
-            elsewhere.and_then(|(choice, _)| self.pipelines.iter().find(|one| one.id.as_str() == choice));
-        let same = same.map(|(order, title, sure)| Concern::Same { order, title, sure });
-        let touch = touch.map(|(order, title, sure)| Concern::Touch { order, title, sure });
-        let elsewhere = elsewhere.map(|one| Concern::Pipeline { id: one.id.clone(), name: one.name.clone() });
-        [same, touch, unclear, elsewhere].into_iter().flatten().collect()
+        let mut concerns: Vec<_> = self.known.iter().filter_map(|one| one.concern(answers)).collect();
+        concerns.sort_by(|one, other| {
+            let ((kind, sure), (other_kind, other_sure)) = (weight(one), weight(other));
+            kind.cmp(&other_kind).then(other_sure.total_cmp(&sure))
+        });
+        concerns.truncate(SHOWN);
+        if matches!(answers.get(VAGUE), Some(Answer::Likely { noul }) if *noul >= SURELY_VAGUE) {
+            concerns.push(Concern::Unclear);
+        }
+        if let Some(Answer::Choice { choice, probabilities }) = answers.get(PIPELINE)
+            && choice != self.chosen.as_str()
+            && probabilities.get(choice).is_some_and(|sure| *sure >= SURELY_ELSEWHERE)
+            && let Some(other) = self.pipelines.iter().find(|one| one.id.as_str() == choice)
+        {
+            concerns.push(Concern::Pipeline { id: other.id.clone(), name: other.name.clone() });
+        }
+        concerns
     }
 }

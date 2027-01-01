@@ -421,21 +421,21 @@ async fn play(client: Arc<Client>, github: GitHub) {
 async fn judge() -> Judge {
     let oracle = Oracle::start(|body| {
         let words = body.pointer("/state/新单").unwrap().to_string();
-        let open = body.pointer("/state/正在做的单").and_then(Value::as_object).unwrap();
-        let about = |word: &str| {
-            let found = open.iter().find(|(_, about)| about.as_str().is_some_and(|text| text.contains(word)));
-            found.map_or_else(|| "none".to_owned(), |(number, _)| number.clone())
-        };
         if words.contains("断网") {
             return (451, json!({}));
         }
-        let (same, touch) = (about("最高连击"), about("商店"));
+        let known = body.pointer("/state/已有的单").and_then(Value::as_object).cloned().unwrap_or_default();
         let mut said = Vec::new();
-        if words.contains("连击") {
-            said.push(("same", same.as_str(), 0.97));
-        }
-        if words.contains("商店") {
-            said.push(("touch", touch.as_str(), 0.93));
+        for (number, about) in &known {
+            let about = about.as_str().unwrap();
+            let both = |word: &str| words.contains(word) && about.contains(word);
+            if both("连击") {
+                said.push((number.as_str(), "same", 0.97));
+            } else if both("商店") {
+                said.push((number.as_str(), "touches", 0.93));
+            } else if both("存档") {
+                said.push((number.as_str(), "needs", 0.95));
+            }
         }
         if words.contains("海报") {
             said.push(("pipeline", "poster", 0.95));

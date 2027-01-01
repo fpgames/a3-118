@@ -113,6 +113,7 @@ pub enum Trouble {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Concern {
     Same { order: OrderId, title: String, sure: f64 },
+    Wait { order: OrderId, title: String, sure: f64 },
     Touch { order: OrderId, title: String, sure: f64 },
     Unclear,
     Pipeline { id: PipelineId, name: String },

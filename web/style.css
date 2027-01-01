@@ -1235,6 +1235,7 @@ textarea::placeholder {
 .sign.same {
   stroke: var(--warning);
 }
+.sign.wait,
 .sign.touch {
   stroke: var(--primary);
 }

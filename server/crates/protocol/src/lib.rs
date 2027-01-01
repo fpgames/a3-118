@@ -494,6 +494,7 @@ pub struct AdviceView {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConcernView {
     Same { order: u64, title: String, sure: u32 },
+    Wait { order: u64, title: String, sure: u32 },
     Touch { order: u64, title: String, sure: u32 },
     Unclear,
     Pipeline { pipeline: String, name: String },

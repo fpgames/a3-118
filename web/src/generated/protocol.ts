@@ -368,6 +368,12 @@ export const ConcernView = z.discriminatedUnion("kind", [
     sure: z.int().nonnegative(),
   }),
   z.object({
+    kind: z.literal("wait"),
+    order: z.int().nonnegative(),
+    title: z.string(),
+    sure: z.int().nonnegative(),
+  }),
+  z.object({
     kind: z.literal("touch"),
     order: z.int().nonnegative(),
     title: z.string(),
