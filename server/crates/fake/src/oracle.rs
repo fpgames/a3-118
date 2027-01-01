@@ -53,7 +53,7 @@ pub fn sure(body: &Value, wanted: &[(&str, &str, f64)]) -> Value {
                     .collect();
                 json!({ "type": "choice", "choice": choice, "probabilities": chances })
             } else {
-                json!({ "type": "noul", "noul": said.map_or(0.99, |(.., chance)| *chance) })
+                json!({ "type": "noul", "noul": said.map_or(0.01, |(.., chance)| *chance) })
             };
             (name.clone(), answer)
         })

@@ -68,14 +68,14 @@ async fn a_new_order_is_compared_with_the_ones_before_it_and_nothing_is_placed()
         });
     };
     let title = || "做一盏灯".to_owned();
-    says(vec![("same", done_name, 0.9), ("touch", open_name.clone(), 0.7), ("clear", String::new(), 0.1)]);
+    says(vec![("same", done_name, 0.9), ("touch", open_name.clone(), 0.7), ("vague", String::new(), 0.9)]);
     let same = ConcernView::Same { order: done, title: title(), sure: 90 };
     let touch = ConcernView::Touch { order: open, title: title(), sure: 70 };
     assert_eq!(server.advice(&new).await.concerns, [same, touch, ConcernView::Unclear]);
     says(vec![("same", open_name.clone(), 0.9), ("touch", open_name.clone(), 0.99)]);
     let same = ConcernView::Same { order: open, title: title(), sure: 90 };
     assert_eq!(server.advice(&new).await.concerns, [same], "说过是同一件事，就不再说撞车");
-    says(vec![("same", open_name.clone(), 0.79), ("touch", open_name, 0.59), ("clear", String::new(), 0.31)]);
+    says(vec![("same", open_name.clone(), 0.79), ("touch", open_name, 0.59), ("vague", String::new(), 0.79)]);
     assert_eq!(server.advice(&new).await.concerns, [], "拿不准就不说");
     assert_eq!(server.client().orders().await.unwrap().len(), placed, "只是问问，没有下单");
 }

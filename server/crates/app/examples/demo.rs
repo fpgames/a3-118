@@ -441,7 +441,7 @@ async fn judge() -> Judge {
             said.push(("pipeline", "poster", 0.95));
         }
         if words.contains("优化") {
-            said.push(("clear", "", 0.02));
+            said.push(("vague", "", 0.98));
         }
         (200, sure(body, &said))
     });

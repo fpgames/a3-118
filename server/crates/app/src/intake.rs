@@ -12,7 +12,7 @@ const WANT_LIMIT: usize = 200;
 const SURELY_SAME: f64 = 0.8;
 const SURELY_TOUCH: f64 = 0.6;
 const SURELY_ELSEWHERE: f64 = 0.8;
-const HARDLY_CLEAR: f64 = 0.3;
+const SURELY_VAGUE: f64 = 0.8;
 const NONE: &str = "none";
 
 pub(crate) struct Intake {
@@ -60,9 +60,9 @@ impl Intake {
             "做完的单": finished,
         });
 
-        let clear = "新单写清楚了要做什么、怎么算做好，不用再问就能开工";
+        let vague = "新单太笼统，看不出到底要改什么东西、想要什么结果";
         let mut questions =
-            BTreeMap::from([("clear".to_owned(), Question::Likely { instructions: clear.to_owned() })]);
+            BTreeMap::from([("vague".to_owned(), Question::Likely { instructions: vague.to_owned() })]);
         if !(open.is_empty() && done.is_empty()) {
             let same = "新单要的东西，和哪一张单要的是同一件事，那张做了新单就不用再做";
             let options = names(open.iter().chain(&done), "没有，是一件新的事");
@@ -107,8 +107,8 @@ impl Intake {
         let same = order("same", SURELY_SAME);
         let touch = order("touch", SURELY_TOUCH)
             .filter(|(order, ..)| same.as_ref().is_none_or(|(known, ..)| known != order));
-        let unclear = match answers.get("clear") {
-            Some(Answer::Likely { noul }) if *noul < HARDLY_CLEAR => Some(Concern::Unclear),
+        let unclear = match answers.get("vague") {
+            Some(Answer::Likely { noul }) if *noul >= SURELY_VAGUE => Some(Concern::Unclear),
             _ => None,
         };
         let elsewhere = best("pipeline")
