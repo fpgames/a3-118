@@ -58,6 +58,7 @@ fn order(stage: Stage) -> Order {
         commands: vec![],
         questions: 0,
         answers: vec![],
+        remarks: vec![],
         placed_at_ms: 1,
         merging: None,
         ci: a3_core::Ci::default(),

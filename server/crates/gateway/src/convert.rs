@@ -2,8 +2,8 @@ use a3_core::{
     Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Ci, CiRun, CiState, Code, Command, CommandKind,
     Config, Delivery, Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit, FitState, Given, MachineId,
     Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline, PipelineId, Project, Prompt,
-    PromptKind, Proposal, Question, Receipt, Reply, RepoId, Run, RunId, RunState, SessionId, Skill, Stage,
-    Step, StepId, StepKind, Tuning, Verdict, Wait,
+    PromptKind, Proposal, Question, Receipt, Remark, Reply, RepoId, Run, RunId, RunState, SessionId, Skill,
+    Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
@@ -191,6 +191,7 @@ pub(crate) fn command(command: wire::Command) -> Result<Command, NameError> {
         wire::Command::Back { to, note } => Command::Back { to: StepId::parse(&to)?, note },
         wire::Command::Retry { note } => Command::Retry { note },
         wire::Command::Answer { number, note } => Command::Answer { number, note },
+        wire::Command::Say { note, now } => Command::Say { note, now },
         wire::Command::Pause => Command::Pause,
         wire::Command::Resume => Command::Resume,
         wire::Command::Cancel => Command::Cancel,
@@ -204,6 +205,7 @@ fn command_kind(kind: CommandKind) -> wire::CommandKind {
         CommandKind::Back => wire::CommandKind::Back,
         CommandKind::Retry => wire::CommandKind::Retry,
         CommandKind::Answer => wire::CommandKind::Answer,
+        CommandKind::Say => wire::CommandKind::Say,
         CommandKind::Pause => wire::CommandKind::Pause,
         CommandKind::Resume => wire::CommandKind::Resume,
         CommandKind::Cancel => wire::CommandKind::Cancel,
@@ -261,7 +263,7 @@ fn review_view(review: &a3_core::Review) -> wire::ReviewView {
     }
 }
 
-pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire::OrderView {
+pub(crate) fn order(Shown { order, wait, hearing, machine }: Shown, owner: bool) -> wire::OrderView {
     let (step, can) = (order.standing_at().map(ToString::to_string), order.can());
     let OrderId(number) = order.id;
     let over = matches!(order.stage, Stage::Merged | Stage::Cancelling | Stage::Cancelled);
@@ -296,6 +298,8 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire:
         can: can.into_iter().filter(|kind| owner || *kind != CommandKind::Merge).map(command_kind).collect(),
         attempts: order.attempts.into_iter().map(attempt).collect(),
         answers: order.answers.into_iter().map(answer).collect(),
+        remarks: order.remarks.into_iter().map(remark).collect(),
+        hearing,
         placed_at_ms: order.placed_at_ms,
         ci: if over { None } else { ci(order.ci) },
         merging: order
@@ -384,6 +388,11 @@ fn attempt(attempt: Attempt) -> wire::AttemptView {
         at_ms: attempt.at_ms,
         used: attempt.used,
     }
+}
+
+fn remark(remark: Remark) -> wire::RemarkView {
+    let Remark { number, by, text, at_ms, seen, .. } = remark;
+    wire::RemarkView { number, by: by.to_string(), text, at_ms, seen }
 }
 
 fn answer(answer: Answer) -> wire::AnswerView {

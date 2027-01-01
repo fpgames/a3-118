@@ -10,6 +10,7 @@ mod formal;
 mod many;
 mod merge;
 mod ready;
+mod say;
 
 use std::{
     collections::BTreeSet,

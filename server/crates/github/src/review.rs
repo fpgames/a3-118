@@ -144,13 +144,16 @@ impl Workspace {
         }
         let steps: Vec<_> =
             order.pipeline.steps.iter().map(|step| json!({"id":step.id,"名称":step.name})).collect();
-        let materials = json!({
+        let mut materials = json!({
             "需求":order.spec,"步骤和验收":steps,"实测与验收记录":order.attempts,
             "问答":order.answers,"订单":repo["issue"],"标题":pr["title"],"说明":pr["body"],
             "修改时间":pr["lastEditedAt"],"转正记录":pr["timelineItems"],"讨论":comments,
             "审批":pr["reviews"],"行内讨论":pr["reviewThreads"],"主线规则":skill.words()
-        })
-        .to_string();
+        });
+        if !order.remarks.is_empty() {
+            materials["下单以后又说的，和需求冲突时以它为准"] = a3_core::remarks(&order.remarks).into();
+        }
+        let materials = materials.to_string();
         let url = format!("{}/pull/{pull}", self.url());
         let version = Version { url, base, head, materials: digest(&materials) };
         let brief = if review.version.as_ref() == Some(&version) {

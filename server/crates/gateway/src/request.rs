@@ -28,6 +28,7 @@ pub enum Call {
     Do(Box<Parcel>),
     Drop(RunId),
     Reply(Reply),
+    Nudge(Reply),
     Tidy { run: RunId, session: SessionId },
     Look(String),
     Probe(String),
@@ -38,6 +39,7 @@ pub struct Listening {
     pub repos: Vec<Checkout>,
     backlog: Vec<Parcel>,
     replies: Vec<Reply>,
+    nudges: Vec<Reply>,
     tidies: Vec<(RunId, SessionId)>,
     coming: mpsc::Receiver<Call>,
     expired: oneshot::Receiver<()>,
@@ -47,12 +49,12 @@ impl Listening {
     pub fn new(
         repos: Vec<Checkout>,
         backlog: Vec<Parcel>,
-        replies: Vec<Reply>,
+        (replies, nudges): (Vec<Reply>, Vec<Reply>),
         tidies: Vec<(RunId, SessionId)>,
         coming: mpsc::Receiver<Call>,
         expired: oneshot::Receiver<()>,
     ) -> Self {
-        Self { repos, backlog, replies, tidies, coming, expired }
+        Self { repos, backlog, replies, nudges, tidies, coming, expired }
     }
 
     pub fn open(&self) -> impl Iterator<Item = &RunId> {
@@ -62,6 +64,7 @@ impl Listening {
     pub fn calls(self) -> impl Stream<Item = Call> {
         stream::iter(self.backlog.into_iter().map(|parcel| Call::Do(Box::new(parcel))))
             .chain(stream::iter(self.replies.into_iter().map(Call::Reply)))
+            .chain(stream::iter(self.nudges.into_iter().map(Call::Nudge)))
             .chain(stream::iter(self.tidies.into_iter().map(|(run, session)| Call::Tidy { run, session })))
             .chain(ReceiverStream::new(self.coming))
             .take_until(self.expired)
@@ -208,6 +211,7 @@ pub struct Following {
 pub struct Shown {
     pub order: Order,
     pub wait: Option<Wait>,
+    pub hearing: bool,
     pub machine: Option<MachineId>,
 }
 
@@ -439,6 +443,12 @@ pub enum Request {
         reply: oneshot::Sender<Result<Receipt, Trouble>>,
     },
     Heard {
+        run: RunId,
+        machine: MachineId,
+        number: u32,
+        reply: oneshot::Sender<Result<Receipt, Refusal>>,
+    },
+    Nudged {
         run: RunId,
         machine: MachineId,
         number: u32,

@@ -14,6 +14,7 @@ const BREATH: Duration = Duration::from_millis(10);
 pub struct Machine {
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
+    remarks: Arc<Mutex<Vec<Value>>>,
     tidied: Arc<Mutex<Vec<Value>>>,
     task: JoinHandle<()>,
 }
@@ -98,6 +99,7 @@ impl Machine {
     pub fn versioned(server: &str, token: &str, script: Script, version: &'static str) -> Self {
         let (seen, replies) = (Arc::<Mutex<Vec<Value>>>::default(), Arc::<Mutex<Vec<Value>>>::default());
         let (server, token) = (server.to_owned(), token.to_owned());
+        let remarks = Arc::<Mutex<Vec<Value>>>::default();
         let (works, tidied) = (Mutex::default(), Arc::<Mutex<Vec<Value>>>::default());
         let hands = Hands {
             version,
@@ -106,10 +108,11 @@ impl Machine {
             script,
             seen: seen.clone(),
             replies: replies.clone(),
+            remarks: remarks.clone(),
             works,
             tidied: tidied.clone(),
         };
-        Self { seen, replies, tidied, task: tokio::spawn(hands.work()) }
+        Self { seen, replies, remarks, tidied, task: tokio::spawn(hands.work()) }
     }
 
     pub fn diligent(server: &str, token: &str) -> Self {
@@ -124,6 +127,10 @@ impl Machine {
         self.tidied.lock().unwrap().clone()
     }
 
+    pub fn remarks(&self) -> Vec<Value> {
+        self.remarks.lock().unwrap().clone()
+    }
+
     pub fn replies(&self) -> Vec<Value> {
         self.replies.lock().unwrap().clone()
     }
@@ -136,6 +143,7 @@ struct Hands {
     script: Script,
     seen: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<Vec<Value>>>,
+    remarks: Arc<Mutex<Vec<Value>>>,
     works: Mutex<BTreeMap<String, Value>>,
     tidied: Arc<Mutex<Vec<Value>>>,
 }
@@ -164,6 +172,7 @@ impl Hands {
                         "hello" => self.prepare(&http, &data).await,
                         "look" => self.look(&http, &data).await,
                         "reply" => self.hear(&http, data).await,
+                        "remark" => self.nudge(&http, data).await,
                         "tidy" => self.tidy(&http, data).await,
                         _ => {}
                     }
@@ -184,6 +193,14 @@ impl Hands {
         let run = asked.get("run").and_then(Value::as_str).unwrap().to_owned();
         self.tidied.lock().unwrap().push(asked);
         let url = format!("{}/v1/runs/{run}/tidied", self.server);
+        drop(http.post(url).bearer_auth(&self.token).send().await);
+    }
+
+    async fn nudge(&self, http: &reqwest::Client, remark: Value) {
+        let run = remark.get("run").and_then(Value::as_str).unwrap().to_owned();
+        let number = remark.get("number").and_then(Value::as_u64).unwrap();
+        self.remarks.lock().unwrap().push(remark);
+        let url = format!("{}/v1/runs/{run}/remarks/{number}", self.server);
         drop(http.post(url).bearer_auth(&self.token).send().await);
     }
 

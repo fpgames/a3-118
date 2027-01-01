@@ -1,5 +1,6 @@
 use a3_core::{
-    Answer, Attempt, Check, Checked, Choice, Code, Edit, File, OrderId, Person, Placing, StepKind, Verdict,
+    Answer, Attempt, Check, Checked, Choice, Code, Edit, File, OrderId, Person, Placing, Remark, StepKind,
+    Verdict,
 };
 use serde_json::json;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -89,6 +90,10 @@ pub(crate) fn attempt(attempt: &Attempt, step: &str, back: Option<&str>) -> Stri
         parts.push(table("| 产物 | 大小 | md5 |\n|---|---|---|", rows));
     }
     parts.join("\n\n")
+}
+
+pub(crate) fn remark(Remark { by, text, .. }: &Remark) -> String {
+    format!("**{by} 又说：**\n\n{text}")
 }
 
 pub(crate) fn answer(Answer { question, by, text, .. }: &Answer, step: &str) -> String {

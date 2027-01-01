@@ -9,6 +9,7 @@ pub mod event {
     pub const WORK: &str = "work";
     pub const DROPPED: &str = "dropped";
     pub const REPLY: &str = "reply";
+    pub const REMARK: &str = "remark";
     pub const PROBE: &str = "probe";
     pub const TIDY: &str = "tidy";
     pub const LOOK: &str = "look";
@@ -269,6 +270,15 @@ pub struct Asked {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RemarkView {
+    pub number: u32,
+    pub by: String,
+    pub text: String,
+    pub at_ms: u64,
+    pub seen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AnswerView {
     pub number: u32,
     pub step: String,
@@ -490,6 +500,7 @@ pub enum Command {
     Back { to: String, note: String },
     Retry { note: String },
     Answer { number: u32, note: String },
+    Say { note: String, now: bool },
     Pause,
     Resume,
     Cancel,
@@ -503,6 +514,7 @@ pub enum CommandKind {
     Back,
     Retry,
     Answer,
+    Say,
     Pause,
     Resume,
     Cancel,
@@ -667,6 +679,10 @@ pub struct OrderView {
     pub attempts: Vec<AttemptView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<AnswerView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remarks: Vec<RemarkView>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hearing: bool,
     pub placed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merging: Option<MergingView>,

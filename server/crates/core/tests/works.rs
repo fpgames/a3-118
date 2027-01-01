@@ -139,7 +139,7 @@ impl Yard {
                     waiting.extend(self.works.apply(repo.as_ref(), preparing, self.now_ms).unwrap().1);
                 }
                 Action::Drop { run, .. } => self.dropped.push(run),
-                Action::Write(_) | Action::Reply { .. } | Action::Tidy { .. } => {}
+                Action::Write(_) | Action::Reply { .. } | Action::Nudge { .. } | Action::Tidy { .. } => {}
             }
         }
     }

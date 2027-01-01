@@ -124,6 +124,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/runs/{run}/prompt", post(prompted))
         .route("/v1/runs/{run}/question", post(questioned))
         .route("/v1/runs/{run}/replies/{number}", post(heard))
+        .route("/v1/runs/{run}/remarks/{number}", post(nudged))
         .route("/v1/runs/{run}/tidied", post(tidied))
         .route("/v1/runs/{run}/code", post(push).layer(DefaultBodyLimit::max(CODE_LIMIT)))
         .route("/v1/runs/{run}/inputs", post(inputs))
@@ -487,6 +488,7 @@ async fn listen(
             Event::default().event(wire::event::DROPPED).json_data(dropped)
         }
         Call::Reply(reply) => Event::default().event(wire::event::REPLY).json_data(convert::reply(reply)),
+        Call::Nudge(reply) => Event::default().event(wire::event::REMARK).json_data(convert::reply(reply)),
         Call::Probe(token) => Event::default().event(wire::event::PROBE).json_data(token),
         Call::Tidy { run, session } => {
             let tidy = wire::Tidy { run: run.to_string(), session: session.to_string() };
@@ -801,6 +803,16 @@ async fn heard(
 ) -> Result<Json<wire::ResultReply>, Problem> {
     let run = RunId::parse(&run)?;
     let receipt = gate.ask(|reply| Request::Heard { run, machine, number, reply }).await??;
+    Ok(Json(convert::receipt(receipt)))
+}
+
+async fn nudged(
+    Machine(machine): Machine,
+    State(gate): State<Gate>,
+    Path((run, number)): Path<(String, u32)>,
+) -> Result<Json<wire::ResultReply>, Problem> {
+    let run = RunId::parse(&run)?;
+    let receipt = gate.ask(|reply| Request::Nudged { run, machine, number, reply }).await??;
     Ok(Json(convert::receipt(receipt)))
 }
 
