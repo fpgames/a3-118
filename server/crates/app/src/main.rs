@@ -1,15 +1,13 @@
 use std::{
-    collections::BTreeMap,
     env,
     io::{Write, stdout},
     net::SocketAddr,
     path::PathBuf,
     process::ExitCode,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
-use a3_decide::{Answer, Config as DecideConfig, Judge, Question, Settings as DecideSettings};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Stamped};
@@ -103,48 +101,6 @@ enum Command {
         #[arg(long, help = "预告升级所需的最低插件版本，输出核对清单")]
         prepare_plugin: Option<String>,
     },
-    #[command(about = "问决策模型一个现成的问题，看配置对不对")]
-    Decide(Decide),
-}
-
-#[derive(Args)]
-struct Decide {
-    #[arg(long = "decide-url", env = "A3_DECIDE_URL", default_value = "", help = "决策模型的完整地址")]
-    url: String,
-    #[arg(long = "decide-key", env = "A3_DECIDE_KEY", default_value = "", hide_env_values = true)]
-    key: String,
-    #[arg(long = "decide-model", env = "A3_DECIDE_MODEL", default_value = "")]
-    model: String,
-    #[arg(
-        long = "decide-ssh",
-        env = "A3_DECIDE_SSH",
-        default_value = "",
-        help = "直接连不上时，经哪台主机转，写成 用户@主机:端口。不写就直接连"
-    )]
-    ssh: String,
-    #[arg(
-        long = "decide-ssh-key",
-        env = "A3_DECIDE_SSH_KEY",
-        default_value = "",
-        hide_env_values = true,
-        help = "连中转主机的 ed25519 私钥，整个文件转成一行 base64"
-    )]
-    ssh_key: String,
-    #[arg(
-        long = "decide-ssh-host-key",
-        env = "A3_DECIDE_SSH_HOST_KEY",
-        default_value = "",
-        help = "中转主机的公钥，ssh-ed25519 开头。对不上就不连"
-    )]
-    ssh_host_key: String,
-}
-
-impl Decide {
-    fn judge(self) -> Result<Judge, Failure> {
-        let Self { url, key, model, ssh, ssh_key, ssh_host_key } = self;
-        let settings = DecideSettings { url, key, model, ssh, ssh_key, ssh_host_key };
-        Ok(Judge::new(DecideConfig::parse(&settings)?))
-    }
 }
 
 #[derive(Args)]
@@ -474,25 +430,7 @@ async fn start(command: Command) -> Result<(), Failure> {
             Ok(())
         }
         Command::Machines { server, prepare_plugin } => machines(&server.connect()?, prepare_plugin).await,
-        Command::Decide(settings) => try_deciding(&settings.judge()?).await,
     }
-}
-
-async fn try_deciding(judge: &Judge) -> Result<(), Failure> {
-    writeln!(stdout(), "{}", judge.way())?;
-    let state = serde_json::json!({
-        "正在做的单": "结算页的评分下面加一行「最高连击」",
-        "新来的单": "打完一局要能看到最大连击数",
-    });
-    let same =
-        Question::Likely { instructions: "新来的单和正在做的单要的是同一件事".to_owned() };
-    let started = Instant::now();
-    let answers = judge.ask(&state, &BTreeMap::from([("same".to_owned(), same)])).await?;
-    writeln!(stdout(), "通了，用了 {} 毫秒", started.elapsed().as_millis())?;
-    if let Some(Answer::Likely { noul }) = answers.get("same") {
-        writeln!(stdout(), "两张说法不同的重复订单，它认为是同一件事的把握：{:.0}%", noul * 100.0)?;
-    }
-    Ok(())
 }
 
 async fn machines(client: &Client, prepare_plugin: Option<String>) -> Result<(), Failure> {
