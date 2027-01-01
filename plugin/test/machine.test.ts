@@ -840,6 +840,18 @@ test("做到一半的插话马上递进正在忙的会话，只递一次，断�
   expect([...cindy.steered.keys()]).toEqual(["r1-remark-4", "r1-remark-5"]);
 });
 
+test("任务单还没轮到就先不插话，免得跑在任务单前面", async () => {
+  link.coming.push({ run: "r1", text: "做", delivers: true });
+  await steps(1);
+  cindy.finish("r1", { kind: "working", queued: true });
+  link.said.push({ run: "r1", number: 1, by: "someone", text: "灯罩要蓝的" });
+  await steps(3);
+  expect([cindy.steered.size, cindy.sent.size, link.nudges.length]).toEqual([0, 1, 0]);
+  cindy.finish("r1", { kind: "working" });
+  await steps(1);
+  expect([cindy.steered.size, link.nudges]).toEqual([1, ["r1 1"]]);
+});
+
 test("会话停着没交，插话就当新的一句发过去，等它做完再催", async () => {
   link.coming.push({ run: "r1", text: "做", delivers: true });
   await steps(1);

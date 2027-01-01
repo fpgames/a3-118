@@ -401,8 +401,9 @@ export function createMachine({ cindy, link, nowMs }: MachineNeeds): Machine {
     try {
       if (!note.team && number > note.nudged) {
         const [requestKey, text] = [`${run}-remark-${number}`, overheard(remark)];
-        const resting = (await cindy.getRun(note.hostRun)).kind === "answered";
-        if (resting && !(await cindy.isBusy(note.session))) {
+        const going = await cindy.getRun(note.hostRun);
+        if (going.kind === "working" && going.queued === true) return;
+        if (going.kind === "answered" && !(await cindy.isBusy(note.session))) {
           const session = await cindy.getSession(note.session);
           const hostRun = await cindy.send(session, requestKey, text);
           const fresh = { reminders: 0, quietSinceMs: undefined, nudged: number };
