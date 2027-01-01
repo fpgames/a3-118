@@ -11,7 +11,6 @@ publish = false
 [workspace.dependencies]
 aws-lc-rs = "1"
 a3-core = { path = "crates/core" }
-a3-decide = { path = "crates/decide" }
 a3-fake = { path = "crates/fake" }
 a3-files = { path = "crates/files" }
 a3-gateway = { path = "crates/gateway" }
@@ -28,7 +27,6 @@ percent-encoding = "2.3"
 proptest = "1.12"
 regex = "1.13"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "stream"] }
-russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-gcm"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
