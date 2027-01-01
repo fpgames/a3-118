@@ -134,6 +134,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/runs/{run}/files/{number}/open", get(open_file))
         .route("/v1/runs/{run}", get(show))
         .route("/v1/orders", get(orders).post(place))
+        .route("/v1/orders/check", post(advise))
         .route("/v1/orders/{order}", get(order))
         .route("/v1/orders/{order}/events", get(entries))
         .route("/v1/orders/{order}/commands", post(command))
@@ -876,6 +877,18 @@ async fn place(
     let (spec, by, owner) = (Spec::parse(convert::draft(placed))?, member.person, member.owner);
     let order = gate.at(member.repo, |reply| Local::Place { key, spec, by, pipeline, reply }).await??;
     Ok(Json(convert::order(order, owner)))
+}
+
+async fn advise(
+    Member { repo, .. }: Member,
+    State(gate): State<Gate>,
+    body: Body<wire::PlaceOrder>,
+) -> Result<Json<wire::AdviceView>, Problem> {
+    let Json(placed) = body?;
+    let pipeline = PipelineId::parse(&placed.pipeline)?;
+    let spec = Spec::parse(convert::draft(placed))?;
+    let advice = gate.at(repo, |reply| Local::Check { spec, pipeline, reply }).await??;
+    Ok(Json(convert::advice(advice)))
 }
 
 async fn orders(

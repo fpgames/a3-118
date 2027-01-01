@@ -8,8 +8,8 @@ use a3_core::{
 use a3_protocol as wire;
 
 use crate::{
-    Author, Bench, HandedIn, InputLink, Lent, Link, Offered, Offers, Parcel, Shopfront, Shown, Station,
-    Summary, Ticket,
+    Advice, Author, Bench, Concern, HandedIn, InputLink, Lent, Link, Offered, Offers, Parcel, Shopfront,
+    Shown, Station, Summary, Ticket,
 };
 
 pub(crate) fn work(Parcel { repo, author, work }: Parcel) -> wire::Work {
@@ -302,6 +302,24 @@ pub(crate) fn order(Shown { order, wait, machine }: Shown, owner: bool) -> wire:
             .merging
             .map(|merging| wire::MergingView { by: merging.by.to_string(), problem: merging.problem }),
     }
+}
+
+fn percent(sure: f64) -> u32 {
+    (0..=100).rev().find(|part| f64::from(*part) <= sure * 100.0 + 0.5).unwrap_or_default()
+}
+
+pub(crate) fn advice(Advice { concerns, problem }: Advice) -> wire::AdviceView {
+    let concern = |concern| match concern {
+        Concern::Same { order: OrderId(order), title, sure } => {
+            wire::ConcernView::Same { order, title, sure: percent(sure) }
+        }
+        Concern::Touch { order: OrderId(order), title, sure } => {
+            wire::ConcernView::Touch { order, title, sure: percent(sure) }
+        }
+        Concern::Unclear => wire::ConcernView::Unclear,
+        Concern::Pipeline { id, name } => wire::ConcernView::Pipeline { pipeline: id.to_string(), name },
+    };
+    wire::AdviceView { concerns: concerns.into_iter().map(concern).collect(), problem }
 }
 
 fn ci(Ci { runs, problem }: Ci) -> Option<wire::CiView> {

@@ -5,7 +5,9 @@ mod code;
 mod database;
 mod github;
 mod machine;
+mod oracle;
 
 pub use database::Database;
 pub use github::{BOT, Fault, GitHub, LOGIN, REPO, TOKEN, TOOL};
 pub use machine::{Machine, Script, catalog, delivered};
+pub use oracle::{Oracle, sure};

@@ -140,10 +140,13 @@ struct Decide {
 }
 
 impl Decide {
-    fn judge(self) -> Result<Judge, Failure> {
+    fn judge(self) -> Result<Option<Judge>, Failure> {
         let Self { url, key, model, ssh, ssh_key, ssh_host_key } = self;
         let settings = DecideSettings { url, key, model, ssh, ssh_key, ssh_host_key };
-        Ok(Judge::new(DecideConfig::parse(&settings)?))
+        if [&settings.url, &settings.key, &settings.model].iter().all(|setting| setting.is_empty()) {
+            return Ok(None);
+        }
+        Ok(Some(Judge::new(DecideConfig::parse(&settings)?)))
     }
 }
 
@@ -174,6 +177,8 @@ struct Serve {
     github: GitHub,
     #[command(flatten)]
     login: Login,
+    #[command(flatten)]
+    decide: Decide,
     #[arg(long, env = "A3_DATABASE_URL", default_value = "", hide_env_values = true)]
     database_url: String,
     #[arg(long, env = "A3_CODE_DIR", help = "推代码时放工作仓库的目录，丢了会重新拉")]
@@ -306,7 +311,7 @@ struct GitHub {
 }
 
 impl GitHub {
-    fn config(self, access: &Access, secrets: [String; 2]) -> Result<Option<GitHubConfig>, Failure> {
+    fn config(self, access: &Access, secrets: [String; 4]) -> Result<Option<GitHubConfig>, Failure> {
         let Self { repo, token, app_id, app_key, sign_key, api, web, lfs_hosts } = self;
         if [&repo, &token, &app_key, &sign_key].iter().all(|setting| setting.is_empty()) {
             return Ok(None);
@@ -399,12 +404,15 @@ async fn start(command: Command) -> Result<(), Failure> {
                 files,
                 github,
                 login,
+                decide,
                 database_url,
                 code_dir,
                 web,
             } = *settings;
             let access = Access::parse(&admin_token, &machines)?.owned_by(&owner)?;
-            let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
+            let secrets = [&files.key_secret, &login.secret, &decide.key, &decide.ssh_key].map(Clone::clone);
+            let github = github.config(&access, secrets)?;
+            let judge = decide.judge()?;
             let (keeping, people) = mpsc::unbounded_channel();
             let door = login.door(github.as_ref(), keeping)?;
             let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
@@ -419,9 +427,10 @@ async fn start(command: Command) -> Result<(), Failure> {
                 github = supply.is_some(),
                 login = door.is_some(),
                 database = store.is_some(),
+                decide = judge.as_ref().map(Judge::way),
                 "Server 启动了"
             );
-            let tools = Tools { storage, supply, door, people: Some(people), store };
+            let tools = Tools { storage, supply, door, people: Some(people), store, judge };
             let setup = Setup { access, world: World::real(), tools, web };
             Box::pin(serve(listener, setup, asked_to_stop())).await?;
             info!("Server 停下了");
@@ -467,7 +476,13 @@ async fn start(command: Command) -> Result<(), Failure> {
             Ok(())
         }
         Command::Machines { server, prepare_plugin } => machines(&server.connect()?, prepare_plugin).await,
-        Command::Decide(settings) => try_deciding(&settings.judge()?).await,
+        Command::Decide(settings) => {
+            let judge = settings.judge()?;
+            try_deciding(
+                &judge.ok_or("没有配决策模型，先填 A3_DECIDE_URL、A3_DECIDE_KEY 和 A3_DECIDE_MODEL")?,
+            )
+            .await
+        }
     }
 }
 

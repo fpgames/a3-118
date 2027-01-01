@@ -32,7 +32,7 @@
 | 订单 | `order` | 执行编号 | `run` |
 | 流水线 | `pipeline` | 锁 | `lease` |
 | 步骤 | `step` | 意见 | `feedback` |
-| 工头 | `foreman` | 证据 | `evidence` |
+| 接单 | `intake` | 证据 | `evidence` |
 | 机器 | `machine` | 工作仓库 | `workspace` |
 | 项目 | `repo` | 工厂的主人 | `owner` |
 

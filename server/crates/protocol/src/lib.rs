@@ -484,6 +484,22 @@ pub struct PlaceOrder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AdviceView {
+    pub concerns: Vec<ConcernView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConcernView {
+    Same { order: u64, title: String, sure: u32 },
+    Touch { order: u64, title: String, sure: u32 },
+    Unclear,
+    Pipeline { pipeline: String, name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
     Approve { note: String },
@@ -1119,6 +1135,7 @@ pub struct Protocol {
     pub pushed: Pushed,
     pub inputs: Inputs,
     pub place_order: PlaceOrder,
+    pub advice_view: AdviceView,
     pub command_order: CommandOrder,
     pub order_view: OrderView,
     pub shop: Shop,

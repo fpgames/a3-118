@@ -360,6 +360,30 @@ export const PlaceOrder = z.object({
 });
 export type PlaceOrder = z.infer<typeof PlaceOrder>;
 
+export const ConcernView = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("same"),
+    order: z.int().nonnegative(),
+    title: z.string(),
+    sure: z.int().nonnegative(),
+  }),
+  z.object({
+    kind: z.literal("touch"),
+    order: z.int().nonnegative(),
+    title: z.string(),
+    sure: z.int().nonnegative(),
+  }),
+  z.object({ kind: z.literal("unclear") }),
+  z.object({ kind: z.literal("pipeline"), pipeline: z.string(), name: z.string() }),
+]);
+export type ConcernView = z.infer<typeof ConcernView>;
+
+export const AdviceView = z.object({
+  concerns: z.array(ConcernView),
+  problem: z.string().nullable().optional(),
+});
+export type AdviceView = z.infer<typeof AdviceView>;
+
 export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("approve"), note: z.string() }),
   z.object({ kind: z.literal("back"), to: z.string(), note: z.string() }),

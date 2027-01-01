@@ -2,7 +2,7 @@
 
 [怎么部署和更新](../docs/tech/deploy.md)
 
-这里放 Docker 镜像的做法。Server 和 Web 在同一个镜像里，工头和机器不进 Docker。[主机自动更新](update.md)包括备份、检查和退回，默认关闭。
+这里放 Docker 镜像的做法。Server 和 Web 在同一个镜像里，机器不进 Docker。[主机自动更新](update.md)包括备份、检查和退回，默认关闭。
 
 | 文件 | 做什么 |
 |---|---|

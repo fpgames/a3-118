@@ -12,11 +12,12 @@ use a3_core::{
     Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Question, Receipt, Refusal, RepoId, Run,
     RunId, Site, Spec, Stage, Work, Works, Write,
 };
+use a3_decide::Judge;
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
-    Access, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following, HandedIn,
-    InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront, Shown,
-    Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
+    Access, Advice, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following,
+    HandedIn, InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront,
+    Shown, Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
 };
 use a3_github::{Door, GitHubError, Role, Stamped};
 use a3_protocol::Catalog;
@@ -32,6 +33,7 @@ use crate::{
     Supply, World,
     clerk::{Desk, Errand, Heard, Telling},
     feed::Feed,
+    intake::Intake,
     network::Network,
     world::{new_code, new_state},
 };
@@ -68,6 +70,7 @@ pub struct Tools {
     pub door: Option<Door>,
     pub people: Option<mpsc::UnboundedReceiver<Stamped>>,
     pub store: Option<Store>,
+    pub judge: Option<Judge>,
 }
 
 struct Shop {
@@ -100,6 +103,7 @@ pub struct Engine {
     telling: Telling,
     news: mpsc::Receiver<(RepoId, Heard)>,
     door: Option<Door>,
+    judge: Option<Judge>,
     people: Option<mpsc::UnboundedReceiver<Stamped>>,
     store: Option<Store>,
     feed: Feed,
@@ -116,7 +120,7 @@ pub struct Engine {
 
 impl Engine {
     pub async fn open(access: &Access, world: World, tools: Tools) -> Result<Self, StoreError> {
-        let Tools { storage, supply, door, people, mut store } = tools;
+        let Tools { storage, supply, door, people, mut store, judge } = tools;
         let (mut saved, mut recent, mut fresh) = (Saved::default(), Vec::new(), Vec::new());
         let keys = access.keys();
         let mut works = Works::new(access.machines().filter(|_| store.is_none()).cloned());
@@ -158,6 +162,7 @@ impl Engine {
             telling,
             news,
             door,
+            judge,
             people,
             store,
             feed: Feed::new(recent, saved.last_seq),
@@ -372,6 +377,19 @@ impl Engine {
     async fn local(&mut self, repo: RepoId, local: Local) {
         let Ok(factory) = self.works.at(&repo) else { return };
         match local {
+            Local::Check { spec, pipeline, reply } => {
+                let Some(judge) = self.judge.clone() else { return answer(reply, Ok(Advice::default())) };
+                let words = [spec.title(), spec.want(), spec.skip(), spec.done()];
+                let leak = self
+                    .supply
+                    .as_ref()
+                    .and_then(|supply| words.into_iter().find_map(|text| supply.screen.check(text).err()));
+                if let Some(leak) = leak {
+                    return answer(reply, Err(Trouble::NotPublic(leak.to_string())));
+                }
+                let intake = Intake::new(factory, &spec, pipeline);
+                self.visits.spawn(async move { answer(reply, Ok(intake.ask(&judge).await)) });
+            }
             Local::Place { key, spec, by, pipeline, reply } => {
                 self.place(repo, (key, spec, by, pipeline), reply).await;
             }
@@ -1310,7 +1328,7 @@ mod tests {
     async fn full_line_cannot_silently_lose_a_cancellation() {
         let machine = MachineId::parse("worker").expect("机器名");
         let access = Access::parse(&"a".repeat(40), &format!("worker={}", "m".repeat(40))).expect("配置");
-        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None };
+        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None, judge: None };
         let mut engine = Engine::open(&access, World::real(), tools).await.expect("启动");
         let line = engine.listen(machine.clone(), None).await.expect("连接");
         let calls = &engine.lines.get(&machine).expect("有连接").calls;

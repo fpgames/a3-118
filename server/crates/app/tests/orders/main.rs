@@ -7,6 +7,7 @@ mod ci;
 mod code;
 mod control;
 mod formal;
+mod intake;
 mod many;
 mod merge;
 mod ready;
@@ -22,6 +23,7 @@ use std::{
 };
 
 use a3_app::{Client, Pace, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
+use a3_decide::Judge;
 use a3_fake::{Database, Fault, GitHub, LOGIN, Machine, REPO, Script, TOKEN, delivered};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config, Door, LoginSettings, Settings};
@@ -81,6 +83,7 @@ struct Opening<'a> {
     later_ms: Arc<AtomicU64>,
     lfs_hosts: Vec<String>,
     refresh: Duration,
+    judge: Option<Judge>,
 }
 
 impl<'a> Opening<'a> {
@@ -96,6 +99,7 @@ impl<'a> Opening<'a> {
             later_ms: Arc::default(),
             lfs_hosts: Vec::new(),
             refresh: Duration::from_millis(50),
+            judge: None,
         }
     }
 
@@ -139,7 +143,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, supply, door, people: Some(people), store };
+        let tools = Tools { storage: None, supply, door, people: Some(people), store, judge: self.judge };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {

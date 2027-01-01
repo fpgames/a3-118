@@ -57,7 +57,7 @@ impl Transport for Memory {
 #[tokio::test]
 async fn same_engine_can_run_without_a_socket_and_stops_when_transport_returns() {
     let access = Access::parse(&"a".repeat(40), &format!("worker={}", "m".repeat(40))).unwrap();
-    let tools = Tools { storage: None, supply: None, door: None, people: None, store: None };
+    let tools = Tools { storage: None, supply: None, door: None, people: None, store: None, judge: None };
     let setup = Setup { access, world: World::real(), tools, web: None };
     timeout(Duration::from_secs(3), serve_with(Memory, setup, pending())).await.unwrap().unwrap();
 }

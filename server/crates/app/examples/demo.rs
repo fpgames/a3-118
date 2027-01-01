@@ -14,7 +14,8 @@ use std::{
 };
 
 use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
-use a3_fake::{Database, GitHub, LOGIN, REPO, catalog};
+use a3_decide::{Config as DecideConfig, Judge, Settings as DecideSettings};
+use a3_fake::{Database, GitHub, LOGIN, Oracle, REPO, catalog, sure};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
 use a3_github::{Config, Door, LoginSettings, Settings};
@@ -417,6 +418,38 @@ async fn play(client: Arc<Client>, github: GitHub) {
     pending::<()>().await;
 }
 
+async fn judge() -> Judge {
+    let oracle = Oracle::start(|body| {
+        let words = body.pointer("/state/新单").unwrap().to_string();
+        let open = body.pointer("/state/正在做的单").and_then(Value::as_object).unwrap();
+        let about = |word: &str| {
+            let found = open.iter().find(|(_, about)| about.as_str().is_some_and(|text| text.contains(word)));
+            found.map_or_else(|| "none".to_owned(), |(number, _)| number.clone())
+        };
+        if words.contains("断网") {
+            return (451, json!({}));
+        }
+        let (same, touch) = (about("最高连击"), about("商店"));
+        let mut said = Vec::new();
+        if words.contains("连击") {
+            said.push(("same", same.as_str(), 0.97));
+        }
+        if words.contains("商店") {
+            said.push(("touch", touch.as_str(), 0.93));
+        }
+        if words.contains("海报") {
+            said.push(("pipeline", "poster", 0.95));
+        }
+        if words.contains("优化") {
+            said.push(("clear", "", 0.02));
+        }
+        (200, sure(body, &said))
+    });
+    let (key, model) = ("sk-demo".to_owned(), "decision-model".to_owned());
+    let settings = DecideSettings { url: oracle.await.url, key, model, ..DecideSettings::default() };
+    Judge::new(DecideConfig::parse(&settings).unwrap())
+}
+
 async fn knock(http: reqwest::Client) {
     loop {
         let code = format!("a3k_{}", "7".repeat(64));
@@ -466,7 +499,8 @@ async fn main() {
     let people = Some(people);
     let supply = Some(Supply::new(config, code));
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
-    let tools = Tools { storage: Some(storage().await), supply, door, people, store };
+    let tools =
+        Tools { storage: Some(storage().await), supply, door, people, store, judge: Some(judge().await) };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };

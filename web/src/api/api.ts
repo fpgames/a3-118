@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AdviceView,
   Catalog,
   Choices,
   EventView,
@@ -46,6 +47,7 @@ export interface Api {
   readonly orders: () => Promise<Answer<OrderView[]>>;
   readonly order: (number: number) => Promise<Answer<OrderView>>;
   readonly events: (number: number) => Promise<Answer<EventView[]>>;
+  readonly advise: (order: PlaceOrder) => Promise<Answer<AdviceView>>;
   readonly place: (order: PlaceOrder) => Promise<Answer<OrderView>>;
   readonly command: (number: number, key: string, command: Command) => Promise<Answer<OrderView>>;
   readonly machines: () => Promise<Answer<MachineView[]>>;
@@ -152,6 +154,7 @@ export function createApi(send: typeof fetch, project?: string): Api {
     orders: () => ask(z.array(OrderView), `${here}/orders`),
     order: (number) => ask(OrderView, `${here}/orders/${number}`),
     events: (number) => ask(z.array(EventView), `${here}/orders/${number}/events`),
+    advise: (order) => ask(AdviceView, `${here}/orders/check`, order),
     place: (order) => ask(OrderView, `${here}/orders`, order),
     command: (number, key, command) =>
       ask(OrderView, `${here}/orders/${number}/commands`, { key, command } satisfies CommandOrder),

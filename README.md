@@ -11,7 +11,7 @@ An agent factory: place an order, get it built on a standard pipeline, and keep 
 ## 怎么运转
 
 1. **下单。** 写清要做什么、不做什么、怎么算做好。
-2. **选流水线。** 工头读订单，判断走哪条。
+2. **接单。** 下单时先提醒有没有重复、撞车和没写清楚。
 3. **执行。** 装了 [Cindy](https://github.com/makecindy/cindy) 的机器照流水线一步一步做，需要你看的时候停下来等你。
 
 ![一张订单怎么走](docs/images/order.png)
@@ -28,7 +28,7 @@ An agent factory: place an order, get it built on a standard pipeline, and keep 
 |---|---|---|
 | [`docs/`](docs) | 产品哲学、架构、设计和计划 | 已有 |
 | [`server/`](server/INDEX.md) | 收订单、派机器，把过程写进 GitHub。Rust | 第 1 步 |
-| [`plugin/`](plugin/INDEX.md) | Cindy 插件，用户、工头和机器装同一个。TypeScript | 第 1 步 |
+| [`plugin/`](plugin/INDEX.md) | Cindy 插件，用户和机器装同一个。TypeScript | 第 1 步 |
 | [`tools/`](tools/INDEX.md) | 检查和生成工具 | 第 1 步 |
 | [`pipelines/`](pipelines/INDEX.md) | 流水线的例子 | 第 4 步 |
 | [`deploy/`](deploy/INDEX.md) | Docker 部署和更新 | 第 10 步 |
