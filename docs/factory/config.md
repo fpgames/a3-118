@@ -148,10 +148,10 @@ docker compose run --rm server decide
 服务器直接连不上模型时，找一台连得上、又能用 SSH 登录的主机中转。只有问决策模型走它，GitHub 和存储照旧直接连。
 
 1. 单独生成一把钥匙，不要用平时登录的那把：`ssh-keygen -t ed25519 -N "" -f decide`。
-2. 在中转主机的 `authorized_keys` 里加一行，限定它只能转发到模型的地址：
+2. 在中转主机的 `authorized_keys` 里加一行，限定它只能转发到模型的地址，不能登录、跑命令和传文件。`command` 不能漏，只写 `restrict` 拦不住跑命令：
 
    ~~~text
-   restrict,port-forwarding,permitopen="api.example.com:443" ssh-ed25519 公钥
+   command="false",restrict,port-forwarding,permitopen="api.example.com:443" ssh-ed25519 公钥
    ~~~
 
 3. 私钥转成一行填进 `A3_DECIDE_SSH_KEY`：`base64 -w0 decide`。
