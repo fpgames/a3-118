@@ -56,7 +56,7 @@ export interface Session {
 }
 
 export type HostRun =
-  | { readonly kind: "working" }
+  | { readonly kind: "working"; readonly queued?: boolean }
   | { readonly kind: "answered"; readonly message: string }
   | { readonly kind: "failed"; readonly reason: string };
 

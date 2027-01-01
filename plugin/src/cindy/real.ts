@@ -640,6 +640,7 @@ function understand<T extends z.ZodType>(shape: T, answer: unknown, doing: strin
 function settle(run: z.infer<typeof Run>): HostRun {
   switch (run.status) {
     case "queued":
+      return { kind: "working", queued: true };
     case "running":
     case "stopping":
     case "reconciling":

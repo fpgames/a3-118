@@ -60,7 +60,10 @@ test("让会话停手时带着操作编号", async () => {
 test("还没有定论的状态不当成做完", async () => {
   const state = (run: unknown) => realCindy(raw({ getRun: () => Promise.resolve(run) }), unused).getRun("h1");
   for (const status of ["queued", "running", "stopping", "reconciling"]) {
-    expect(await state({ status })).toEqual({ kind: "working" });
+    expect(await state({ status })).toEqual({
+      kind: "working",
+      ...(status === "queued" ? { queued: true } : {}),
+    });
   }
   expect(await state({ status: "completed", outputMessageId: "m1" })).toEqual({
     kind: "answered",
