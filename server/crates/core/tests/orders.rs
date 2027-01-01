@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use a3_core::{
-    Action, Answer, App, Check, Checked, Choice, Code, Command, CommandKey, CommandKind, Config, Delivery,
-    Draft, Engine, Event, Factory, Fast, FileKind, FileName, Found, Kept, Machine, MachineId, Md5, Model,
-    News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome, Person, Pipeline, PipelineId, Placing, Prompt,
-    PromptKind, Pull, PullState, Question, Receipt, Refusal, Reply, Run, RunId, SessionId, Spec, Stage,
-    StepId, StepKey, Tuning, Verdict, Work, Write,
+    Action, Answer, App, Check, Checked, Choice, Ci, CiRun, CiState, Code, Command, CommandKey, CommandKind,
+    Config, Delivery, Draft, Engine, Event, Factory, Fast, FileKind, FileName, Found, Kept, Machine,
+    MachineId, Md5, Model, News, NewsKind, Offer, Order, OrderId, OrderKey, Outcome, Person, Pipeline,
+    PipelineId, Placing, Prompt, PromptKind, Pull, PullState, Question, Receipt, Refusal, Reply, Run, RunId,
+    SessionId, Spec, Stage, StepId, StepKey, Tuning, Verdict, Work, Write,
 };
 use proptest::prelude::*;
 
@@ -1544,6 +1544,21 @@ fn code_is_pushed_only_by_the_main_session_of_a_step_that_asks_for_it() {
     shop.command(1, Command::Cancel).unwrap();
     assert_eq!(by(&shop, mac(), "main"), Err(Refusal::AlreadyFinished(run.clone())));
     assert_eq!(shop.tries(pushed(&Code { commits: 3, ..code })), Err(Refusal::AlreadyFinished(run.clone())));
+}
+
+#[test]
+fn new_code_makes_the_old_checks_void() {
+    let mut shop = Shop::new("write");
+    let run = shop.sent[0].run.clone();
+    let passed = CiRun { state: CiState::Passed, name: "test".to_owned(), url: None };
+    let ci = Ci { runs: vec![passed], problem: None };
+    let seen = |order: u64| Event::Checked { seen: [(OrderId(order), ci.clone())].into() };
+    shop.does(seen(12));
+    assert_eq!(shop.order().ci, ci);
+    shop.does(seen(99));
+    let code = Code { commit: "a1".to_owned(), commits: 1, files: 1, added: 1, removed: 0 };
+    shop.does(Event::Pushed { run, machine: mac(), code });
+    assert_eq!(shop.order().ci, Ci::default(), "旧的检查不算数了");
 }
 
 fn after_acceptance() -> Shop {

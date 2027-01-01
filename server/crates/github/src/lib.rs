@@ -1,4 +1,5 @@
 mod api;
+mod ci;
 mod config;
 mod depot;
 mod door;

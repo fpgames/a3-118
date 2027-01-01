@@ -8,7 +8,7 @@ use std::{
 
 use axum::{
     Extension, Json, Router,
-    body::{Body, Bytes},
+    body::{Body, Bytes, to_bytes},
     extract::{Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
     middleware::{self, Next},
@@ -21,6 +21,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::{net::TcpListener, sync::Notify};
 
 use crate::{bigs::Bigs, code};
+mod ci;
 mod review;
 
 pub const REPO: &str = "someone/game";
@@ -88,6 +89,8 @@ struct Repo {
     down: bool,
     only_way: Option<&'static str>,
     no_merging: Option<&'static str>,
+    ci: BTreeMap<u64, Vec<(&'static str, &'static str)>>,
+    no_ci: bool,
     merges: Vec<String>,
     code: Option<PathBuf>,
     review: review::Trial,
@@ -531,13 +534,17 @@ async fn guard(State(shared): State<Shared>, request: Request<Body>, next: Next)
     if about_people {
         return next.run(request).await;
     }
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    let only_looks = path == "/graphql" && ci::asks(&body);
+    let request = Request::from_parts(parts, Body::from(body));
     let lost = || refuse(StatusCode::BAD_GATEWAY, "Server Error");
     let fault = {
         let mut repo = shared.repo();
         if repo.down && request.uri().path() != "/graphql" {
             return lost();
         }
-        if request.method() == Method::GET {
+        if request.method() == Method::GET || only_looks {
             None
         } else {
             let write = format!("{} {}", request.method(), request.uri().path());
@@ -775,6 +782,9 @@ async fn permission(State(shared): State<Shared>, Path(person): Path<String>) ->
 async fn ready(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
     if text(&body, "query").contains("FactoryReview") {
         return review::snapshot(&shared, &body);
+    }
+    if ci::asks(text(&body, "query").as_bytes()) {
+        return ci::seen(&shared, text(&body, "query"));
     }
     let id = body.pointer("/variables/id").and_then(Value::as_str).unwrap_or_default();
     let (node, number) = id.split_once('-').ok_or_else(missing)?;

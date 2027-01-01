@@ -3,6 +3,7 @@
 mod app;
 mod ask;
 mod big;
+mod ci;
 mod code;
 mod control;
 mod formal;
@@ -79,6 +80,7 @@ struct Opening<'a> {
     app_key: &'a str,
     later_ms: Arc<AtomicU64>,
     lfs_hosts: Vec<String>,
+    refresh: Duration,
 }
 
 impl<'a> Opening<'a> {
@@ -93,6 +95,7 @@ impl<'a> Opening<'a> {
             app_key: "",
             later_ms: Arc::default(),
             lfs_hosts: Vec::new(),
+            refresh: Duration::from_millis(50),
         }
     }
 
@@ -126,7 +129,8 @@ impl<'a> Opening<'a> {
         };
         let quick = Duration::from_millis(5);
         let pace = Pace {
-            refresh: Duration::from_millis(50),
+            refresh: self.refresh,
+            checking: Duration::from_millis(20),
             first_wait: quick,
             longest_wait: quick,
             tick: Duration::from_secs(1),

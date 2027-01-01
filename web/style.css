@@ -580,6 +580,67 @@ dialog .options {
 .returned {
   color: var(--pink);
 }
+.light {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.light circle {
+  fill: currentColor;
+  stroke: none;
+}
+.light .cut {
+  stroke: var(--ink);
+}
+.light.failed {
+  color: var(--error);
+}
+.light.running {
+  color: var(--primary);
+  animation: turn 1.1s linear infinite;
+}
+.light.passed {
+  color: var(--success);
+}
+.light.skipped,
+.light.unknown {
+  color: var(--spark);
+  stroke-width: 1.5;
+}
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.lights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.lights a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--glass-shine);
+  background: var(--glass-inset);
+  color: var(--white);
+  font-size: 15px;
+}
+.lights a:hover {
+  border-color: var(--secondary-edge);
+}
+.lights span {
+  overflow-wrap: anywhere;
+}
 
 @container (min-width: 480px) {
   .card.pictured {
@@ -2270,6 +2331,7 @@ dialog.wide {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+    animation: none !important;
   }
 }
 
