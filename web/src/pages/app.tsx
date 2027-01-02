@@ -25,7 +25,6 @@ import { Place } from "./place.tsx";
 import { Projects } from "./projects.tsx";
 import { Readiness } from "./readiness.tsx";
 import { Settings } from "./settings.tsx";
-import { Topology } from "./topology.tsx";
 
 const WHY: Readonly<Record<string, string>> = {
   denied: "这个 GitHub 账号在工厂的项目里都没有写入权限。找项目的管理员加上，再登录一次。",
@@ -48,6 +47,8 @@ interface Hall {
 }
 
 const LOOK_AGAIN_MS = 15_000;
+const MEASURE_AGAIN_MS = 5_000;
+const MEASURE_LIMIT_MS = 10_000;
 
 export function App({ send, open }: AppProps) {
   const api = useMemo(() => createApi(send), [send]);
@@ -132,29 +133,31 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
   const { me, projects } = hall;
   const [machines, setMachines] = useState<readonly MachineView[]>();
   const onMachines = kind === "machines" && me.owner;
-  const onTopology = kind === "topology" && me.owner;
   const onSettings = kind === "settings" && me.owner;
-  const onProjects = !onMachines && !onTopology && !onSettings;
+  const onProjects = !onMachines && !onSettings;
   const wanted = onMachines || (onProjects && me.owner && projects.length === 0);
   const knocks = useKnocks(api, onMachines);
   const look = async (): Promise<void> => {
-    const answer = await api.machines();
+    if (document.hidden) return;
+    const answer = await (onMachines ? api.topology(AbortSignal.timeout(MEASURE_LIMIT_MS)) : api.machines());
     if (answer.kind === "ok") setMachines(answer.value);
   };
   useEffect(() => {
     if (!wanted) return undefined;
-    void look();
-    const timer = setInterval(() => void look(), LOOK_AGAIN_MS);
+    const again = (): void => void look();
+    again();
+    const timer = setInterval(again, onMachines ? MEASURE_AGAIN_MS : LOOK_AGAIN_MS);
+    document.addEventListener("visibilitychange", again);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", again);
     };
-  }, [wanted]);
+  }, [wanted, onMachines]);
   const pages = [
     { path: "/projects", on: onProjects, name: "项目" },
     ...(me.owner
       ? [
           { path: "/machines", on: onMachines, name: "机器" },
-          { path: "/topology", on: onTopology, name: "拓扑" },
           { path: "/settings", on: onSettings, name: "设置" },
         ]
       : []),
@@ -174,10 +177,9 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
         </div>
         <Nav pages={pages} />
         <span class="gap" />
-        <Who api={api} me={me} live={onTopology ? undefined : true} />
+        <Who api={api} me={me} live />
       </header>
       <Again me={me} />
-      {onTopology && <Topology api={api} />}
       {onSettings && <Settings api={api} started={started} />}
       {onProjects && (
         <Projects
@@ -343,7 +345,7 @@ function Nav({ pages }: { readonly pages: readonly Page[] }) {
 interface WhoProps {
   readonly api: Api;
   readonly me: Me;
-  readonly live: boolean | undefined;
+  readonly live: boolean;
 }
 
 function Who({ api, me, live }: WhoProps) {
@@ -351,13 +353,11 @@ function Who({ api, me, live }: WhoProps) {
     <span class="who">
       <span class="mine" title={me.login}>
         <Face login={me.login} />
-        {live !== undefined && (
-          <span
-            class={`lamp ${live ? "" : "off"}`}
-            role="img"
-            aria-label={live ? "实时" : "断开了，正在重连"}
-          />
-        )}
+        <span
+          class={`lamp ${live ? "" : "off"}`}
+          role="img"
+          aria-label={live ? "实时" : "断开了，正在重连"}
+        />
       </span>
       <b>{me.login}</b>
       <IconButton

@@ -59,7 +59,7 @@ export function Foreman({ order, repo, nowMs, pipeline, ask }: ForemanProps) {
         </h2>
         <p>{reason}</p>
         {pipeline !== undefined && (
-          <span class="stat small-stat" title="更适合走这条流水线">
+          <span class="stat" title="更适合走这条流水线">
             <Icon kind="flow" />
             {pipeline}
           </span>

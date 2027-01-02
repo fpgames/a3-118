@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { why, type Answer, type Api } from "../api/api.ts";
-import type { KnockView, MachineView, Tuning } from "../generated/protocol.ts";
+import type { KnockView, MachineView, NetworkView, Tuning } from "../generated/protocol.ts";
 import { USUAL_LIMIT, away, freeName, modelText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { isReady, owner, readiness, short } from "../model/project.ts";
@@ -209,6 +209,19 @@ function Stranger({ knock: { number, name }, refuse, agree }: StrangerProps) {
   );
 }
 
+const date = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function dropped({ reconnects, disconnected_at_ms: last }: NetworkView): string {
+  const times = `工厂这次启动以来断线重连 ${reconnects} 次`;
+  return typeof last === "number" ? `${times}，最近一次 ${date.format(last)}` : times;
+}
+
 interface MachineProps {
   readonly machine: MachineView;
   readonly tune: (more: Partial<Tuning>) => void;
@@ -217,17 +230,18 @@ interface MachineProps {
 
 const follow =
   (path: string) =>
-  (event: Event): void => {
+  (event: MouseEvent): void => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     go(path);
   };
 
 function Machine({ machine, tune, open }: MachineProps) {
   const nowMs = useNow(1_000);
-  const { tuning, machine: name, doing, projects, version } = machine;
+  const { tuning, machine: name, online, doing, projects, version, network } = machine;
   const [foreman, gone] = [tuning.foreman === true, away(machine, nowMs)];
   return (
-    <section class={`tile ${machine.online ? "" : "away"}`}>
+    <section class={`tile ${online ? "" : "away"}`}>
       <header>
         <span class={`lamp ${lamp(machine)}`} role="img" aria-label={standing(machine, nowMs)} />
         <h2 title={standing(machine, nowMs)}>{name}</h2>
@@ -254,15 +268,16 @@ function Machine({ machine, tune, open }: MachineProps) {
       <div class="jobs">
         {doing.map((job) => {
           const path = within(job.repo ?? "", `/o/${job.order}`);
+          const state = job.prompted ? "在等你" : online ? "正在做" : "等它连上";
           return (
             <a
               key={path}
               class={job.prompted ? "yours" : ""}
               href={path}
-              title={job.prompted ? "在等你" : `正在做：${job.step}`}
+              title={`${state}：${job.step}`}
               onClick={follow(path)}
             >
-              <Light kind={job.prompted ? "waiting" : "running"} label={job.prompted ? "在等你" : "正在做"} />
+              <Light kind={job.prompted ? "waiting" : online ? "running" : "unknown"} label={state} />
               <b>{job.title}</b>
               <i>{clock(nowMs - job.since_ms)}</i>
             </a>
@@ -298,6 +313,18 @@ function Machine({ machine, tune, open }: MachineProps) {
           <Icon kind="plug" />
           {version ?? "?"}
         </li>
+        {online && network?.round_trip_ms != null && (
+          <li title="延迟，包括插件处理的时间">
+            <Icon kind="pulse" />
+            {network.round_trip_ms || "<1"} ms
+          </li>
+        )}
+        {network != null && network.reconnects > 0 && (
+          <li class="shaky" title={dropped(network)}>
+            <Icon kind="broken" />
+            {network.reconnects}
+          </li>
+        )}
       </ul>
     </section>
   );

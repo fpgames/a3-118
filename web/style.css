@@ -2528,209 +2528,18 @@ dialog.wide {
   white-space: pre-wrap;
 }
 
-.topology {
-  padding-bottom: 32px;
-}
-.hub,
-.branch {
-  background: var(--card);
-  border: 1px solid var(--glass-shine);
-}
-.hub,
-.hub h2,
-.station header {
-  display: flex;
-  align-items: center;
-}
-.hub {
-  flex-wrap: wrap;
-  gap: 12px 44px;
-  padding: 18px 24px;
-  background: var(--glass-inset);
-}
-.hub h2 {
-  gap: 14px;
-  font: 700 22px/30px var(--text);
-}
-.hub svg.rack {
-  width: 28px;
-  color: var(--spark);
-}
 .stat {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  color: var(--spark);
-  white-space: nowrap;
-}
-.stat b {
-  color: var(--white);
-  font: 800 26px/30px var(--digits);
-}
-.stat .icon {
-  width: 22px;
-  height: 22px;
-}
-.stat.small-stat {
   gap: 7px;
+  color: var(--spark);
   font-size: 14px;
   line-height: 20px;
+  white-space: nowrap;
 }
-.stat.small-stat .icon {
+.stat .icon {
   width: 17px;
   height: 17px;
-}
-.stat.live b {
-  color: var(--success);
-}
-.stat.going b {
-  color: var(--primary);
-}
-.stat.yours,
-.stat.yours b {
-  color: var(--pink);
-}
-.stat.short b {
-  color: var(--warning);
-}
-.branches {
-  --indent: 38px;
-  --start: 38px;
-  margin: 0 0 18px var(--indent);
-}
-.branch {
-  display: grid;
-  grid-template-columns: minmax(350px, 32%) minmax(0, 1fr);
-  position: relative;
-  top: 16px;
-  margin: 0 0 16px var(--start);
-  overflow-wrap: anywhere;
-}
-.branch::before,
-.branch::after {
-  position: absolute;
-  content: "";
-  left: calc(-1px - var(--start));
-  top: -17px;
-  height: 48px;
-  width: var(--start);
-  border-left: 1px solid var(--spark);
-  border-bottom: 1px solid var(--spark);
-}
-.branch:not(:last-child)::after {
-  top: 32px;
-  height: calc(100% - 31px);
-  border-bottom: none;
-}
-.station {
-  background: var(--glass-row);
-  padding: 18px 22px;
-}
-.station header {
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.station .lamp {
-  flex: none;
-}
-.station h2 {
-  font: 700 19px/26px var(--text);
-  max-width: calc(100% - 22px);
-}
-.station small {
-  margin-left: auto;
-  color: var(--spark);
-  font-size: 14px;
-}
-.station .stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 22px;
-  margin-top: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.assignments {
-  display: grid;
-  border-left: 1px solid var(--glass-edge);
-}
-.assignment {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 56px;
-  padding: 8px 24px;
-}
-.assignment + .assignment {
-  border-top: 1px solid var(--glass-edge);
-}
-.assignment strong {
-  flex: 1;
-  min-width: 0;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.assignment span {
-  color: var(--spark);
-  font-size: 14px;
-}
-.assignment time {
-  min-width: 52px;
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.assignment.yours span,
-.assignment.yours .light,
-.assignment.yours time {
-  color: var(--pink);
-}
-.assignment:hover,
-.assignment:focus-visible {
-  background: var(--glass-hot);
-}
-@media (min-width: 761px) and (max-width: 1180px) {
-  .top:has(nav.pages a:nth-child(5)) {
-    flex-wrap: wrap;
-    padding: 12px 0;
-    gap: 12px;
-  }
-  .top:has(nav.pages a:nth-child(5)) nav.pages {
-    order: 2;
-    flex: 1 1 100%;
-    background: var(--glass-inset);
-  }
-  .top:has(nav.pages a:nth-child(5)) nav.pages a {
-    flex: 1;
-    text-align: center;
-  }
-}
-@media (max-width: 980px) {
-  .branch {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .assignments {
-    border-left: 0;
-    border-top: 1px solid var(--glass-edge);
-  }
-}
-@media (max-width: 760px) {
-  .hub {
-    padding: 12px 14px;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .hub h2 {
-    font-size: 18px;
-    gap: 10px;
-  }
-  .branches {
-    --indent: 12px;
-    --start: 14px;
-  }
-  .station,
-  .assignment {
-    padding: 12px 14px;
-  }
 }
 
 .install {
@@ -3277,6 +3086,10 @@ input.six {
   width: 16px;
   height: 16px;
   color: var(--spark);
+}
+.facts .shaky,
+.facts .shaky .icon {
+  color: var(--warning);
 }
 .howto {
   padding: 36px 28px 26px;
