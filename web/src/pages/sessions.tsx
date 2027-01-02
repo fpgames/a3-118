@@ -132,10 +132,16 @@ function Configure({ saved, api, machines, refresh, close }: Settings & { readon
       />
     );
   return (
-    <Dialog title="会话设置" onClose={close}>
-      <div class="field">
-        <Segments label="会话类型" options={ROLES} chosen={role} choose={setRole} disabled={busy} />
-      </div>
+    <Dialog
+      title="会话设置"
+      onClose={close}
+      act={
+        <Big disabled={busy || changed.length === 0 || invalid !== undefined} onClick={() => void save()}>
+          {full ? "确认完全访问并保存" : "保存"}
+        </Big>
+      }
+    >
+      <Segments label="会话类型" options={ROLES} chosen={role} choose={setRole} disabled={busy} />
       <Field name="模型和思考强度">
         <button
           type="button"
@@ -196,14 +202,6 @@ function Configure({ saved, api, machines, refresh, close }: Settings & { readon
           {problem}
         </p>
       )}
-      <div class="dialog-foot">
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big disabled={busy || changed.length === 0 || invalid !== undefined} onClick={() => void save()}>
-          {full ? "确认完全访问并保存" : "保存"}
-        </Big>
-      </div>
     </Dialog>
   );
 }

@@ -54,7 +54,17 @@ export function Install({ api, view, refresh }: InstallProps) {
           title="绑定验证码"
           hint="以后重置工厂要用它。iPhone 存进「密码」，安卓用 Google Authenticator 这类 App。"
         >
-          <Bind api={api} bound={false} done={next} />
+          <Bind
+            api={api}
+            bound={false}
+            done={next}
+            frame={({ body, act }) => (
+              <div class="bind">
+                {body}
+                {act}
+              </div>
+            )}
+          />
         </Card>
       )}
       {view.step === "files" && <Storage api={api} next={next} />}
@@ -95,7 +105,7 @@ function Code({ api, next }: StepProps) {
     <Card title="填安装码" hint="8 位，只有管着这台主机的人看得到。">
       <Field name="安装码" flaw={flaw}>
         <input
-          class="six"
+          class="code"
           type="text"
           autocomplete="off"
           autocapitalize="characters"
@@ -390,6 +400,11 @@ function Storage({ api, next }: StepProps) {
       else setProblem(why(answer));
     });
   }, [api]);
+  const skip = async (): Promise<void> => {
+    const answer = await api.files({ kind: "later" });
+    if (answer.kind === "ok") next();
+    else setProblem(why(answer));
+  };
   return (
     <Card title="图片和视频存哪" hint="只交代码的可以先不配。">
       {problem !== "" && <p class="problem">{problem}</p>}
@@ -397,14 +412,19 @@ function Storage({ api, next }: StepProps) {
         <Files
           api={api}
           earlier={earlier === "none" ? undefined : earlier}
-          later="以后再说"
           done={next}
-          skip={() =>
-            void api.files({ kind: "later" }).then((answer) => {
-              if (answer.kind === "ok") next();
-              else setProblem(why(answer));
-            })
-          }
+          frame={({ body, act, aside, busy }) => (
+            <div class="bind">
+              {body}
+              {act}
+              <div class="quiet">
+                {aside}
+                <button type="button" disabled={busy} onClick={() => void skip()}>
+                  以后再说
+                </button>
+              </div>
+            </div>
+          )}
         />
       )}
     </Card>

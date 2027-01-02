@@ -68,7 +68,15 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
   const unchanged = enabled === saved.enabled && skill === saved.skill && merge === saved.auto_merge;
   const missing = enabled && (!skill || !skills?.includes(skill));
   return (
-    <Dialog title="PR 评审" onClose={close}>
+    <Dialog
+      title="PR 评审"
+      onClose={close}
+      act={
+        <Big disabled={busy || missing || unchanged} onClick={() => void save()}>
+          {merge ? "保存并授权" : "保存"}
+        </Big>
+      }
+    >
       <div class="checks">
         <label>
           <input
@@ -114,14 +122,6 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
           {problem}
         </p>
       )}
-      <div class="dialog-foot">
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big disabled={busy || missing || unchanged} onClick={() => void save()}>
-          {merge ? "保存并授权" : "保存"}
-        </Big>
-      </div>
     </Dialog>
   );
 }

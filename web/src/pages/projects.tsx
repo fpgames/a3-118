@@ -14,6 +14,8 @@ import { Light } from "../parts/light.tsx";
 import { Tick } from "../parts/tick.tsx";
 import { Begin } from "./begin.tsx";
 
+const ADD = "加一个项目";
+
 interface ProjectsProps {
   readonly api: Api;
   readonly machines: readonly MachineView[] | undefined;
@@ -65,7 +67,7 @@ export function Projects({ api, send, me, projects, machines, opening, refresh }
             <Project key={project.repo} project={project} />
           ))}
           {me.owner && (
-            <button type="button" class="tile more" title="加一个项目" aria-label="加一个项目" onClick={add}>
+            <button type="button" class="tile more" title={ADD} aria-label={ADD} onClick={add}>
               <Icon kind="plus" />
             </button>
           )}
@@ -133,7 +135,7 @@ function Project({ project }: { readonly project: ProjectView }) {
       <footer>
         <a href={board} onClick={follow(board)} title="看板" aria-label={`看板，${busyness(project)}`}>
           <Icon kind="flow" />
-          <b class={working > 0 ? "going" : "none"}>{working}</b>
+          <b class={working > 0 ? "" : "none"}>{working}</b>
           {asking > 0 && <em>{asking}</em>}
         </a>
         <a
@@ -143,7 +145,7 @@ function Project({ project }: { readonly project: ProjectView }) {
           aria-label={`机器，共 ${machines.length} 台，${online} 台在线`}
         >
           <Icon kind="monitor" />
-          <b class={online > 0 ? "live" : "short"}>
+          <b class={online > 0 ? "" : "none"}>
             {online}
             {machines.length > 0 && <small>/{machines.length}</small>}
           </b>
@@ -199,22 +201,35 @@ function Add({ api, send, refresh, close }: AddProps) {
   const nowhere = choices?.projects.length === 0 && typeof choices.problem !== "string";
   if (nowhere && page !== undefined)
     return (
-      <Dialog title="加一个项目" onClose={close}>
-        <p>工厂的 GitHub App 还没装到你的仓库上。</p>
-        <div class="dialog-foot">
-          <p />
-          <Big tone="secondary" onClick={close}>
-            算了
-          </Big>
+      <Dialog
+        title={ADD}
+        size="narrow"
+        onClose={close}
+        act={
           <Big onClick={() => window.open(page, "_blank", "noreferrer")}>
             <GitHubMark />
             去选仓库
           </Big>
-        </div>
+        }
+      >
+        <p>工厂的 GitHub App 还没装到你的仓库上。</p>
       </Dialog>
     );
   return (
-    <Dialog title="加一个项目" onClose={close}>
+    <Dialog
+      title={ADD}
+      onClose={close}
+      act={
+        <Big
+          disabled={repo === undefined}
+          onClick={() => {
+            setSettling(true);
+          }}
+        >
+          下一步
+        </Big>
+      }
+    >
       <input
         type="search"
         aria-label="搜项目名"
@@ -260,20 +275,6 @@ function Add({ api, send, refresh, close }: AddProps) {
         </p>
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big
-          disabled={repo === undefined}
-          onClick={() => {
-            setSettling(true);
-          }}
-        >
-          下一步
-        </Big>
-      </div>
     </Dialog>
   );
 }
@@ -323,7 +324,18 @@ function Settle({ api, send, repo, refresh, back, close }: SettleProps) {
   const ready = preview?.ready_made === true;
   const names = preview?.pipelines.map(({ name }) => name).join("、") ?? "";
   return (
-    <Dialog title={short(repo)} onClose={close}>
+    <Dialog
+      title={short(repo)}
+      no="上一步"
+      back={back}
+      busy={busy !== ""}
+      onClose={close}
+      act={
+        <Big disabled={busy !== "" || !preview} onClick={() => void add()}>
+          {busy === "" ? "加进来" : busy}
+        </Big>
+      }
+    >
       <div class="ticks">
         <h3>流水线</h3>
         {preview && typeof preview.problem === "string" && (
@@ -354,15 +366,6 @@ function Settle({ api, send, repo, refresh, back, close }: SettleProps) {
         </div>
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" disabled={busy !== ""} onClick={back}>
-          上一步
-        </Big>
-        <Big disabled={busy !== "" || !preview} onClick={() => void add()}>
-          {busy === "" ? "加进来" : busy}
-        </Big>
-      </div>
     </Dialog>
   );
 }

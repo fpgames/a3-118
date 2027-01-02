@@ -4,6 +4,7 @@ import type { OrderView, PipelineView } from "../generated/protocol.ts";
 import { choices } from "../model/order.ts";
 import { Big } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
+import { Field } from "../parts/field.tsx";
 import { Picker } from "../parts/picker.tsx";
 
 const FIELDS = [
@@ -13,7 +14,7 @@ const FIELDS = [
   ["done", "怎么算做好", 3, "检查的人会照着这里一条条看"],
 ] as const;
 const FOREMAN = { id: "foreman:", name: "工头来定", when: "", route: "工头看完再选", waiting: 0, busy: 0 };
-type Field = (typeof FIELDS)[number][0];
+type Part = (typeof FIELDS)[number][0];
 
 interface PlaceProps {
   readonly api: Api;
@@ -28,7 +29,7 @@ export function Place({ api, pipelines, foreman, chosen, placed, close }: PlaceP
   const key = useRef(freshKey("order"));
   const usual = pipelines.some((one) => one.id === chosen) ? chosen : (pipelines[0]?.id ?? "");
   const [pipeline, setPipeline] = useState(foreman ? FOREMAN.id : usual);
-  const [words, setWords] = useState<Readonly<Record<Field, string>>>({
+  const [words, setWords] = useState<Readonly<Record<Part, string>>>({
     title: "",
     want: "",
     skip: "",
@@ -36,6 +37,7 @@ export function Place({ api, pipelines, foreman, chosen, placed, close }: PlaceP
   });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const when = pipelines.find((one) => one.id === pipeline)?.when ?? "";
   const ready = FIELDS.every(([field]) => words[field].trim() !== "");
   const send = async (): Promise<void> => {
     setBusy(true);
@@ -50,17 +52,26 @@ export function Place({ api, pipelines, foreman, chosen, placed, close }: PlaceP
     else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
   return (
-    <Dialog title="下单" onClose={close}>
+    <Dialog
+      title="下单"
+      onClose={close}
+      aside={<p>会放到 GitHub 上，别写密钥和本机路径。</p>}
+      act={
+        <Big disabled={busy || !ready || pipeline === ""} onClick={() => void send()}>
+          {busy ? "正在下单" : "下单"}
+        </Big>
+      }
+    >
       <Picker
         choices={[...(foreman ? [FOREMAN] : []), ...choices(pipelines, [])]}
         chosen={pipeline}
         choose={setPipeline}
       />
-      <p class="hint">{pipelines.find((one) => one.id === pipeline)?.when}</p>
+      {when !== "" && <p class="hint">{when}</p>}
       {FIELDS.map(([field, name, rows, example]) => (
-        <label key={field}>
-          {name}
+        <Field key={field} name={name}>
           <textarea
+            aria-label={name}
             rows={rows}
             placeholder={example}
             maxLength={field === "title" ? 60 : 2_000}
@@ -70,18 +81,9 @@ export function Place({ api, pipelines, foreman, chosen, placed, close }: PlaceP
               setWords({ ...words, [field]: field === "title" ? value.replaceAll("\n", " ") : value });
             }}
           />
-        </label>
+        </Field>
       ))}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p>会放到 GitHub 上，别写密钥和本机路径。</p>
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big disabled={busy || !ready || pipeline === ""} onClick={() => void send()}>
-          {busy ? "正在下单" : "下单"}
-        </Big>
-      </div>
     </Dialog>
   );
 }

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { Catalog, Favorite, ListedModel, MachineView, Model } from "../generated/protocol.ts";
@@ -34,6 +35,7 @@ interface ModelsProps {
 }
 
 const BORROWED = "这个来源不是那台电脑自己的，常会弹卡片问你。弹了订单会显示「等你批准」，点掉就接着做。";
+const TITLE = "选模型";
 const SPEEDS = { off: "关", on: "开", ultra: "最快" } as const;
 
 export function Models({
@@ -64,19 +66,26 @@ export function Models({
       left = true;
     };
   }, [api, at, round, project]);
+  const from = machines.length > 1 && (
+    <Field name="看哪台机器的">
+      <Select
+        label="机器"
+        options={machines.map((one) => ({ id: one.machine, name: one.machine }))}
+        chosen={at}
+        choose={setAt}
+      />
+    </Field>
+  );
+  if (catalog)
+    return (
+      <Shelf catalog={catalog} chosen={chosen} without={without} choose={choose} close={close}>
+        {from}
+      </Shelf>
+    );
   return (
-    <Dialog title="选模型" wide onClose={close}>
-      {machines.length > 1 && (
-        <Field name="看哪台机器的">
-          <Select
-            label="机器"
-            options={machines.map((one) => ({ id: one.machine, name: one.machine }))}
-            chosen={at}
-            choose={setAt}
-          />
-        </Field>
-      )}
-      {!catalog && problem === "" && <p class="empty">正在问 {at} 有哪些模型…</p>}
+    <Dialog title={TITLE} size="wide" onClose={close}>
+      {from}
+      {problem === "" && <p class="empty">正在问 {at} 有哪些模型…</p>}
       {problem !== "" && (
         <div class="empty">
           <p class="problem">{problem}</p>
@@ -89,16 +98,16 @@ export function Models({
           </Small>
         </div>
       )}
-      {catalog && <Shelf catalog={catalog} chosen={chosen} without={without} choose={choose} close={close} />}
     </Dialog>
   );
 }
 
 interface ShelfProps extends Pick<ModelsProps, "chosen" | "without" | "choose" | "close"> {
   readonly catalog: Catalog;
+  readonly children: ComponentChildren;
 }
 
-function Shelf({ catalog, chosen, without, choose, close }: ShelfProps) {
+function Shelf({ catalog, chosen, without, choose, close, children }: ShelfProps) {
   const all = items(catalog);
   const [tab, setTab] = useState(ALL);
   const [search, setSearch] = useState("");
@@ -124,81 +133,91 @@ function Shelf({ catalog, chosen, without, choose, close }: ShelfProps) {
     else setProblem(refused);
   };
   return (
-    <div class="shelf">
-      <nav aria-label="从哪里挑">
-        {rails(catalog, all).map((rail) => (
-          <div key={rail.title}>
-            {rail.title !== "" && <p>{rail.title}</p>}
-            {rail.tabs.map(({ key, name, count }) => (
-              <button
-                key={key}
-                type="button"
-                aria-current={key === tab}
-                onClick={() => {
-                  setTab(key);
-                  list.current?.scrollTo(0, 0);
-                }}
-              >
-                <span>{name}</span>
-                <i>{count}</i>
-              </button>
-            ))}
-          </div>
-        ))}
-      </nav>
-      <div class="found">
-        <input
-          type="search"
-          placeholder="搜模型或供应商"
-          aria-label="搜模型或供应商"
-          value={search}
-          onInput={(event) => {
-            setSearch(event.currentTarget.value);
-          }}
-        />
-        <div ref={list} role="listbox" aria-label="模型">
-          {found.length === 0 && <p class="empty">没有找到</p>}
-          {found.map((section) => (
-            <section key={section.key}>
-              {section.title !== "" && <h3>{section.title}</h3>}
-              {section.problem !== undefined && <p class="hint">{section.problem}</p>}
-              {section.items.map((item) => (
+    <Dialog
+      title={TITLE}
+      size="wide"
+      onClose={close}
+      aside={
+        chosen && (
+          <p class="quiet">
+            <button type="button" disabled={busy} onClick={() => void finish(undefined)}>
+              {without}
+            </button>
+          </p>
+        )
+      }
+      act={
+        <Big disabled={!choice || busy} onClick={() => void finish(choice && modelOf(choice))}>
+          {busy ? "正在记" : "就用这个"}
+        </Big>
+      }
+    >
+      {children}
+      <div class="shelf">
+        <nav aria-label="从哪里挑">
+          {rails(catalog, all).map((rail) => (
+            <div key={rail.title}>
+              {rail.title !== "" && <p>{rail.title}</p>}
+              {rail.tabs.map(({ key, name, count }) => (
                 <button
-                  key={item.key}
+                  key={key}
                   type="button"
-                  role="option"
-                  aria-selected={item.key === choice?.item.key}
+                  aria-current={key === tab}
                   onClick={() => {
-                    setChoice(begin(item, liked(item)));
+                    setTab(key);
+                    list.current?.scrollTo(0, 0);
                   }}
                 >
-                  <b>{item.name}</b>
-                  <small>
-                    {[...new Set(item.engines.map((one) => one.engine_name))].join(" · ")}
-                    {tab === ALL || section.title !== "" ? "" : `，${item.source}`}
-                  </small>
+                  <span>{name}</span>
+                  <i>{count}</i>
                 </button>
               ))}
-            </section>
+            </div>
           ))}
+        </nav>
+        <div class="found">
+          <input
+            type="search"
+            placeholder="搜模型或供应商"
+            aria-label="搜模型或供应商"
+            value={search}
+            onInput={(event) => {
+              setSearch(event.currentTarget.value);
+            }}
+          />
+          <div ref={list} role="listbox" aria-label="模型">
+            {found.length === 0 && <p class="empty">没有找到</p>}
+            {found.map((section) => (
+              <section key={section.key}>
+                {section.title !== "" && <h3>{section.title}</h3>}
+                {section.problem !== undefined && <p class="hint">{section.problem}</p>}
+                {section.items.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="option"
+                    aria-selected={item.key === choice?.item.key}
+                    onClick={() => {
+                      setChoice(begin(item, liked(item)));
+                    }}
+                  >
+                    <b>{item.name}</b>
+                    <small>
+                      {[...new Set(item.engines.map((one) => one.engine_name))].join(" · ")}
+                      {tab === ALL || section.title !== "" ? "" : `，${item.source}`}
+                    </small>
+                  </button>
+                ))}
+              </section>
+            ))}
+          </div>
         </div>
+        <aside>
+          {choice && <Tune choice={choice} change={setChoice} />}
+          {problem !== "" && <p class="problem">{problem}</p>}
+        </aside>
       </div>
-      <aside>
-        {choice && <Tune choice={choice} change={setChoice} />}
-        {problem !== "" && <p class="problem">{problem}</p>}
-        <div class="shelf-foot">
-          <Big disabled={!choice || busy} onClick={() => void finish(choice && modelOf(choice))}>
-            {busy ? "正在记" : "就用这个"}
-          </Big>
-          {chosen && (
-            <Small disabled={busy} onClick={() => void finish(undefined)}>
-              {without}
-            </Small>
-          )}
-          <Small onClick={close}>算了</Small>
-        </div>
-      </aside>
-    </div>
+    </Dialog>
   );
 }
 

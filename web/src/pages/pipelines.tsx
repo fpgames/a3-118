@@ -371,7 +371,7 @@ function Bench(props: BenchProps) {
         />
       )}
       {admin && changed && (
-        <footer>
+        <footer class="bench-foot">
           <p class={bad ? "problem" : ""}>{said}</p>
           <Small
             disabled={busy}
@@ -425,18 +425,19 @@ function Drop({ api, pipeline, running, settled, close }: DropProps) {
     await settled();
   };
   return (
-    <Dialog title={`删掉「${pipeline.name}」`} danger onClose={close}>
-      {running > 0 && <p>在走它的 {running} 张订单照原来的做完。</p>}
-      {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
+    <Dialog
+      title={`删掉「${pipeline.name}」`}
+      size="narrow"
+      danger
+      onClose={close}
+      act={
         <Big tone="danger" disabled={busy} onClick={() => void send()}>
           {busy ? "正在删" : "删掉"}
         </Big>
-      </div>
+      }
+    >
+      {running > 0 && <p>在走它的 {running} 张订单照原来的做完。</p>}
+      {problem !== "" && <p class="problem">{problem}</p>}
     </Dialog>
   );
 }

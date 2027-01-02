@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { why, type Answer, type Api } from "../api/api.ts";
 import type { KnockView, MachineView, NetworkView, Tuning } from "../generated/protocol.ts";
@@ -26,6 +27,10 @@ interface MachinesProps {
 }
 
 const PLUGIN = "https://github.com/fpgames/a3-118";
+const DOWNLOADS = [
+  { name: "Git", url: "https://git-scm.com/downloads" },
+  { name: "Cindy", url: "https://cindy.app" },
+] as const;
 
 function lamp({ online, tuning, projects }: MachineView): string {
   if (!online) return "off";
@@ -103,45 +108,50 @@ export function Machines({ api, machines, knocks, idle, refresh }: MachinesProps
         </Begin>
       )}
       {empty && waiting.length === 0 && (
-        <section class="panel howto">
-          <HowTo />
-          <p class="expecting">
+        <HowTo>
+          <li class="tile more">
             <Light kind="running" />
             等它来敲门
-          </p>
-        </section>
+          </li>
+        </HowTo>
       )}
-      <div class="tiles">
-        {waiting.map((one) => (
-          <Stranger
-            key={one.number}
-            knock={one}
-            refuse={() =>
-              void api.turnAway(one.number).then((answer) => {
-                tell(answer);
-                if (answer.kind === "ok") drop(one.number);
-              })
-            }
-            agree={() => {
-              setChosen(one);
-            }}
-          />
-        ))}
-        {machines.map((machine) => (
-          <Machine
-            key={machine.machine}
-            machine={machine}
-            tune={(more) =>
-              void tune(machine, more).then((refused) => {
-                setProblem(refused ?? "");
-              })
-            }
-            open={() => {
-              setAsked({ kind: "tune", machine: machine.machine });
-            }}
-          />
-        ))}
-      </div>
+      {waiting.length > 0 && (
+        <div class="tiles">
+          {waiting.map((one) => (
+            <Stranger
+              key={one.number}
+              knock={one}
+              refuse={() =>
+                void api.turnAway(one.number).then((answer) => {
+                  tell(answer);
+                  if (answer.kind === "ok") drop(one.number);
+                })
+              }
+              agree={() => {
+                setChosen(one);
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {!empty && (
+        <div class="tiles">
+          {machines.map((machine) => (
+            <Machine
+              key={machine.machine}
+              machine={machine}
+              tune={(more) =>
+                void tune(machine, more).then((refused) => {
+                  setProblem(refused ?? "");
+                })
+              }
+              open={() => {
+                setAsked({ kind: "tune", machine: machine.machine });
+              }}
+            />
+          ))}
+        </div>
+      )}
       {chosen !== undefined && (
         <Admit
           api={api}
@@ -334,37 +344,50 @@ interface GuideProps {
   readonly close: () => void;
 }
 
-function HowTo() {
+interface WayProps {
+  readonly icon: "monitor" | "plug" | "link";
+  readonly name: string;
+  readonly children: ComponentChildren;
+}
+
+function Way({ icon, name, children }: WayProps) {
+  return (
+    <li class="tile">
+      <h2>
+        <Icon kind={icon} />
+        {name}
+      </h2>
+      <div>{children}</div>
+    </li>
+  );
+}
+
+function HowTo({ children }: { readonly children?: ComponentChildren }) {
   return (
     <ol class="ways">
-      <li>
-        <Icon kind="monitor" />
-        <b>装 Git 和 Cindy</b>
-      </li>
-      <li>
-        <Icon kind="plug" />
-        <b>从 GitHub Release 装插件</b>
+      <Way icon="monitor" name="装 Git 和 Cindy">
+        {DOWNLOADS.map(({ name, url }) => (
+          <a key={name} class="chip" href={url} target="_blank" rel="noreferrer">
+            {name}
+            <Icon kind="out" />
+          </a>
+        ))}
+      </Way>
+      <Way icon="plug" name="从 GitHub Release 装插件">
         <CopyChip label="插件的地址" text={PLUGIN} />
-      </li>
-      <li>
-        <Icon kind="link" />
-        <b>在插件设置里连接</b>
+      </Way>
+      <Way icon="link" name="在插件设置里连接">
         <CopyChip label="工厂的地址" text={location.host} />
-      </li>
+      </Way>
+      {children}
     </ol>
   );
 }
 
 function Guide({ close }: GuideProps) {
   return (
-    <Dialog title="加一台机器" wide onClose={close}>
+    <Dialog title="加一台机器" size="wide" no="好了" onClose={close}>
       <HowTo />
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          好了
-        </Big>
-      </div>
     </Dialog>
   );
 }
@@ -393,7 +416,16 @@ function Admit({ api, knock: { number, name: computer }, usual, done, close }: A
     close();
   };
   return (
-    <Dialog title={computer ?? number} onClose={close}>
+    <Dialog
+      title={computer ?? number}
+      size="narrow"
+      onClose={close}
+      act={
+        <Big disabled={busy || name.trim() === ""} onClick={() => void send()}>
+          {busy ? "正在接" : "同意"}
+        </Big>
+      }
+    >
       <p>那台电脑的插件设置里也是 {number}，再点同意。</p>
       <Field name="名字" flaw={problem === "" ? undefined : problem} hint="小写字母、数字和连字符">
         <input
@@ -409,15 +441,6 @@ function Admit({ api, knock: { number, name: computer }, usual, done, close }: A
           }}
         />
       </Field>
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big disabled={busy || name.trim() === ""} onClick={() => void send()}>
-          {busy ? "正在接" : "同意"}
-        </Big>
-      </div>
     </Dialog>
   );
 }
@@ -453,7 +476,18 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
       />
     );
   return (
-    <Dialog title={`${name} 的设置`} onClose={close}>
+    <Dialog
+      title={`${name} 的设置`}
+      no="好了"
+      onClose={close}
+      aside={
+        <p class="quiet">
+          <button type="button" class="risky" onClick={remove}>
+            移除这台机器
+          </button>
+        </p>
+      }
+    >
       <Field name="同时做几张">
         <Segments
           label="同时做几张"
@@ -505,16 +539,6 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
         </Field>
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p class="quiet">
-          <button type="button" class="risky" onClick={remove}>
-            移除这台机器
-          </button>
-        </p>
-        <Big tone="secondary" onClick={close}>
-          好了
-        </Big>
-      </div>
     </Dialog>
   );
 }
@@ -535,18 +559,19 @@ function Remove({ api, machine, refresh, close }: RemoveProps) {
     else setProblem(why(answer));
   };
   return (
-    <Dialog title={`移除 ${machine.machine}`} danger onClose={close}>
-      <p>手上没做完的订单会换一台机器接着做。</p>
-      {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
+    <Dialog
+      title={`移除 ${machine.machine}`}
+      size="narrow"
+      danger
+      onClose={close}
+      act={
         <Big tone="danger" onClick={() => void send()}>
           移除
         </Big>
-      </div>
+      }
+    >
+      <p>手上没做完的订单会换一台机器接着做。</p>
+      {problem !== "" && <p class="problem">{problem}</p>}
     </Dialog>
   );
 }

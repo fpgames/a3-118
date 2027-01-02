@@ -1,17 +1,35 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
+import { Big } from "./button.tsx";
 
 interface DialogProps {
   readonly title: string;
+  readonly size?: "narrow" | "wide" | undefined;
   readonly danger?: boolean;
-  readonly wide?: boolean;
+  readonly no?: string;
+  readonly back?: () => void;
+  readonly busy?: boolean | undefined;
+  readonly act?: ComponentChildren;
+  readonly aside?: ComponentChildren;
   readonly onClose: () => void;
-  readonly children: ComponentChildren;
+  readonly children?: ComponentChildren;
 }
 
-export function Dialog({ title, danger = false, wide = false, onClose, children }: DialogProps) {
+export function Dialog(props: DialogProps) {
+  const {
+    title,
+    size = "",
+    danger = false,
+    no = "算了",
+    busy = false,
+    act,
+    aside,
+    onClose,
+    children,
+  } = props;
+  const { back = onClose } = props;
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => {
@@ -21,7 +39,7 @@ export function Dialog({ title, danger = false, wide = false, onClose, children 
   return (
     <dialog
       ref={ref}
-      class={`${danger ? "danger" : ""} ${wide ? "wide" : ""}`}
+      class={`${danger ? "danger" : ""} ${size}`}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
@@ -29,7 +47,14 @@ export function Dialog({ title, danger = false, wide = false, onClose, children 
       }}
     >
       <h2>{title}</h2>
-      {children}
+      <div class="dialog-body">{children}</div>
+      <footer>
+        {aside}
+        <Big tone="secondary" disabled={busy} onClick={back}>
+          {no}
+        </Big>
+        {act}
+      </footer>
     </dialog>
   );
 }
