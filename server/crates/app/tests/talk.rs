@@ -330,17 +330,21 @@ async fn a_machine_steps_aside_to_renew_and_gets_its_work_once_it_is_back() {
     let mut line = Line::open_as(&server, &mac(), "?version=8.0.0&renews=itself").await;
     clock.fetch_add(20 * 60_000, Ordering::Relaxed);
     assert_eq!(line.next().await.unwrap(), ("renew".to_owned(), json!({})));
-    let renewal = async |name: &str| {
+    let view = async |name: &str| {
         let machines = server.client().machines().await.unwrap();
-        machines.into_iter().find(|view| view.machine == name).unwrap().renewal
+        machines.into_iter().find(|view| view.machine == name).unwrap()
     };
+    let renewal = async |name: &str| view(name).await.renewal;
     assert_eq!(renewal("mac").await, Some(Renewal::Going));
     let asked = server.say("mac", "在吗", None).await;
     let other = server.say("win", "在吗", None).await;
     assert_eq!(stuck.work().await.run, other, "不会自动更新的机器没被叫走，照常干活");
     drop(line);
-    clock.fetch_add(10 * 60_000, Ordering::Relaxed);
     timeout(SOON, async {
+        while view("mac").await.online {
+            sleep(Duration::from_millis(20)).await;
+        }
+        clock.fetch_add(10 * 60_000, Ordering::Relaxed);
         while renewal("mac").await != Some(Renewal::Stuck) {
             sleep(Duration::from_millis(20)).await;
         }
