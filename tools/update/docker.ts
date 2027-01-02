@@ -127,7 +127,7 @@ function prepare(target: Release) {
   try {
     docker(["image", "inspect", "--format", "{{.Id}}", ref]);
   } catch {
-    docker(["pull", ref], { timeout: 180_000 });
+    docker(["pull", ref], { timeout: 600_000 });
   }
   docker(["run", "--pull", "never", "--network", "none", "--rm", ref, "--version"]);
 }
