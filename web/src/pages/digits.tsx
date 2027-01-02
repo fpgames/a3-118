@@ -4,6 +4,7 @@ import type { Binding } from "../generated/protocol.ts";
 import { Big } from "../parts/button.tsx";
 import { Copy } from "../parts/copy.tsx";
 import { Field } from "../parts/field.tsx";
+import { useTouch } from "../parts/hooks.ts";
 import { Qr } from "../parts/qr.tsx";
 
 const LENGTH = 6;
@@ -51,6 +52,7 @@ export function Bind({ api, bound, done }: BindProps) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [flaw, setFlaw] = useState<string>();
+  const touch = useTouch();
   const start = async (old?: string): Promise<void> => {
     const answer = await api.bind(old);
     if (answer.kind === "ok") setBinding(answer.value);
@@ -85,12 +87,21 @@ export function Bind({ api, bound, done }: BindProps) {
   if (!binding) return <p class={flaw === undefined ? "hint" : "problem"}>{flaw ?? "正在准备…"}</p>;
   return (
     <div class="bind">
-      <a class="small touch" href={binding.link}>
-        加到这台手机的「密码」里
-      </a>
-      <Qr text={binding.link} label="用手机扫的二维码" />
+      {touch ? (
+        <>
+          <a class="small" href={binding.link}>
+            加到这台手机上
+          </a>
+          <details>
+            <summary>用另一台手机扫</summary>
+            <Qr text={binding.link} label="用另一台手机扫的二维码" />
+          </details>
+        </>
+      ) : (
+        <Qr text={binding.link} label="用手机扫的二维码" />
+      )}
       <details>
-        <summary>扫不了，手动填</summary>
+        <summary>{touch ? "点了没反应，手动填" : "扫不了，手动填"}</summary>
         <Copy label="密钥" text={binding.secret} />
       </details>
       <Six

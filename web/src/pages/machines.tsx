@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { KnockView, MachineView, Tuning } from "../generated/protocol.ts";
-import { USUAL_LIMIT, crew, modelText, slotsText, standing } from "../model/factory.ts";
+import { USUAL_LIMIT, crew, freeName, modelText, slotsText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { isReady, readiness, short } from "../model/project.ts";
 import { Sign } from "../parts/sign.tsx";
@@ -11,11 +11,13 @@ import { Dialog } from "../parts/dialog.tsx";
 import { Count, Field, Segments } from "../parts/field.tsx";
 import { within } from "../parts/here.ts";
 import { go, useNow } from "../parts/hooks.ts";
+import { Begin } from "./begin.tsx";
 import { Models } from "./models.tsx";
 
 interface MachinesProps {
   readonly api: Api;
   readonly machines: readonly MachineView[];
+  readonly idle: boolean;
   readonly refresh: () => void;
 }
 
@@ -29,10 +31,13 @@ function lamp({ online, tuning, projects }: MachineView): string {
 
 type Asked = { readonly kind: "join" } | { readonly kind: "tune" | "remove"; readonly machine: string };
 
-export function Machines({ api, machines, refresh }: MachinesProps) {
+export function Machines({ api, machines, idle, refresh }: MachinesProps) {
+  const empty = machines.length === 0;
+  const led = machines.some(({ tuning }) => tuning.foreman === true);
   const nowMs = useNow(1_000);
   const [asked, setAsked] = useState<Asked>();
   const [problem, setProblem] = useState("");
+  const [knocking, setKnocking] = useState(false);
   const about =
     asked && "machine" in asked ? machines.find((one) => one.machine === asked.machine) : undefined;
   const close = (): void => {
@@ -48,18 +53,51 @@ export function Machines({ api, machines, refresh }: MachinesProps) {
       <div class="head">
         <h1>机器</h1>
         <p>{crew(machines)}</p>
-        <div class="doings">
-          <Small
-            onClick={() => {
-              setAsked({ kind: "join" });
-            }}
-          >
-            加一台机器
-          </Small>
-        </div>
+        {!empty && (
+          <div class="doings">
+            <Small
+              onClick={() => {
+                setAsked({ kind: "join" });
+              }}
+            >
+              加一台机器
+            </Small>
+          </div>
+        )}
       </div>
       {problem !== "" && <p class="problem">{problem}</p>}
-      <Knocks api={api} refresh={refresh} />
+      {empty && knocking && (
+        <Begin now="machine" title="有电脑来敲门了" hint="和那台电脑插件设置里的短号一样，就点同意。" />
+      )}
+      <Knocks
+        api={api}
+        names={machines.map(({ machine }) => machine)}
+        knocking={setKnocking}
+        refresh={refresh}
+      />
+      {empty && !knocking && (
+        <Begin now="machine" title="在那台电脑上做">
+          <HowTo />
+          <p class="expecting">
+            <span class="lamp held" />
+            等它来敲门，来了会显示在这一页
+          </p>
+        </Begin>
+      )}
+      {!empty && idle && (
+        <Begin now="project" title="电脑接好了，再加一个项目">
+          <Big
+            onClick={() => {
+              go("/projects/add");
+            }}
+          >
+            加一个项目
+          </Big>
+        </Begin>
+      )}
+      {!empty && !led && (
+        <p class="hint tip">还没有工头。挑一台一直开着的，新订单开工前先由它看一遍。不挑也行。</p>
+      )}
       {machines.map((machine) => (
         <section key={machine.machine} class={`machine ${machine.online ? "" : "away"}`}>
           <header>
@@ -152,7 +190,6 @@ export function Machines({ api, machines, refresh }: MachinesProps) {
           </div>
         </section>
       ))}
-      {machines.length === 0 && <p class="empty">还没有机器。加一台装了 Cindy 的电脑，订单才有人做。</p>}
       {asked?.kind === "join" && <Guide close={close} />}
       {asked?.kind === "tune" && about && (
         <Tune
@@ -176,17 +213,25 @@ interface GuideProps {
   readonly close: () => void;
 }
 
-function Guide({ close }: GuideProps) {
+function HowTo() {
   return (
-    <Dialog title="加一台机器" onClose={close}>
+    <>
       <ol class="guide">
-        <li>那台电脑先装好 Git，再装 Cindy，登录要用的模型。</li>
+        <li>装好 Git 和 Cindy，登录要用的模型。</li>
         <li>在 Cindy 的插件页点「添加插件」，选「从 GitHub Release 安装」，粘贴插件的地址。</li>
-        <li>打开插件的设置，填工厂的地址，点「连接」。它会显示一个短号。</li>
-        <li>回到这一页，核对短号一样，点「同意」。</li>
+        <li>打开插件的设置，填工厂的地址，点「连接」。</li>
+        <li>它会显示一个短号，和这一页上冒出来的一样，就点「同意」。</li>
       </ol>
       <Copy label="插件的地址" text={PLUGIN} />
       <Copy label="工厂的地址" text={location.host} />
+    </>
+  );
+}
+
+function Guide({ close }: GuideProps) {
+  return (
+    <Dialog title="加一台机器" onClose={close}>
+      <HowTo />
       <div class="dialog-foot">
         <p />
         <Big tone="secondary" onClick={close}>
@@ -199,10 +244,12 @@ function Guide({ close }: GuideProps) {
 
 interface KnocksProps {
   readonly api: Api;
+  readonly names: readonly string[];
+  readonly knocking: (any: boolean) => void;
   readonly refresh: () => void;
 }
 
-function Knocks({ api, refresh }: KnocksProps) {
+function Knocks({ api, names, knocking, refresh }: KnocksProps) {
   const [waiting, setWaiting] = useState<readonly KnockView[]>([]);
   const [chosen, setChosen] = useState<string>();
   const [problem, setProblem] = useState("");
@@ -219,6 +266,9 @@ function Knocks({ api, refresh }: KnocksProps) {
       clearInterval(timer);
     };
   }, [api]);
+  useEffect(() => {
+    knocking(waiting.length > 0);
+  }, [waiting.length]);
   const drop = (number: string): void => {
     setWaiting((all) => all.filter((one) => one.number !== number));
   };
@@ -230,7 +280,7 @@ function Knocks({ api, refresh }: KnocksProps) {
           <header>
             <span class="lamp held" />
             <h2>{number}</h2>
-            <span class="standing">有台新电脑想接进来，核对它显示的短号</span>
+            <span class="standing">那台电脑的插件设置里也是这个号，就点同意</span>
             <div class="doings">
               <Small
                 onClick={() =>
@@ -258,6 +308,7 @@ function Knocks({ api, refresh }: KnocksProps) {
         <Admit
           api={api}
           number={chosen}
+          usual={freeName(names)}
           done={() => {
             drop(chosen);
             refresh();
@@ -274,12 +325,13 @@ function Knocks({ api, refresh }: KnocksProps) {
 interface AdmitProps {
   readonly api: Api;
   readonly number: string;
+  readonly usual: string;
   readonly done: () => void;
   readonly close: () => void;
 }
 
-function Admit({ api, number, done, close }: AdmitProps) {
-  const [name, setName] = useState("");
+function Admit({ api, number, usual, done, close }: AdmitProps) {
+  const [name, setName] = useState(usual);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const send = async (): Promise<void> => {
@@ -298,7 +350,7 @@ function Admit({ api, number, done, close }: AdmitProps) {
       <Field
         name="给它起个名字"
         flaw={problem === "" ? undefined : problem}
-        hint="小写字母、数字和连字符，要带数字或连字符，比如 studio-2。重装过的电脑填它原来的名字，设置都还在"
+        hint="可以改，用小写字母、数字和连字符。重装过的电脑填它原来的名字，设置都还在"
       >
         <input
           type="text"

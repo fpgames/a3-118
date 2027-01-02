@@ -2,14 +2,19 @@ import { useEffect, useState } from "preact/hooks";
 import { createApi, why, type Api } from "../api/api.ts";
 import type { Choices, MachineView, Me, Preview, ProjectView } from "../generated/protocol.ts";
 import { STARTER, busyness, giving, inOrder, owner, shelves, short } from "../model/project.ts";
+import { begin } from "../model/steps.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
+import { GitHubMark } from "../parts/github.tsx";
 import { within } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
 import { Tick } from "../parts/tick.tsx";
+import { Begin } from "./begin.tsx";
 
 interface ProjectsProps {
   readonly api: Api;
+  readonly machines: readonly MachineView[] | undefined;
+  readonly opening: boolean;
   readonly send: typeof fetch;
   readonly me: Me;
   readonly projects: readonly ProjectView[];
@@ -23,8 +28,9 @@ const follow =
     go(path);
   };
 
-export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
-  const [adding, setAdding] = useState(false);
+export function Projects({ api, send, me, projects, machines, opening, refresh }: ProjectsProps) {
+  const [adding, setAdding] = useState(opening);
+  const fresh = me.owner && projects.length === 0 && machines ? begin(machines.length) : undefined;
   const asking = projects.reduce((sum, one) => sum + one.asking, 0);
   return (
     <main>
@@ -33,7 +39,7 @@ export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
         <p>
           {projects.length} 个{asking > 0 && `，${asking} 张单在等人`}
         </p>
-        {me.owner && (
+        {me.owner && fresh !== "project" && (
           <div class="doings">
             <Small
               onClick={() => {
@@ -49,9 +55,8 @@ export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
         <Project key={project.repo} project={project} />
       ))}
       {projects.length === 0 && !me.owner && <p class="empty">工厂里还没有你能看的项目。</p>}
-      {projects.length === 0 && me.owner && (
-        <div class="empty first">
-          <p>先接一台干活的电脑，再加要做的项目。</p>
+      {fresh === "machine" && (
+        <Begin now={fresh} title="先接一台干活的电脑" hint="工厂把活派给装了 Cindy 的电脑做。">
           <Big
             onClick={() => {
               go("/machines");
@@ -59,7 +64,18 @@ export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
           >
             去接电脑
           </Big>
-        </div>
+        </Begin>
+      )}
+      {fresh === "project" && (
+        <Begin now={fresh} title="加一个要做的项目">
+          <Big
+            onClick={() => {
+              setAdding(true);
+            }}
+          >
+            加一个项目
+          </Big>
+        </Begin>
       )}
       {adding && (
         <Add
@@ -68,6 +84,7 @@ export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
           refresh={refresh}
           close={() => {
             setAdding(false);
+            if (opening) go("/projects", true);
           }}
         />
       )}
@@ -137,8 +154,10 @@ function Add({ api, send, refresh, close }: AddProps) {
     void look();
     const again = (): void => void look();
     addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
     return () => {
       removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
     };
   }, [api]);
   if (settling && repo !== undefined)
@@ -155,6 +174,24 @@ function Add({ api, send, refresh, close }: AddProps) {
       />
     );
   const found = shelves(choices?.projects ?? [], words);
+  const page = choices?.more_url ?? undefined;
+  const nowhere = choices?.projects.length === 0 && typeof choices.problem !== "string";
+  if (nowhere && page !== undefined)
+    return (
+      <Dialog title="加一个项目" onClose={close}>
+        <p>工厂的 GitHub App 还没装到你的任何仓库上。去 GitHub 上选好仓库，回来就能加。</p>
+        <div class="dialog-foot">
+          <p />
+          <Big tone="secondary" onClick={close}>
+            算了
+          </Big>
+          <Big onClick={() => window.open(page, "_blank", "noreferrer")}>
+            <GitHubMark />
+            去选仓库
+          </Big>
+        </div>
+      </Dialog>
+    );
   return (
     <Dialog title="加一个项目" onClose={close}>
       <p class="hint">第 1 步，共 2 步</p>
@@ -194,10 +231,10 @@ function Add({ api, send, refresh, close }: AddProps) {
           {choices.problem}。<a href="/login">重新登录</a>
         </p>
       )}
-      {typeof choices?.more_url === "string" && (
+      {page !== undefined && (
         <p class="hint">
           没看到想要的？
-          <a href={choices.more_url} target="_blank" rel="noreferrer">
+          <a href={page} target="_blank" rel="noreferrer">
             去 GitHub 上给工厂勾选
           </a>
           ，回来就能看到。

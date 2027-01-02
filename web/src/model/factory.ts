@@ -60,6 +60,12 @@ export function standing(machine: MachineView, nowMs: number): string {
   return `离线，${ago(machine.seen_at_ms, nowMs)}还在`;
 }
 
+export function freeName(taken: readonly string[]): string {
+  let number = 1;
+  while (taken.includes(`pc-${number}`)) number += 1;
+  return `pc-${number}`;
+}
+
 export function crew(machines: readonly MachineView[]): string {
   const online = machines.filter((machine) => machine.online).length;
   const doing = machines.reduce((sum, machine) => sum + machine.doing.length, 0);

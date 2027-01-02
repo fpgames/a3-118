@@ -1,12 +1,13 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
-import type { FilesView, InstallStep, InstallView } from "../generated/protocol.ts";
-import { STEPS, reached } from "../model/install.ts";
+import type { FilesView, InstallView } from "../generated/protocol.ts";
+import { INSTALL } from "../model/steps.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Copy, CopyButton } from "../parts/copy.tsx";
 import { Field, Segments } from "../parts/field.tsx";
 import { GitHubMark } from "../parts/github.tsx";
+import { Rail } from "../parts/rail.tsx";
 import { Bind } from "./digits.tsx";
 import { Files } from "./files.tsx";
 
@@ -37,7 +38,11 @@ export function Install({ api, view, refresh }: InstallProps) {
           A3<i>-</i>118
         </span>
       </header>
-      <Rail step={view.step === "login" && changing ? "app" : view.step} />
+      <Rail
+        label="安装到哪一步"
+        steps={INSTALL}
+        now={view.step === "login" && changing ? "app" : view.step}
+      />
       {again !== undefined && <p class="problem">{again}</p>}
       {view.step === "code" && <Code api={api} next={next} />}
       {view.step === "app" && <App api={api} earlier={view.earlier ?? undefined} next={next} />}
@@ -45,28 +50,15 @@ export function Install({ api, view, refresh }: InstallProps) {
         <Login api={api} view={view} next={next} changing={changing} change={setChanging} />
       )}
       {view.step === "digits" && (
-        <Card title="绑定验证码" hint="重置工厂时要用它。存进手机的「密码」App。">
+        <Card
+          title="绑定验证码"
+          hint="以后重置工厂要用它。iPhone 存进「密码」，安卓用 Google Authenticator 这类 App。"
+        >
           <Bind api={api} bound={false} done={next} />
         </Card>
       )}
       {view.step === "files" && <Storage api={api} next={next} />}
     </main>
-  );
-}
-
-function Rail({ step }: { readonly step: InstallStep }) {
-  return (
-    <ol class="rail" aria-label="安装到哪一步">
-      {STEPS.map(({ id, name }, index) => {
-        const state = reached(id, step);
-        return (
-          <li key={id} class={state} aria-current={state === "now" ? "step" : undefined}>
-            <i>{state === "past" ? "✓" : index + 1}</i>
-            <span>{name}</span>
-          </li>
-        );
-      })}
-    </ol>
   );
 }
 
@@ -100,7 +92,7 @@ function Code({ api, next }: StepProps) {
     else setFlaw(why(answer));
   };
   return (
-    <Card title="填安装码" hint="8 位，在 Server 的日志里。">
+    <Card title="填安装码" hint="8 位，只有管着这台主机的人看得到。">
       <Field name="安装码" flaw={flaw}>
         <input
           class="six"
@@ -123,6 +115,11 @@ function Code({ api, next }: StepProps) {
       <Big disabled={code.trim() === ""} onClick={() => void enter()}>
         继续
       </Big>
+      <details>
+        <summary>在哪看</summary>
+        <p class="hint">在主机上放 compose.yaml 的目录里运行这一句，最后一个就是。</p>
+        <Copy label="命令" text="docker compose logs server | grep 安装码" />
+      </details>
     </Card>
   );
 }
@@ -415,15 +412,41 @@ function Storage({ api, next }: StepProps) {
   );
 }
 
-export function Started({ code, go }: { readonly code: string; readonly go: () => void }) {
+const TRIES = 20;
+const PAUSE_MS = 500;
+
+export function Started({ api, code }: { readonly api: Api; readonly code: string }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const go = async (): Promise<void> => {
+    setBusy(true);
+    setProblem("");
+    for (let count = 0; count < TRIES; count += 1) {
+      const answer = await api.enter(code);
+      if (answer.kind === "ok") {
+        location.assign("/");
+        return;
+      }
+      await new Promise((done) => setTimeout(done, PAUSE_MS));
+    }
+    setBusy(false);
+    setProblem("工厂还没重新打开，过一会儿再点一次。");
+  };
   return (
     <main class="install">
       <section class="panel">
         <h1>工厂重置了</h1>
-        <p class="hint">以前的数据都还在。下面是新的安装码，第一步要填它。</p>
-        <output class="fresh">{code}</output>
-        <CopyButton text={code} />
-        <Big onClick={go}>从头开始</Big>
+        <p class="hint">以前的数据都还在。</p>
+        <Big disabled={busy} onClick={() => void go()}>
+          {busy ? "正在打开…" : "从头开始"}
+        </Big>
+        {problem !== "" && <p class="problem">{problem}</p>}
+        <details>
+          <summary>换一台设备接着装</summary>
+          <p class="hint">在那台设备上打开工厂，第一步填这个安装码。</p>
+          <output class="fresh">{code}</output>
+          <CopyButton text={code} />
+        </details>
       </section>
     </main>
   );

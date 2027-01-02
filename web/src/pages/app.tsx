@@ -12,6 +12,7 @@ import { go, usePath } from "../parts/hooks.ts";
 import { Menu } from "../parts/menu.tsx";
 import { Picker } from "../parts/picker.tsx";
 import { Stage } from "../parts/stage.tsx";
+import { Begin } from "./begin.tsx";
 import { Board } from "./board.tsx";
 import { Detail } from "./detail.tsx";
 import { Install, Started } from "./install.tsx";
@@ -74,17 +75,12 @@ export function App({ send, open }: AppProps) {
   useEffect(() => {
     if (next !== undefined) go(next, true);
   }, [next]);
-  const { project, kind } = route(path);
+  const { project, kind, id } = route(path);
   if (started !== undefined)
     return (
       <>
         <Stage />
-        <Started
-          code={started}
-          go={() => {
-            location.assign("/");
-          }}
-        />
+        <Started api={api} code={started} />
       </>
     );
   if (install)
@@ -105,7 +101,15 @@ export function App({ send, open }: AppProps) {
         </InProject>
       )}
       {inside && project === undefined && next === undefined && (
-        <Lobby api={api} send={send} hall={inside} kind={kind} refresh={refresh} started={setStarted} />
+        <Lobby
+          api={api}
+          send={send}
+          hall={inside}
+          kind={kind}
+          adding={id === "add"}
+          refresh={refresh}
+          started={setStarted}
+        />
       )}
     </>
   );
@@ -116,29 +120,31 @@ interface LobbyProps {
   readonly send: typeof fetch;
   readonly hall: Hall;
   readonly kind: string;
+  readonly adding: boolean;
   readonly refresh: () => Promise<void>;
   readonly started: (code: string) => void;
 }
 
-function Lobby({ api, send, hall, kind, refresh, started }: LobbyProps) {
+function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) {
   const { me, projects } = hall;
   const [machines, setMachines] = useState<readonly MachineView[]>();
   const onMachines = kind === "machines" && me.owner;
   const onTopology = kind === "topology" && me.owner;
   const onSettings = kind === "settings" && me.owner;
   const onProjects = !onMachines && !onTopology && !onSettings;
+  const wanted = onMachines || (onProjects && me.owner && projects.length === 0);
   const look = async (): Promise<void> => {
     const answer = await api.machines();
     if (answer.kind === "ok") setMachines(answer.value);
   };
   useEffect(() => {
-    if (!onMachines) return undefined;
+    if (!wanted) return undefined;
     void look();
     const timer = setInterval(() => void look(), LOOK_AGAIN_MS);
     return () => {
       clearInterval(timer);
     };
-  }, [onMachines]);
+  }, [wanted]);
   const pages = [
     { path: "/projects", on: onProjects, name: "项目" },
     ...(me.owner
@@ -170,8 +176,20 @@ function Lobby({ api, send, hall, kind, refresh, started }: LobbyProps) {
       <Again me={me} />
       {onTopology && <Topology api={api} />}
       {onSettings && <Settings api={api} started={started} />}
-      {onProjects && <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />}
-      {onMachines && machines && <Machines api={api} machines={machines} refresh={() => void look()} />}
+      {onProjects && (
+        <Projects
+          api={api}
+          send={send}
+          me={me}
+          projects={projects}
+          machines={machines}
+          opening={adding}
+          refresh={refresh}
+        />
+      )}
+      {onMachines && machines && (
+        <Machines api={api} machines={machines} idle={projects.length === 0} refresh={() => void look()} />
+      )}
       {onMachines && !machines && <p class="empty">正在看…</p>}
     </div>
   );
@@ -415,6 +433,8 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
   const all = pipelines(view.shop.pipelines, orders);
   const { kind, id } = route(path);
   const here = useHere();
+  const blocked = typeof view.shop.problem === "string" || view.shop.pipelines.length === 0;
+  const first = kind !== "o" && kind !== "pipelines" && hall.me.owner && orders.length === 0 && !blocked;
   const onFloor = kind === "machines" || kind === "pipelines";
   const { machines, workshop, refresh } = useFloor(api, view, onFloor);
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
@@ -457,14 +477,16 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
           />
         )}
         <Who api={api} me={view.me} live={view.live} />
-        <Big
-          disabled={view.shop.pipelines.length === 0}
-          onClick={() => {
-            setPlacing(true);
-          }}
-        >
-          下单
-        </Big>
+        {!first && (
+          <Big
+            disabled={view.shop.pipelines.length === 0}
+            onClick={() => {
+              setPlacing(true);
+            }}
+          >
+            下单
+          </Big>
+        )}
       </header>
       <Again me={view.me} />
       {typeof view.shop.problem === "string" && (
@@ -474,6 +496,17 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
             <p>{view.shop.problem}</p>
           </div>
         </section>
+      )}
+      {first && (
+        <Begin now="order" title="下第一张单" hint="机器还在准备也能下，准备好了就开始做。">
+          <Big
+            onClick={() => {
+              setPlacing(true);
+            }}
+          >
+            下单
+          </Big>
+        </Begin>
       )}
       {kind === "o" && order && (
         <Detail

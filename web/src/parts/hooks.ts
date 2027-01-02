@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 const PHONE = "(max-width: 760px)";
+const TOUCH = "(pointer: coarse)";
 const MOVED = "a3-moved";
 
 export function useNow(everyMs: number): number {
@@ -16,20 +17,23 @@ export function useNow(everyMs: number): number {
   return now;
 }
 
-export function usePhone(): boolean {
-  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+function useMedia(wanted: string): boolean {
+  const [fits, setFits] = useState(() => matchMedia(wanted).matches);
   useEffect(() => {
-    const query = matchMedia(PHONE);
+    const query = matchMedia(wanted);
     const look = (): void => {
-      setPhone(query.matches);
+      setFits(query.matches);
     };
     query.addEventListener("change", look);
     return () => {
       query.removeEventListener("change", look);
     };
-  }, []);
-  return phone;
+  }, [wanted]);
+  return fits;
 }
+
+export const usePhone = (): boolean => useMedia(PHONE);
+export const useTouch = (): boolean => useMedia(TOUCH);
 
 export function go(path: string, instead = false): void {
   if (path !== location.pathname) history[instead ? "replaceState" : "pushState"](null, "", path);
