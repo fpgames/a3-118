@@ -17,8 +17,7 @@ import {
 } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { useHere } from "../parts/here.ts";
-import { go, useNow, usePhone } from "../parts/hooks.ts";
-import { useSize } from "../parts/plate.tsx";
+import { go, useNow, usePhone, useSize } from "../parts/hooks.ts";
 import { Ask, type Question } from "./ask.tsx";
 import { Checks } from "./checks.tsx";
 import { Flow } from "./flow.tsx";

@@ -662,6 +662,7 @@ impl Engine {
 
     fn summary(&self, repo: &RepoId) -> Option<Summary> {
         let factory = self.works.at(repo).ok()?;
+        let given = self.works.site(repo)?.given;
         let working = factory
             .orders()
             .filter(|order| matches!(order.stage, Stage::Working { .. }) || order.reviewer().is_some())
@@ -672,7 +673,13 @@ impl Engine {
             working,
             asking: factory.orders().filter(|order| waits(order).is_some()).count(),
             waiting: factory.orders().filter_map(waits).take(WAITING_SHOWN).collect(),
-            machines: self.works.site(repo)?.given.into_keys().collect(),
+            doing: factory.orders().filter_map(goes_on).take(WAITING_SHOWN).collect(),
+            online: self
+                .works
+                .machines()
+                .filter(|(machine, on)| *on && given.contains_key(&machine.id))
+                .count(),
+            machines: given.into_keys().collect(),
         })
     }
 
@@ -1338,6 +1345,12 @@ async fn stamped(people: &mut Option<mpsc::UnboundedReceiver<Stamped>>) -> Optio
         Some(people) => people.recv().await,
         None => None,
     }
+}
+
+fn goes_on(order: &Order) -> Option<(OrderId, String, String)> {
+    let Stage::Working { step, asked: None, .. } = &order.stage else { return None };
+    let step = order.pipeline.step(step)?.name.clone();
+    Some((order.id, order.spec.title().to_owned(), step))
 }
 
 fn waits(order: &Order) -> Option<(OrderId, String, String)> {

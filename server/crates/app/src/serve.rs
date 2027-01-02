@@ -13,7 +13,7 @@ use tracing::{error, info};
 use a3_store::Store;
 
 use crate::{
-    World,
+    Supply, World,
     engine::{Engine, Tools},
     house::House,
     world::new_state,
@@ -54,9 +54,10 @@ pub(crate) async fn drive(
     let probed = probe(tools.storage.clone(), now_ms());
     let wallet = tools.door.as_ref().map(Door::wallet);
     let code = tools.supply.as_ref().map(|supply| supply.source(wallet));
+    let faces = tools.supply.as_ref().and_then(Supply::faces);
     let engine = Engine::open(&access, world, tools).await.map_err(io::Error::other)?;
     let (stopping, stopped) = watch::channel(false);
-    let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files, code, round };
+    let surroundings = Surroundings { now_ms, random: Arc::new(new_state), web, files, code, round, faces };
     let serving = transport.run(access, requests, surroundings, until(stopped.clone()));
     let drive = async {
         tokio::pin!(serving);

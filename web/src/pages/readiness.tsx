@@ -1,20 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { MachineView, Me, PipelineView } from "../generated/protocol.ts";
-import {
-  gathered,
-  giving,
-  isReady,
-  lentTo,
-  narrowed,
-  preparation,
-  readiness,
-  takes,
-} from "../model/project.ts";
+import { giving, isReady, lentTo, narrowed, preparation, readiness, takes } from "../model/project.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Segments } from "../parts/field.tsx";
 import { go, useNow } from "../parts/hooks.ts";
+import { IconButton } from "../parts/icon.tsx";
 import { Tick } from "../parts/tick.tsx";
 
 interface ReadinessProps {
@@ -45,16 +37,15 @@ export function Readiness(props: ReadinessProps) {
     <main>
       <div class="head">
         <h1>机器</h1>
-        <p>{gathered(machines, repo)}</p>
         {me.owner && (
           <div class="doings">
-            <Small
+            <IconButton
+              kind="sliders"
+              label="选哪几台机器"
               onClick={() => {
                 setAsked("choose");
               }}
-            >
-              选机器
-            </Small>
+            />
           </div>
         )}
       </div>
@@ -100,9 +91,7 @@ export function Readiness(props: ReadinessProps) {
         );
       })}
       {machines.length === 0 && (
-        <p class="empty">
-          {me.owner ? "还没有给它机器。点「选机器」，订单才有人做。" : "还没有给它机器，找工厂的主人。"}
-        </p>
+        <p class="empty">{me.owner ? "还没选机器" : "还没有给它机器，找工厂的主人。"}</p>
       )}
       {me.owner && (
         <p class="quiet">

@@ -53,6 +53,11 @@ export function modelText(model: Model | null | undefined): string | undefined {
   return [model.name, ...effort, ...(model.fast === "off" ? [] : ["Fast"])].join(" · ");
 }
 
+export function away({ online, seen_at_ms: seen }: MachineView, nowMs: number): string | undefined {
+  if (online) return undefined;
+  return typeof seen === "number" ? ago(seen, nowMs) : "还没连上过";
+}
+
 export function standing(machine: MachineView, nowMs: number): string {
   if (machine.online && !machine.tuning.enabled) return "在线，暂停接活";
   if (machine.online) return READY[machine.project?.kind ?? "ready"];
@@ -60,17 +65,22 @@ export function standing(machine: MachineView, nowMs: number): string {
   return `离线，${ago(machine.seen_at_ms, nowMs)}还在`;
 }
 
-export function freeName(taken: readonly string[]): string {
-  let number = 1;
-  while (taken.includes(`pc-${number}`)) number += 1;
-  return `pc-${number}`;
+const LONGEST_NAME = 32;
+
+function plainName(computer: string): string {
+  const parted = computer.replace(/([a-z])([A-Z])/gu, "$1-$2").toLowerCase();
+  const plain = parted.replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "");
+  return plain.slice(0, LONGEST_NAME - 3).replace(/-+$/u, "");
 }
 
-export function crew(machines: readonly MachineView[]): string {
-  const online = machines.filter((machine) => machine.online).length;
-  const doing = machines.reduce((sum, machine) => sum + machine.doing.length, 0);
-  if (machines.length === 0) return "还没有机器，加一台才能干活";
-  return `${online} 台在线${doing > 0 ? `，正在做 ${doing} 张` : "，都闲着"}`;
+export function freeName(taken: readonly string[], computer?: string | null): string {
+  const base = plainName(computer ?? "");
+  const usable = /[-0-9]/u.test(base);
+  if (usable && !taken.includes(base)) return base;
+  let number = usable ? 2 : 1;
+  const numbered = (): string => `${base === "" ? "pc" : base}-${number}`;
+  while (taken.includes(numbered())) number += 1;
+  return numbered();
 }
 
 export function freshId(prefix: "p" | "s"): string {

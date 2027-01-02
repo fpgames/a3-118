@@ -3,10 +3,10 @@ import type { Lent, MachineView, ProjectView } from "../src/generated/protocol.t
 import {
   STARTER,
   busyness,
-  gathered,
   giving,
   inOrder,
   isReady,
+  jobs,
   landing,
   narrowed,
   preparation,
@@ -25,7 +25,9 @@ const project = (more: Partial<ProjectView> = {}): ProjectView => ({
   working: 0,
   asking: 0,
   waiting: [],
+  doing: [],
   machines: [],
+  online: 0,
   pipelines: ["开发"],
   ...more,
 });
@@ -121,12 +123,6 @@ test("准备好的才算能接活", () => {
     const lent = one.projects[0];
     expect([lent && readiness(one, lent), isReady(lent)]).toEqual([text, ready]);
   }
-  const all = [machine(), machine({ fit: { state: "lacking", at_ms: 0 } })];
-  expect([gathered(all, GAME), gathered(all.slice(0, 1), GAME), gathered(all, "a/b")]).toEqual([
-    "2 台里好了 1 台",
-    "1 台都准备好了",
-    "还没有给它机器",
-  ]);
 });
 
 test("改给哪几台机器时，原来选好的流水线还在", () => {
@@ -148,4 +144,15 @@ test("改给哪几台机器时，原来选好的流水线还在", () => {
     takes({ repo: GAME, pipelines: ["dev", "old"] }, [STARTER]),
   ]).toEqual(["全部", "开发、已经删掉的一条"]);
   expect(STARTER.steps.map(({ name }) => name)).toEqual(["写代码", "你验收"]);
+});
+
+test("卡片上先放等你的，再放正在做的，最多三张", () => {
+  const one = (order: number) => ({ order, title: `第 ${order} 张`, step: "写代码" });
+  const busy = project({ waiting: [one(7)], doing: [one(3), one(4), one(5)] });
+  expect(jobs(busy).map(({ order, yours }) => [order, yours])).toEqual([
+    [7, true],
+    [3, false],
+    [4, false],
+  ]);
+  expect(jobs(project())).toEqual([]);
 });

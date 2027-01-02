@@ -54,6 +54,20 @@ export function inOrder(projects: readonly ProjectView[]): readonly ProjectView[
   );
 }
 
+export interface Job {
+  readonly order: number;
+  readonly title: string;
+  readonly step: string;
+  readonly yours: boolean;
+}
+
+export const JOBS_SHOWN = 3;
+
+export function jobs({ waiting, doing }: ProjectView): readonly Job[] {
+  const yours = waiting.map((one) => ({ ...one, yours: true }));
+  return [...yours, ...doing.map((one) => ({ ...one, yours: false }))].slice(0, JOBS_SHOWN);
+}
+
 export function busyness({ working, asking }: ProjectView): string {
   const parts = [
     ...(working > 0 ? [`${working} 张在做`] : []),
@@ -103,13 +117,6 @@ export function readiness(machine: MachineView, lent: Lent): string {
   if (isReady(lent)) return "准备好了，可以接活";
   if (lent.project?.kind === "broken") return "项目没拉下来";
   return lent.fit?.state === "lacking" ? "还差东西，先不派活" : "正在准备";
-}
-
-export function gathered(machines: readonly MachineView[], repo: string): string {
-  const given = machines.map((machine) => lentTo(machine, repo)).filter((lent) => lent !== undefined);
-  const ready = given.filter(isReady).length;
-  if (given.length === 0) return "还没有给它机器";
-  return ready === given.length ? `${ready} 台都准备好了` : `${given.length} 台里好了 ${ready} 台`;
 }
 
 export function takes({ pipelines: only }: Lent, all: readonly PipelineView[]): string {

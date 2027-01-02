@@ -12,6 +12,7 @@ let now: number;
 let sample: number;
 let server: string | null;
 let opened: Opened;
+const computer = "Desk-3F";
 let reply: Reply;
 let coming: (Heard | string)[];
 let calls: string[];
@@ -60,6 +61,10 @@ beforeEach(() => {
       close: (connection) => {
         calls.push(`关掉 ${connection}`);
         return Promise.resolve();
+      },
+      computer: () => {
+        calls.push("看电脑名");
+        return Promise.resolve(computer);
       },
       post: (url, body) => {
         calls.push(`发送 ${url} ${body}`);
@@ -150,10 +155,11 @@ test("新电脑等工厂同意时一直显示短号，同意了自己连上", as
   reply = { kind: "replied", status: 200, body: '{"number":"K7QF-2M9D"}' };
   await link.next(0);
   expect(last()).toEqual({ kind: "knocking", server: SERVER, number: "K7QF-2M9D" });
-  expect(calls).toContain(`发送 https://${SERVER}/v1/knock {}`);
+  expect(calls).toContain(`发送 https://${SERVER}/v1/knock {"name":"Desk-3F"}`);
   const knocked = () => calls.filter((call) => call.includes("/v1/knock")).length;
-  while (now < 60_000) await link.next(0);
+  while (now < 50_000) await link.next(0);
   expect(knocked()).toBeGreaterThan(12);
+  expect(calls.filter((call) => call === "看电脑名")).toHaveLength(1);
   expect(last()).toMatchObject({ kind: "knocking" });
   opened = { kind: "open", connection: "c1" };
   coming.push(HELLO);

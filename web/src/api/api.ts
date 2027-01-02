@@ -70,6 +70,7 @@ export interface Api {
   readonly command: (number: number, key: string, command: Command) => Promise<Answer<OrderView>>;
   readonly machines: () => Promise<Answer<MachineView[]>>;
   readonly knocks: () => Promise<Answer<KnockView[]>>;
+  readonly listenAgain: () => Promise<Answer<KnockView[]>>;
   readonly admit: (number: string, machine: string) => Promise<Answer<ResultReply>>;
   readonly turnAway: (number: string) => Promise<Answer<ResultReply>>;
   readonly tune: (machine: string, tuning: Tuning) => Promise<Answer<ResultReply>>;
@@ -163,6 +164,7 @@ export function createApi(send: typeof fetch, project?: string): Api {
     check: (name) => ask(ResultReply, `${here}/machines/${encodeURIComponent(name)}/check`, {}),
     machines: () => ask(z.array(MachineView), `${here}/machines`),
     knocks: () => ask(z.array(KnockView), "/v1/knocks"),
+    listenAgain: () => ask(z.array(KnockView), "/v1/knocks", {}),
     admit: (number, name) => ask(ResultReply, knock(number), { machine: name } satisfies JoinMachine),
     turnAway: (number) => ask(ResultReply, knock(number), {}, "DELETE"),
     tune: (name, tuning) => ask(ResultReply, `${here}/machines/${encodeURIComponent(name)}`, tuning, "PUT"),

@@ -32,6 +32,8 @@
 | 工厂主人看所有机器的在办订单和网络情况 | `GET /v1/topology` |
 | 哪些新电脑在等着接入，各自的短号 | `GET /v1/knocks` |
 | 同意接入并起名字，或者不要 | `POST`、`DELETE /v1/knocks/{number}` |
+| 把刚才不要的、还在敲门的找回来 | `POST /v1/knocks` |
+| 一个人或组织的 GitHub 头像，工厂去取，存一天 | `GET /v1/faces/{用户名}` |
 | 自己写程序接入：加机器、换接入码，回一个只给一次的接入码 | `POST /v1/machines`、`POST /v1/machines/{name}/code` |
 | 改机器的设置、移除 | `PUT`、`DELETE /v1/machines/{name}` |
 | 再查一次机器缺不缺这个项目要的东西 | `POST /v1/machines/{name}/check` |

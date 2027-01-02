@@ -6,10 +6,10 @@ use std::{
 };
 
 use a3_core::{Code, OrderId, RepoId};
-use a3_gateway::{CodeCall, CodeSource, Errand, Package, Trouble};
+use a3_gateway::{CodeCall, CodeSource, Errand, Faces, Package, Trouble};
 use a3_github::{
-    Author, CodeError, Config, Depot, GitHubError, Heading, Mirror, Screen, Store, Wallet, Warehouse,
-    Workspace,
+    Author, CodeError, Config, Depot, GitHubError, Heading, Mirror, Portraits, Screen, Store, Wallet,
+    Warehouse, Workspace,
 };
 use axum::{body::Body, http::header::CONTENT_TYPE, response::Response};
 use tracing::warn;
@@ -54,6 +54,14 @@ impl Supply {
             Depot::new(&self.config.at(repo.clone()), self.screen.clone(), home)
         };
         depots.entry(repo.clone()).or_insert_with(made).clone()
+    }
+
+    pub(crate) fn faces(&self) -> Option<Faces> {
+        let portraits = Portraits::new(&self.config).ok()?;
+        Some(Faces(Arc::new(move |person| {
+            let portraits = portraits.clone();
+            Box::pin(async move { portraits.of(&person).await.map(|(kind, bytes)| (kind, bytes.into())) })
+        })))
     }
 
     pub(crate) fn source(&self, wallet: Option<Wallet>) -> CodeSource {

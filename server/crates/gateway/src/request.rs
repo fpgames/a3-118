@@ -241,7 +241,9 @@ pub struct Summary {
     pub working: usize,
     pub asking: usize,
     pub waiting: Vec<(OrderId, String, String)>,
+    pub doing: Vec<(OrderId, String, String)>,
     pub machines: Vec<MachineId>,
+    pub online: usize,
 }
 
 #[derive(Debug, Clone)]

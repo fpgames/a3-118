@@ -1,13 +1,16 @@
 import { useEffect, useState } from "preact/hooks";
 import { createApi, why, type Api } from "../api/api.ts";
 import type { Choices, MachineView, Me, Preview, ProjectView } from "../generated/protocol.ts";
-import { STARTER, busyness, giving, inOrder, owner, shelves, short } from "../model/project.ts";
+import { STARTER, busyness, giving, inOrder, jobs, owner, shelves, short } from "../model/project.ts";
 import { begin } from "../model/steps.ts";
-import { Big, Small } from "../parts/button.tsx";
+import { Big } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
+import { Face } from "../parts/face.tsx";
 import { GitHubMark } from "../parts/github.tsx";
 import { within } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
+import { Icon } from "../parts/icon.tsx";
+import { Light } from "../parts/light.tsx";
 import { Tick } from "../parts/tick.tsx";
 import { Begin } from "./begin.tsx";
 
@@ -31,51 +34,42 @@ const follow =
 export function Projects({ api, send, me, projects, machines, opening, refresh }: ProjectsProps) {
   const [adding, setAdding] = useState(opening);
   const fresh = me.owner && projects.length === 0 && machines ? begin(machines.length) : undefined;
-  const asking = projects.reduce((sum, one) => sum + one.asking, 0);
+  const add = (): void => {
+    setAdding(true);
+  };
   return (
     <main>
       <div class="head">
         <h1>项目</h1>
-        <p>
-          {projects.length} 个{asking > 0 && `，${asking} 张单在等人`}
-        </p>
-        {me.owner && fresh !== "project" && (
-          <div class="doings">
-            <Small
-              onClick={() => {
-                setAdding(true);
-              }}
-            >
-              加一个项目
-            </Small>
-          </div>
-        )}
       </div>
-      {inOrder(projects).map((project) => (
-        <Project key={project.repo} project={project} />
-      ))}
       {projects.length === 0 && !me.owner && <p class="empty">工厂里还没有你能看的项目。</p>}
       {fresh === "machine" && (
-        <Begin now={fresh} title="先接一台干活的电脑" hint="工厂把活派给装了 Cindy 的电脑做。">
+        <Begin now={fresh} done={[]}>
           <Big
             onClick={() => {
               go("/machines");
             }}
           >
-            去接电脑
+            接一台电脑
           </Big>
         </Begin>
       )}
       {fresh === "project" && (
-        <Begin now={fresh} title="加一个要做的项目">
-          <Big
-            onClick={() => {
-              setAdding(true);
-            }}
-          >
-            加一个项目
-          </Big>
+        <Begin now={fresh} done={["machine"]}>
+          <Big onClick={add}>加一个项目</Big>
         </Begin>
+      )}
+      {projects.length > 0 && (
+        <div class="tiles">
+          {inOrder(projects).map((project) => (
+            <Project key={project.repo} project={project} />
+          ))}
+          {me.owner && (
+            <button type="button" class="tile more" title="加一个项目" aria-label="加一个项目" onClick={add}>
+              <Icon kind="plus" />
+            </button>
+          )}
+        </div>
       )}
       {adding && (
         <Add
@@ -93,42 +87,69 @@ export function Projects({ api, send, me, projects, machines, opening, refresh }
 }
 
 function Project({ project }: { readonly project: ProjectView }) {
-  const { repo, waiting, pipelines, machines, problem, asking } = project;
-  const [board, order] = [within(repo, "/"), (number: number) => within(repo, `/o/${number}`)];
-  const lamp = asking > 0 || typeof problem === "string" ? "held" : "";
+  const { repo, repo_url: url, machines, online, working, asking, problem, admin } = project;
+  const [board, crew] = [within(repo, "/"), within(repo, "/machines")];
+  const role = admin ? "你是管理员" : "你是成员";
   return (
-    <section class="machine project">
-      <a class="whole" href={board} onClick={follow(board)}>
-        <header>
-          <span class={`lamp ${lamp}`} />
-          <h2>{short(repo)}</h2>
-          <span class="standing">
-            {owner(repo)}，{busyness(project)}
+    <article class="tile project">
+      <header>
+        <a class="whole" href={board} onClick={follow(board)}>
+          <Face login={owner(repo)} large />
+          <span>
+            <small>{owner(repo)}</small>
+            <h2>{short(repo)}</h2>
           </span>
-        </header>
-      </a>
-      <div class="machine-body">
-        <div>
-          <h3>等人处理</h3>
-          {waiting.length === 0 && <p class="hint">没有</p>}
-          {waiting.map(({ order: number, title, step }) => (
-            <a key={number} class="job" href={order(number)} onClick={follow(order(number))}>
-              <span>#{number}</span>
-              <b>{title}</b>
-              <i>{step}</i>
-            </a>
-          ))}
-        </div>
-        <dl>
-          <dt>流水线</dt>
-          <dd class={typeof problem === "string" ? "problem" : ""}>{problem ?? pipelines.join("、")}</dd>
-          <dt>机器</dt>
-          <dd>{machines.length === 0 ? "还没有给它机器" : machines.join("、")}</dd>
-          <dt>你是</dt>
-          <dd>{project.admin ? "管理员" : "成员"}</dd>
-        </dl>
+        </a>
+        <span class="role" role="img" title={role} aria-label={role}>
+          <Icon kind={admin ? "crown" : "person"} />
+        </span>
+        <a
+          class="icon-button"
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          title="在 GitHub 打开"
+          aria-label={`在 GitHub 打开 ${repo}`}
+        >
+          <GitHubMark />
+        </a>
+      </header>
+      {typeof problem === "string" && <p class="problem">{problem}</p>}
+      <div class="jobs">
+        {jobs(project).map(({ order, title, step, yours }) => (
+          <a
+            key={order}
+            class={yours ? "yours" : ""}
+            href={within(repo, `/o/${order}`)}
+            title={yours ? `在等你：${step}` : `正在做：${step}`}
+            onClick={follow(within(repo, `/o/${order}`))}
+          >
+            <Light kind={yours ? "waiting" : "running"} label={yours ? "在等你" : "正在做"} />
+            <b>{title}</b>
+            <i>{step}</i>
+          </a>
+        ))}
       </div>
-    </section>
+      <footer>
+        <a href={board} onClick={follow(board)} title="看板" aria-label={`看板，${busyness(project)}`}>
+          <Icon kind="flow" />
+          <b class={working > 0 ? "going" : "none"}>{working}</b>
+          {asking > 0 && <em>{asking}</em>}
+        </a>
+        <a
+          href={crew}
+          onClick={follow(crew)}
+          title={`机器，${online} 台在线`}
+          aria-label={`机器，共 ${machines.length} 台，${online} 台在线`}
+        >
+          <Icon kind="monitor" />
+          <b class={online > 0 ? "live" : "short"}>
+            {online}
+            {machines.length > 0 && <small>/{machines.length}</small>}
+          </b>
+        </a>
+      </footer>
+    </article>
   );
 }
 

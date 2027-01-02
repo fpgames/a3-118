@@ -86,6 +86,7 @@ export interface Upload {
 
 export interface Cindy {
   readonly server: () => Promise<string | null>;
+  readonly computer: () => Promise<string | undefined>;
   readonly open: (url: string) => Promise<Opened>;
   readonly read: (connection: string, cursor: number, waitMs: number) => Promise<Heard>;
   readonly close: (connection: string) => Promise<void>;

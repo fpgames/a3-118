@@ -10,7 +10,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-use crate::{Secret, Standing, code::CodeSource};
+use crate::{Faces, Secret, Standing, code::CodeSource};
 
 type Known = BTreeMap<(Person, RepoId), (Standing, u64)>;
 
@@ -29,6 +29,7 @@ pub struct Surroundings {
     pub files: Option<String>,
     pub code: Option<CodeSource>,
     pub round: u64,
+    pub faces: Option<Faces>,
 }
 
 #[derive(Clone)]

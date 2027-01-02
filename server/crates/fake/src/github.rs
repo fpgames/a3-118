@@ -30,6 +30,7 @@ pub const TOOL: &str = "someone/tool";
 pub const TOKEN: &str = "fake-github-token";
 pub const LOGIN: &str = "someone";
 pub const BOT: &str = "a3-118[bot]";
+const FACE: &[u8] = include_bytes!("../../../../icon.png");
 const MAIN: &str = "main";
 const LAG: Duration = Duration::from_millis(400);
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";
@@ -252,6 +253,7 @@ impl GitHub {
             .with_state(shared.clone());
         let making = Router::new()
             .route("/settings/apps/new", post(make_app))
+            .route("/{face}", get(portrait))
             .route("/app-manifests/{code}/conversions", post(hand_over_app))
             .with_state(shared.clone());
         let common = common.merge(making);
@@ -779,6 +781,13 @@ async fn lend(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
 async fn authorize(Query(query): Query<BTreeMap<String, String>>) -> Redirect {
     let part = |name: &str| query.get(name).cloned().unwrap_or_default();
     Redirect::to(&format!("{}?code=code-{LOGIN}&state={}", part("redirect_uri"), part("state")))
+}
+
+async fn portrait(Path(face): Path<String>) -> Response {
+    match face.strip_suffix(".png") {
+        Some("nobody") | None => refuse(StatusCode::NOT_FOUND, "Not Found"),
+        Some(_) => ([("content-type", "image/png")], FACE).into_response(),
+    }
 }
 
 async fn make_app(

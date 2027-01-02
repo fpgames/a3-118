@@ -153,6 +153,11 @@ const Models = z.object({
   locations: z.array(z.object({ agentDeviceId: z.string(), name: z.string() })).catch([]),
   modelGroups: z.array(z.object({ id: z.string(), name: z.string() })).catch([]),
 });
+const SELF = "local";
+const NAMELESS = "Local";
+const Devices = z.object({
+  devices: z.array(z.object({ deviceId: z.string(), deviceName: z.string() })),
+});
 const Liked = z.object({
   providerId: z.string(),
   modelId: z.string(),
@@ -218,6 +223,15 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
       const response = await sameOrigin("/connections");
       const all = understand(Connections, await response.json(), "连接");
       return all.find((one) => one.key === CONNECTION)?.connections[0]?.host ?? null;
+    },
+    computer: async () => {
+      try {
+        const { devices } = await helper(raw, "host_devices", {}, Devices, "看电脑名");
+        return devices.find(({ deviceId, deviceName }) => deviceId === SELF && deviceName !== NAMELESS)
+          ?.deviceName;
+      } catch {
+        return undefined;
+      }
     },
     open: async (url) => {
       const answer = await raw.fetch({ url, as: "stream", timeoutMs: REQUEST_TIMEOUT_MS });

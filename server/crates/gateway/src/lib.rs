@@ -1,6 +1,7 @@
 mod access;
 mod code;
 mod convert;
+mod faces;
 mod house;
 mod install;
 mod knocks;
@@ -12,6 +13,7 @@ mod transport;
 
 pub use access::{Access, AccessError, Keys, Secret, fingerprint};
 pub use code::{CodeCall, CodeSource, Package};
+pub use faces::{Face, Faces};
 pub use install::{Foyer, install_router};
 pub use login::Surroundings;
 pub use request::{

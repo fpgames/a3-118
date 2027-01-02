@@ -5,6 +5,7 @@ import {
   HandedIn,
   Hello,
   Inputs,
+  type Knock,
   Knocked,
   Look,
   PluginUpdate,
@@ -21,7 +22,7 @@ import { AWAY, type Answer, type Heard, type Link, type LinkState } from "./link
 
 export interface LinkNeeds {
   readonly version: string;
-  readonly cindy: Pick<Cindy, "server" | "open" | "read" | "close" | "post" | "uploadFile">;
+  readonly cindy: Pick<Cindy, "server" | "computer" | "open" | "read" | "close" | "post" | "uploadFile">;
   readonly random: () => number;
   readonly nowMs: () => number;
   readonly sleep: (ms: number) => Promise<void>;
@@ -43,6 +44,7 @@ const SILENCE_MS = 45_000;
 const NAP_MS = 2_000;
 const FIRST_RETRY_MS = 1_000;
 const KNOCK_AGAIN_MS = 3_000;
+const NAME_AGAIN_MS = 60_000;
 const LONGEST_RETRY_MS = 30_000;
 const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
@@ -73,6 +75,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
   let line: Line | undefined;
   let failures = 0;
   let retryAtMs = 0;
+  let computer: string | undefined;
+  let nameAtMs = 0;
   let answerLimitBytes = DEFAULT_ANSWER_LIMIT_BYTES;
 
   const become = (next: LinkState): void => {
@@ -95,7 +99,12 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
   };
 
   const knock = async (server: string): Promise<void> => {
-    const reply = await cindy.post(`https://${server}/v1/knock`, "{}");
+    if (nowMs() >= nameAtMs) {
+      computer = (await cindy.computer()) ?? computer;
+      nameAtMs = nowMs() + NAME_AGAIN_MS;
+    }
+    const about: Knock = computer === undefined ? {} : { name: computer };
+    const reply = await cindy.post(`https://${server}/v1/knock`, JSON.stringify(about));
     if (reply.kind === "replied" && reply.status === 200) throw new NotYet(read(Knocked, reply.body).number);
   };
 
