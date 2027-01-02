@@ -20,7 +20,7 @@ mod workshop;
 mod workspace;
 
 pub use api::GitHubError;
-pub use app::{Made, Recipe};
+pub use app::{Existing, Made, Recipe, Unfit};
 pub use config::{Config, ConfigError, Place, Settings};
 pub use depot::{CodeError, Depot, Store};
 pub use door::{Door, LoginConfigError, LoginSettings, Offer, Role};

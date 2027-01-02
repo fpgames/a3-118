@@ -24,7 +24,7 @@ npm run build --workspace web
 npm run demo
 ~~~
 
-打开终端里写的地址，点「用 GitHub 登录」就能进。里面的 GitHub、机器和存储都是假的，各种状态都有，不花额度。后面加上几张 `.jpg` 的路径，订单里就有图。要看第一次打开的样子，用 `npm run demo -- --bare`，安装码和存储怎么填会打在终端里。
+打开终端里写的地址，点「用 GitHub 登录」就能进。里面的 GitHub、机器和存储都是假的，各种状态都有，不花额度。后面加上几张 `.jpg` 的路径，订单里就有图。要看第一次打开的样子，用 `npm run demo -- --bare`，安装码、已经有的 GitHub App 和存储怎么填会打在终端里。
 
 写之前按[技术索引](../docs/tech/INDEX.md)读完有关的几篇，改完运行 `npm run check:web`。
 

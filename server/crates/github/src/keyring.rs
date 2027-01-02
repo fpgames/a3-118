@@ -38,7 +38,7 @@ struct App {
     pair: KeyPair,
     base: String,
     known: Mutex<BTreeMap<RepoId, (String, Instant)>>,
-    page: OnceCell<String>,
+    about: OnceCell<About>,
 }
 
 #[derive(Deserialize)]
@@ -46,9 +46,11 @@ struct Installation {
     id: u64,
 }
 
-#[derive(Deserialize)]
-struct About {
-    html_url: String,
+#[derive(Clone, Deserialize)]
+pub(crate) struct About {
+    pub html_url: String,
+    #[serde(default)]
+    pub permissions: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +71,7 @@ impl Keyring {
 
     pub fn app(id: String, key: &str, base: String) -> Result<Self, ConfigError> {
         let pair = read(key).ok_or(ConfigError::AppKey)?;
-        let app = App { id, pair, base, known: Mutex::default(), page: OnceCell::new() };
+        let app = App { id, pair, base, known: Mutex::default(), about: OnceCell::new() };
         Ok(Self(Arc::new(Source::App(Box::new(app)))))
     }
 
@@ -78,12 +80,16 @@ impl Keyring {
     }
 
     pub async fn page(&self) -> Result<Option<String>, GitHubError> {
+        Ok(self.about().await?.map(|about| about.html_url))
+    }
+
+    pub async fn about(&self) -> Result<Option<About>, GitHubError> {
         let Source::App(app) = &*self.0 else { return Ok(None) };
         let look = async || {
             let about: Option<About> = Api::person(app.base.clone(), app.badge()?)?.get("/app").await?;
-            Ok::<_, GitHubError>(about.ok_or(GitHubError::Unauthorized)?.html_url)
+            about.ok_or(GitHubError::Unauthorized)
         };
-        Ok(Some(app.page.get_or_try_init(look).await?.clone()))
+        Ok(Some(app.about.get_or_try_init(look).await?.clone()))
     }
 
     pub async fn token(&self, repo: &RepoId) -> Result<String, GitHubError> {

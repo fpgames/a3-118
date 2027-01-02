@@ -116,7 +116,7 @@ async fn live(
                 now_ms: world().now_ms,
                 random: Arc::new(new_state),
             };
-            greet(listener, foyer, Installer { house, store }, stopped.clone()).await?
+            greet(listener, foyer, Installer::new(house, store), stopped.clone()).await?
         };
         if *stopped.borrow() || !house.moved {
             return Ok(());

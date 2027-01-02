@@ -5,7 +5,12 @@ export const PROTOCOL = 3;
 export const InstallStep = z.enum(["code", "app", "login", "digits", "files", "done"]);
 export type InstallStep = z.infer<typeof InstallStep>;
 
-export const InstallView = z.object({ step: InstallStep, earlier: z.string().nullable().optional() });
+export const InstallView = z.object({
+  step: InstallStep,
+  earlier: z.string().nullable().optional(),
+  app: z.string().nullable().optional(),
+  person: z.string().nullable().optional(),
+});
 export type InstallView = z.infer<typeof InstallView>;
 
 export const InstallCode = z.object({ code: z.string() });
@@ -13,6 +18,14 @@ export type InstallCode = z.infer<typeof InstallCode>;
 
 export const DraftApp = z.object({ address: z.string(), owner: z.string().nullable().optional() });
 export type DraftApp = z.infer<typeof DraftApp>;
+
+export const ExistingApp = z.object({
+  address: z.string(),
+  client_id: z.string(),
+  client_secret: z.string(),
+  key: z.string(),
+});
+export type ExistingApp = z.infer<typeof ExistingApp>;
 
 export const AppDraft = z.object({ url: z.string(), manifest: z.string() });
 export type AppDraft = z.infer<typeof AppDraft>;

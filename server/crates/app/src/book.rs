@@ -98,6 +98,15 @@ impl Book {
         (self.app_id, self.app_key, self.login_id, self.login_secret) = (id, key, login_id, login_secret);
     }
 
+    pub(crate) fn app(&self) -> Option<Made> {
+        (!self.app_key.is_empty()).then(|| Made {
+            id: self.app_id.clone(),
+            key: self.app_key.clone(),
+            login_id: self.login_id.clone(),
+            login_secret: self.login_secret.clone(),
+        })
+    }
+
     pub(crate) fn same_app_as(&mut self, earlier: &Self) {
         self.address.clone_from(&earlier.address);
         self.token.clone_from(&earlier.token);

@@ -23,6 +23,7 @@ import {
   type Command,
   type CommandOrder,
   type DraftApp,
+  type ExistingApp,
   type FilesChoice,
   type GiveMachine,
   type JoinMachine,
@@ -42,6 +43,8 @@ export interface Api {
   readonly install: () => Promise<Answer<InstallView>>;
   readonly enter: (code: string) => Promise<Answer<ResultReply>>;
   readonly reuse: () => Promise<Answer<ResultReply>>;
+  readonly adopt: (app: ExistingApp) => Promise<Answer<ResultReply>>;
+  readonly crown: () => Promise<Answer<ResultReply>>;
   readonly draft: (app: DraftApp) => Promise<Answer<AppDraft>>;
   readonly house: () => Promise<Answer<HouseView>>;
   readonly files: (choice: FilesChoice) => Promise<Answer<ResultReply>>;
@@ -140,6 +143,8 @@ export function createApi(send: typeof fetch, project?: string): Api {
     install: () => ask(InstallView, "/v1/install"),
     enter: (code) => ask(ResultReply, "/v1/install/code", { code }),
     reuse: () => ask(ResultReply, "/v1/install/reuse", {}),
+    adopt: (app) => ask(ResultReply, "/v1/install/existing", app),
+    crown: () => ask(ResultReply, "/v1/install/owner", {}),
     draft: (app) => ask(AppDraft, "/v1/install/app", app),
     house: () => ask(HouseView, "/v1/house"),
     files: (choice) => ask(ResultReply, "/v1/house/files", choice, "PUT"),

@@ -1622,7 +1622,7 @@ textarea:disabled {
   color: var(--soft);
   white-space: nowrap;
 }
-.segments button:hover:not(:disabled) {
+.segments button:hover:not(:disabled, [aria-checked="true"]) {
   color: var(--white);
 }
 .segments button[aria-checked="true"] {
@@ -2752,6 +2752,22 @@ dialog.wide {
 }
 .install .panel h1 + .hint {
   margin-top: -10px;
+}
+.install .segments {
+  width: 100%;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 24px/34px var(--text);
+  overflow-wrap: anywhere;
+}
+.account .mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
 }
 .install .field {
   width: 100%;

@@ -175,13 +175,15 @@ impl Chore {
 
 #[derive(Debug)]
 pub enum Fitting {
-    Look { entered: bool, reply: oneshot::Sender<wire::InstallView> },
+    Look { entered: bool, person: Option<Person>, reply: oneshot::Sender<wire::InstallView> },
     Enter { code: String, reply: Answer<()> },
     Reuse { reply: Answer<()> },
+    Adopt { app: wire::ExistingApp, reply: Answer<()> },
     Draft { draft: wire::DraftApp, state: String, reply: Answer<wire::AppDraft> },
     Made { code: String, reply: Answer<()> },
-    WayIn { state: String, reply: Answer<String> },
+    WayIn { state: String, pick: bool, reply: Answer<String> },
     Who { code: String, reply: Answer<Person> },
+    Crown { person: Person, reply: Answer<()> },
     Chore(Chore),
 }
 

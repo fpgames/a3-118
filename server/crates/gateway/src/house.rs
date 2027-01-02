@@ -41,7 +41,7 @@ async fn step(State(gate): State<Gate>, headers: HeaderMap) -> Result<Json<wire:
     } else {
         wire::InstallStep::Done
     };
-    Ok(Json(wire::InstallView { step, earlier: None }))
+    Ok(Json(wire::InstallView { step, earlier: None, app: None, person: None }))
 }
 
 async fn look(_: Owner, State(gate): State<Gate>) -> Result<Json<wire::HouseView>, Problem> {
