@@ -7,7 +7,7 @@ use reqwest::{
     header::{ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, USER_AGENT},
 };
 
-use crate::{Config, GitHubError, keyring::Keyring};
+use crate::{GitHubError, Place, keyring::Keyring};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 const SILENCE_LIMIT: Duration = Duration::from_secs(120);
@@ -29,10 +29,10 @@ pub struct Mirror {
 }
 
 impl Mirror {
-    pub fn new(config: &Config) -> Result<Self, GitHubError> {
+    pub fn new(Place { repo, config }: &Place) -> Result<Self, GitHubError> {
         let http = Client::builder().connect_timeout(CONNECT_LIMIT).read_timeout(SILENCE_LIMIT).build()?;
-        let base = format!("{}/{}.git", config.web, config.repo);
-        Ok(Self { http, base, keyring: config.keyring.clone(), repo: config.repo.clone() })
+        let base = format!("{}/{repo}.git", config.web);
+        Ok(Self { http, base, keyring: config.keyring.clone(), repo: repo.clone() })
     }
 
     pub async fn branches(&self, heading: Heading) -> Result<Response, GitHubError> {

@@ -18,7 +18,7 @@ mod workshop;
 mod workspace;
 
 pub use api::GitHubError;
-pub use config::{Config, ConfigError, Settings};
+pub use config::{Config, ConfigError, Place, Settings};
 pub use depot::{CodeError, Depot, Store};
 pub use door::{Door, LoginConfigError, LoginSettings, Offer, Role};
 pub use mirror::{Heading, Mirror};

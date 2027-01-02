@@ -9,7 +9,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{CodeError, Config, GitHubError, Wallet, api::Api, keyring::Keyring};
+use crate::{CodeError, GitHubError, Place, Wallet, api::Api, keyring::Keyring};
 
 const KIND: &str = "application/vnd.git-lfs+json";
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -95,8 +95,8 @@ struct Visit {
 }
 
 impl Warehouse {
-    pub fn new(config: &Config, wallet: Option<Wallet>) -> Result<Self, GitHubError> {
-        let (keyring, repo) = (config.keyring.clone(), config.repo.clone());
+    pub fn new(Place { repo, config }: &Place, wallet: Option<Wallet>) -> Result<Self, GitHubError> {
+        let (keyring, repo) = (config.keyring.clone(), repo.clone());
         Ok(Self {
             http: Client::builder().timeout(TIMEOUT).user_agent(NAME).build()?,
             api: Api::repo(config.api.clone(), keyring.clone(), repo.clone())?,

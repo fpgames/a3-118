@@ -8,7 +8,7 @@ use std::{
 };
 
 use a3_core::{Code, OrderId};
-use a3_github::{Author, CodeError, Config, Depot, Settings, Workspace};
+use a3_github::{Author, CodeError, Config, Depot, Settings};
 
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -57,7 +57,7 @@ impl Yard {
             secrets: vec!["admin-token-123456".to_owned()],
             lfs_hosts: Vec::new(),
         };
-        let screen = Workspace::new(Config::parse(settings).unwrap()).unwrap().screen();
+        let screen = Config::parse(settings).unwrap().screen();
         let yard = Self { depot: Depot::local(remote, screen, root.join("depot")), root };
         yard.write("README.md", &format!("# 旧的\n{}以前就有\n", home("Users")));
         yard.commit("开头");

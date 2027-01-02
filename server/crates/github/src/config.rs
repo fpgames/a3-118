@@ -40,7 +40,7 @@ pub struct Settings {
 
 #[derive(Clone)]
 pub struct Config {
-    pub(crate) repo: RepoId,
+    pub(crate) first: Option<RepoId>,
     pub(crate) keyring: Keyring,
     pub(crate) sign_key: String,
     pub(crate) api: String,
@@ -50,9 +50,15 @@ pub struct Config {
     pub(crate) lfs_hosts: Vec<String>,
 }
 
+#[derive(Clone)]
+pub struct Place {
+    pub(crate) repo: RepoId,
+    pub(crate) config: Config,
+}
+
 impl fmt::Debug for Config {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} {}", self.api, self.repo)
+        formatter.write_str(&self.api)
     }
 }
 
@@ -60,7 +66,8 @@ impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
         let Settings { repo, token, app_id, app_key, sign_key, api, web, machines, mut secrets, lfs_hosts } =
             settings;
-        let repo = RepoId::parse(&repo).map_err(|_| ConfigError::Repo)?;
+        let named = Some(repo).filter(|repo| !repo.is_empty());
+        let first = named.map(|repo| RepoId::parse(&repo)).transpose().map_err(|_| ConfigError::Repo)?;
         let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
         let has_app = !app_id.is_empty() || !app_key.is_empty();
         if !has_app && !visible(&token) {
@@ -93,16 +100,15 @@ impl Config {
         };
         secrets.extend([token, app_key, sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
-        Ok(Self { repo, keyring, sign_key, api, web, machines, secrets, lfs_hosts })
+        Ok(Self { first, keyring, sign_key, api, web, machines, secrets, lfs_hosts })
     }
 
-    pub fn repo(&self) -> &RepoId {
-        &self.repo
+    pub fn first(&self) -> Option<&RepoId> {
+        self.first.as_ref()
     }
 
-    #[must_use]
-    pub fn at(&self, repo: RepoId) -> Self {
-        Self { repo, ..self.clone() }
+    pub fn at(&self, repo: RepoId) -> Place {
+        Place { repo, config: self.clone() }
     }
 
     pub fn screen(&self) -> Screen {
@@ -133,13 +139,16 @@ mod tests {
     fn every_mistake_names_its_setting_and_secrets_are_not_printed() {
         let config = Config::parse(settings()).unwrap();
         assert_eq!(config.api, "https://api.github.com");
-        assert_eq!(format!("{config:?}"), "https://api.github.com someone/game");
+        assert_eq!(config.first().map(ToString::to_string).as_deref(), Some("someone/game"));
+        assert_eq!(format!("{config:?}"), "https://api.github.com");
+        let bare = Config::parse(Settings { repo: String::new(), ..settings() }).unwrap();
+        assert!(bare.first().is_none(), "不写第一个项目也行");
         let bad = |change: fn(&mut Settings)| {
             let mut settings = settings();
             change(&mut settings);
             Config::parse(settings).map(|_| ()).unwrap_err()
         };
-        for repo in ["", "game", "a/b/c", "a/..", "a b/c"] {
+        for repo in ["game", "a/b/c", "a/..", "a b/c"] {
             let settings = Settings { repo: repo.to_owned(), ..settings() };
             assert_eq!(Config::parse(settings).map(|_| ()), Err(ConfigError::Repo), "{repo}");
         }
