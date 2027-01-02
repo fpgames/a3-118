@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE orders SET repo = $1 WHERE round = $2 AND repo = ''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9c26c9f9c577b6b9f65f020f2d4a03348d83fcf56f039dfd8c4f4e50439723d"
+}

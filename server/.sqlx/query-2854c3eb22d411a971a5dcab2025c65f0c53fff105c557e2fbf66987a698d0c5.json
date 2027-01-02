@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM models WHERE round = $4 AND pipeline = $1 AND step = $2 AND repo = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2854c3eb22d411a971a5dcab2025c65f0c53fff105c557e2fbf66987a698d0c5"
+}

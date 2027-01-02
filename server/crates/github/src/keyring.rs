@@ -83,7 +83,7 @@ impl Keyring {
             let about: Option<About> = Api::person(app.base.clone(), app.badge()?)?.get("/app").await?;
             Ok::<_, GitHubError>(about.ok_or(GitHubError::Unauthorized)?.html_url)
         };
-        Ok(Some(format!("{}/installations/new", app.page.get_or_try_init(look).await?)))
+        Ok(Some(app.page.get_or_try_init(look).await?.clone()))
     }
 
     pub async fn token(&self, repo: &RepoId) -> Result<String, GitHubError> {

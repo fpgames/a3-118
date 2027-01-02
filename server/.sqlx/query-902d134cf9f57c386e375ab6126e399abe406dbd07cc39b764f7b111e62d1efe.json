@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE machines SET key_hash = NULL, body = NULL WHERE round = $2 AND id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "902d134cf9f57c386e375ab6126e399abe406dbd07cc39b764f7b111e62d1efe"
+}

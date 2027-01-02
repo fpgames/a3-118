@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO orders (number, key, title, stage, body, repo, round) VALUES ($1, $2, $3, $4, $5, $6, $7)\n         ON CONFLICT (round, repo, number) DO UPDATE SET stage = $4, body = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f762235b195427b71021d351e13ad6bf71c67d8d781d7cae8a360851d11a8bae"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM unopened WHERE round = $2 AND key = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d4571dfd0872c9c179ebf4e0ca24f3b925ee8c8d80b928154680ece6ad96fedd"
+}

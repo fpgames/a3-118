@@ -16,6 +16,7 @@ a3-gateway.workspace = true
 a3-github.workspace = true
 a3-protocol.workspace = true
 a3-store.workspace = true
+aws-lc-rs.workspace = true
 axum.workspace = true
 clap.workspace = true
 getrandom.workspace = true
@@ -28,7 +29,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-aws-lc-rs.workspace = true
 base64.workspace = true
 a3-fake.workspace = true
 futures-util.workspace = true

@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    time::Duration,
+};
 
 use a3_core::{
     Entry, Given, Kept, Machine, MachineId, Model, Order, OrderId, OrderKey, Person, PipelineId, Placing,
@@ -79,9 +83,25 @@ impl Batch<'_> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Round {
+    pub id: i64,
+    pub began_at_ms: u64,
+    pub settings: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Past {
+    pub round: Round,
+    pub active: bool,
+    pub projects: u64,
+    pub orders: u64,
+}
+
 pub struct Store {
     url: String,
     connection: PgConnection,
+    round: Round,
 }
 
 impl fmt::Debug for Store {
@@ -97,13 +117,83 @@ impl Store {
         }
         let mut connection = connect(url).await?;
         MIGRATIONS.run(&mut connection).await?;
-        Ok(Self { url: url.to_owned(), connection })
+        let round = active(&mut connection).await?;
+        Ok(Self { url: url.to_owned(), connection, round })
+    }
+
+    pub fn round(&self) -> &Round {
+        &self.round
+    }
+
+    pub async fn keep_settings(&mut self, sealed: &str) -> Result<(), StoreError> {
+        sqlx::query!("UPDATE rounds SET settings = $2 WHERE id = $1", self.round.id, sealed)
+            .execute(&mut self.connection)
+            .await?;
+        self.round.settings = Some(sealed.to_owned());
+        Ok(())
+    }
+
+    pub async fn rounds(&mut self) -> Result<Vec<Past>, StoreError> {
+        let rows = sqlx::query!(
+            r#"SELECT id, began_at_ms, settings, active,
+               (SELECT COUNT(*) FROM projects WHERE round = rounds.id AND body IS NOT NULL) AS "projects!",
+               (SELECT COUNT(*) FROM orders WHERE round = rounds.id) AS "orders!"
+               FROM rounds ORDER BY id DESC"#
+        );
+        let rows = rows.fetch_all(&mut self.connection).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| Past {
+                round: Round { id: row.id, began_at_ms: positive(row.began_at_ms), settings: row.settings },
+                active: row.active,
+                projects: positive(row.projects),
+                orders: positive(row.orders),
+            })
+            .collect())
+    }
+
+    pub async fn elsewhere(&mut self, repo: &RepoId) -> Result<BTreeSet<u64>, StoreError> {
+        let numbers = sqlx::query_scalar!(
+            "SELECT DISTINCT number FROM orders WHERE LOWER(repo) = LOWER($1) AND round <> $2",
+            repo.as_str(),
+            self.round.id
+        );
+        Ok(numbers.fetch_all(&mut self.connection).await?.into_iter().map(positive).collect())
+    }
+
+    pub async fn begin_again(&mut self, now_ms: u64) -> Result<(), StoreError> {
+        let mut transaction = self.connection.begin().await?;
+        sqlx::query!("UPDATE rounds SET active = FALSE WHERE active").execute(&mut *transaction).await?;
+        sqlx::query!(
+            "INSERT INTO rounds (id, began_at_ms, active) SELECT MAX(id) + 1, $1, TRUE FROM rounds",
+            signed(now_ms)
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        self.round = active(&mut self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn return_to(&mut self, id: i64) -> Result<bool, StoreError> {
+        let mut transaction = self.connection.begin().await?;
+        sqlx::query!("UPDATE rounds SET active = FALSE WHERE active").execute(&mut *transaction).await?;
+        let found = sqlx::query!("UPDATE rounds SET active = TRUE WHERE id = $1", id)
+            .execute(&mut *transaction)
+            .await?;
+        if found.rows_affected() == 0 {
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        self.round = active(&mut self.connection).await?;
+        Ok(true)
     }
 
     pub async fn load(&mut self) -> Result<Saved, StoreError> {
         let rows = sqlx::query!(
             r#"SELECT id, key_hash AS "key_hash!", body AS "body!" FROM machines
-               WHERE key_hash IS NOT NULL AND body IS NOT NULL ORDER BY id"#
+               WHERE round = $1 AND key_hash IS NOT NULL AND body IS NOT NULL ORDER BY id"#,
+            self.round.id
         );
         let (mut machines, mut keys) = (Vec::new(), BTreeMap::new());
         for row in rows.fetch_all(&mut self.connection).await? {
@@ -114,7 +204,8 @@ impl Store {
         }
         let yard = Kept { machines, ..self.kept("").await? };
         let rows = sqlx::query_scalar!(
-            r#"SELECT body AS "body!" FROM projects WHERE body IS NOT NULL ORDER BY repo"#
+            r#"SELECT body AS "body!" FROM projects WHERE round = $1 AND body IS NOT NULL ORDER BY repo"#,
+            self.round.id
         );
         let mut sites = Vec::new();
         for site in understood::<Site>(rows.fetch_all(&mut self.connection).await?, "项目") {
@@ -131,20 +222,30 @@ impl Store {
     }
 
     async fn kept(&mut self, repo: &str) -> Result<Kept, StoreError> {
-        let connection = &mut self.connection;
-        let orders = sqlx::query_scalar!("SELECT body FROM orders WHERE repo = $1 ORDER BY number", repo);
+        let (connection, round) = (&mut self.connection, self.round.id);
+        let orders = sqlx::query_scalar!(
+            "SELECT body FROM orders WHERE round = $2 AND repo = $1 ORDER BY number",
+            repo,
+            round
+        );
         let orders = understood(orders.fetch_all(&mut *connection).await?, "订单");
-        let placing = sqlx::query_scalar!("SELECT body FROM unopened WHERE repo = $1", repo);
+        let placing =
+            sqlx::query_scalar!("SELECT body FROM unopened WHERE round = $2 AND repo = $1", repo, round);
         let placing = understood(placing.fetch_all(&mut *connection).await?, "还没建好的订单");
         let runs = sqlx::query_scalar!(
             "SELECT body FROM (
-               SELECT body, asked_at_ms FROM runs WHERE repo = $2 ORDER BY open DESC, asked_at_ms DESC LIMIT $1
+               SELECT body, asked_at_ms FROM runs WHERE round = $3 AND repo = $2 ORDER BY open DESC, asked_at_ms DESC LIMIT $1
              ) AS recent ORDER BY asked_at_ms",
             RUNS_LOADED,
-            repo
+            repo,
+            round
         );
         let runs = understood(runs.fetch_all(&mut *connection).await?, "执行");
-        let rows = sqlx::query!("SELECT pipeline, step, body FROM models WHERE repo = $1", repo);
+        let rows = sqlx::query!(
+            "SELECT pipeline, step, body FROM models WHERE round = $2 AND repo = $1",
+            repo,
+            round
+        );
         let models = rows.fetch_all(&mut *connection).await?.into_iter().filter_map(|row| {
             let key = (PipelineId::parse(&row.pipeline).ok()?, StepId::parse(&row.step).ok()?);
             Some((key, understood(vec![row.body], "选好的模型").pop()?))
@@ -155,7 +256,7 @@ impl Store {
     pub async fn save(&mut self, batch: &Batch<'_>) -> Result<(), StoreError> {
         let mut tries = 0;
         loop {
-            match write(&mut self.connection, batch).await {
+            match write(&mut self.connection, self.round.id, batch).await {
                 Ok(()) => return Ok(()),
                 Err(problem) if is_passing(&problem) && tries < TRIES => {
                     tries += 1;
@@ -175,10 +276,11 @@ impl Store {
         for (id, key) in known {
             let body = json(&Machine::new(id.clone()));
             let written = sqlx::query!(
-                "INSERT INTO machines (id, key_hash, body) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                "INSERT INTO machines (id, key_hash, body, round) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
                 id.as_str(),
                 key,
-                body
+                body,
+                self.round.id
             );
             if written.execute(&mut self.connection).await?.rows_affected() > 0 {
                 fresh.push(id.clone());
@@ -188,7 +290,11 @@ impl Store {
     }
 
     pub async fn settle(&mut self, repo: &RepoId) -> Result<(), StoreError> {
-        let bodies = sqlx::query_scalar!(r#"SELECT body AS "body!" FROM machines WHERE body IS NOT NULL"#);
+        let round = self.round.id;
+        let bodies = sqlx::query_scalar!(
+            r#"SELECT body AS "body!" FROM machines WHERE round = $1 AND body IS NOT NULL"#,
+            round
+        );
         let machines = understood::<Machine>(bodies.fetch_all(&mut self.connection).await?, "机器");
         let given: Given =
             machines.into_iter().map(|machine| (machine.id, machine.tuning.pipelines)).collect();
@@ -204,15 +310,20 @@ impl Store {
         );
         let mut transaction = self.connection.begin().await?;
         for old in [
-            sqlx::query!("UPDATE orders SET repo = $1 WHERE repo = ''", name),
-            sqlx::query!("UPDATE unopened SET repo = $1 WHERE repo = ''", name),
-            sqlx::query!("UPDATE runs SET repo = $1 WHERE repo = '' AND order_number IS NOT NULL", name),
-            sqlx::query!("UPDATE events SET repo = $1 WHERE repo = ''", name),
-            sqlx::query!("UPDATE models SET repo = $1 WHERE repo = ''", name),
+            sqlx::query!("UPDATE orders SET repo = $1 WHERE round = $2 AND repo = ''", name, round),
+            sqlx::query!("UPDATE unopened SET repo = $1 WHERE round = $2 AND repo = ''", name, round),
             sqlx::query!(
-                "INSERT INTO projects (repo, body) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                "UPDATE runs SET repo = $1 WHERE round = $2 AND repo = '' AND order_number IS NOT NULL",
                 name,
-                site
+                round
+            ),
+            sqlx::query!("UPDATE events SET repo = $1 WHERE round = $2 AND repo = ''", name, round),
+            sqlx::query!("UPDATE models SET repo = $1 WHERE round = $2 AND repo = ''", name, round),
+            sqlx::query!(
+                "INSERT INTO projects (repo, body, round) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                name,
+                site,
+                round
             ),
         ] {
             old.execute(&mut *transaction).await?;
@@ -221,7 +332,8 @@ impl Store {
     }
 
     pub async fn people(&mut self) -> Result<Vec<(Person, String)>, StoreError> {
-        let rows = sqlx::query!("SELECT name, sealed FROM people").fetch_all(&mut self.connection).await?;
+        let rows = sqlx::query!("SELECT name, sealed FROM people WHERE round = $1", self.round.id);
+        let rows = rows.fetch_all(&mut self.connection).await?;
         Ok(rows.into_iter().filter_map(|row| Some((Person::parse(&row.name).ok()?, row.sealed))).collect())
     }
 
@@ -229,28 +341,35 @@ impl Store {
         let name = person.as_str().to_ascii_lowercase();
         let written = match sealed {
             Some(sealed) => sqlx::query!(
-                "INSERT INTO people (name, sealed) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET sealed = $2",
+                "INSERT INTO people (name, sealed, round) VALUES ($1, $2, $3)
+                 ON CONFLICT (round, name) DO UPDATE SET sealed = $2",
                 name,
-                sealed
+                sealed,
+                self.round.id
             ),
-            None => sqlx::query!("DELETE FROM people WHERE name = $1", name),
+            None => sqlx::query!("DELETE FROM people WHERE round = $2 AND name = $1", name, self.round.id),
         };
         written.execute(&mut self.connection).await?;
         Ok(())
     }
 
     pub async fn give_key(&mut self, id: &MachineId, key: &str) -> Result<(), StoreError> {
-        sqlx::query!("UPDATE machines SET key_hash = $2 WHERE id = $1", id.as_str(), key)
-            .execute(&mut self.connection)
-            .await?;
+        let given = sqlx::query!(
+            "UPDATE machines SET key_hash = $2 WHERE round = $3 AND id = $1",
+            id.as_str(),
+            key,
+            self.round.id
+        );
+        given.execute(&mut self.connection).await?;
         Ok(())
     }
 
     pub async fn entries(&mut self, repo: &RepoId, order: OrderId) -> Result<Vec<Entry>, StoreError> {
         let rows = sqlx::query!(
-            "SELECT seq, repo, body FROM events WHERE repo = $1 AND order_number = $2 ORDER BY seq",
+            "SELECT seq, repo, body FROM events WHERE round = $3 AND repo = $1 AND order_number = $2 ORDER BY seq",
             repo.as_str(),
-            number(order)
+            number(order),
+            self.round.id
         );
         let rows = rows.fetch_all(&mut self.connection).await?;
         Ok(rows.into_iter().filter_map(|row| entry(row.seq, &row.repo, row.body)).collect())
@@ -259,13 +378,20 @@ impl Store {
     pub async fn recent(&mut self, limit: i64) -> Result<Vec<Entry>, StoreError> {
         let rows = sqlx::query!(
             r#"SELECT seq AS "seq!", repo AS "repo!", body AS "body!" FROM (
-                 SELECT seq, repo, body FROM events ORDER BY seq DESC LIMIT $1
+                 SELECT seq, repo, body FROM events WHERE round = $2 ORDER BY seq DESC LIMIT $1
                ) AS newest ORDER BY seq"#,
-            limit
+            limit,
+            self.round.id
         );
         let rows = rows.fetch_all(&mut self.connection).await?;
         Ok(rows.into_iter().filter_map(|row| entry(row.seq, &row.repo, row.body)).collect())
     }
+}
+
+async fn active(connection: &mut PgConnection) -> Result<Round, StoreError> {
+    let row = sqlx::query!("SELECT id, began_at_ms, settings FROM rounds WHERE active");
+    let row = row.fetch_one(connection).await?;
+    Ok(Round { id: row.id, began_at_ms: positive(row.began_at_ms), settings: row.settings })
 }
 
 async fn connect(url: &str) -> Result<PgConnection, StoreError> {
@@ -280,19 +406,21 @@ async fn connect(url: &str) -> Result<PgConnection, StoreError> {
     Err(StoreError::Taken)
 }
 
-async fn write(connection: &mut PgConnection, batch: &Batch<'_>) -> Result<(), sqlx::Error> {
+async fn write(connection: &mut PgConnection, round: i64, batch: &Batch<'_>) -> Result<(), sqlx::Error> {
     let mut transaction = connection.begin().await?;
     for part in &batch.parts {
-        write_part(&mut transaction, part).await?;
+        write_part(&mut transaction, round, part).await?;
     }
     for (id, machine) in &batch.machines {
-        write_machine(&mut transaction, id, *machine).await?;
+        write_machine(&mut transaction, round, id, *machine).await?;
     }
     for (repo, site) in batch.sites {
         sqlx::query!(
-            "INSERT INTO projects (repo, body) VALUES ($1, $2) ON CONFLICT (repo) DO UPDATE SET body = $2",
+            "INSERT INTO projects (repo, body, round) VALUES ($1, $2, $3)
+             ON CONFLICT (round, repo) DO UPDATE SET body = $2",
             repo.as_str(),
-            site.as_ref().map(json)
+            site.as_ref().map(json),
+            round
         )
         .execute(&mut *transaction)
         .await?;
@@ -300,13 +428,14 @@ async fn write(connection: &mut PgConnection, batch: &Batch<'_>) -> Result<(), s
     for Entry { seq, repo, news } in batch.entries {
         let (order, at_ms) = (number(news.order), signed(news.at_ms));
         sqlx::query!(
-            "INSERT INTO events (seq, order_number, at_ms, body, repo) VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO events (seq, order_number, at_ms, body, repo, round) VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (seq) DO NOTHING",
             signed(*seq),
             order,
             at_ms,
             json(news),
-            repo.as_str()
+            repo.as_str(),
+            round
         )
         .execute(&mut *transaction)
         .await?;
@@ -314,49 +443,56 @@ async fn write(connection: &mut PgConnection, batch: &Batch<'_>) -> Result<(), s
     transaction.commit().await
 }
 
-async fn write_part(transaction: &mut Transaction<'_, Postgres>, part: &Part<'_>) -> Result<(), sqlx::Error> {
+async fn write_part(
+    transaction: &mut Transaction<'_, Postgres>,
+    round: i64,
+    part: &Part<'_>,
+) -> Result<(), sqlx::Error> {
     let repo = part.repo.map_or("", RepoId::as_str);
     for order in &part.orders {
-        write_order(transaction, repo, order).await?;
+        write_order(transaction, (round, repo), order).await?;
     }
     for (key, placing) in &part.placing {
         let written = match placing {
             Some(placing) => sqlx::query!(
-                "INSERT INTO unopened (key, body, repo) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET body = $2",
+                "INSERT INTO unopened (key, body, repo, round) VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (round, key) DO UPDATE SET body = $2",
                 key.as_str(),
                 json(placing),
-                repo
+                repo,
+                round
             ),
-            None => sqlx::query!("DELETE FROM unopened WHERE key = $1", key.as_str()),
+            None => sqlx::query!("DELETE FROM unopened WHERE round = $2 AND key = $1", key.as_str(), round),
         };
         written.execute(&mut **transaction).await?;
     }
     let (open, closed): (Vec<&Run>, Vec<&Run>) = part.runs.iter().partition(|run| run.state.is_open());
     for run in closed.into_iter().chain(open) {
-        write_run(transaction, repo, run).await?;
+        write_run(transaction, (round, repo), run).await?;
     }
     for ((pipeline, step), model) in &part.models {
-        write_model(transaction, repo, (pipeline, step), *model).await?;
+        write_model(transaction, (round, repo), (pipeline, step), *model).await?;
     }
     Ok(())
 }
 
 async fn write_order(
     transaction: &mut Transaction<'_, Postgres>,
-    repo: &str,
+    (round, repo): (i64, &str),
     order: &Order,
 ) -> Result<(), sqlx::Error> {
     let body = json(order);
     let stage = body.pointer("/stage/kind").and_then(Value::as_str).unwrap_or_default().to_owned();
     sqlx::query!(
-        "INSERT INTO orders (number, key, title, stage, body, repo) VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (repo, number) DO UPDATE SET stage = $4, body = $5",
+        "INSERT INTO orders (number, key, title, stage, body, repo, round) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (round, repo, number) DO UPDATE SET stage = $4, body = $5",
         number(order.id),
         order.key.as_str(),
         order.spec.title(),
         stage,
         body,
-        repo
+        repo,
+        round
     )
     .execute(&mut **transaction)
     .await
@@ -365,12 +501,12 @@ async fn write_order(
 
 async fn write_run(
     transaction: &mut Transaction<'_, Postgres>,
-    repo: &str,
+    (round, repo): (i64, &str),
     run: &Run,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO runs (id, order_number, machine, session, open, asked_at_ms, body, repo)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "INSERT INTO runs (id, order_number, machine, session, open, asked_at_ms, body, repo, round)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (id) DO UPDATE SET session = $4, open = $5, body = $7",
         run.id.as_str(),
         run.order.map(number),
@@ -379,7 +515,8 @@ async fn write_run(
         run.state.is_open(),
         signed(run.asked_at_ms),
         json(run),
-        repo
+        repo,
+        round
     )
     .execute(&mut **transaction)
     .await
@@ -388,17 +525,24 @@ async fn write_run(
 
 async fn write_machine(
     transaction: &mut Transaction<'_, Postgres>,
+    round: i64,
     id: &MachineId,
     machine: Option<&Machine>,
 ) -> Result<(), sqlx::Error> {
     let written = match machine {
         Some(machine) => sqlx::query!(
-            "INSERT INTO machines (id, body) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET body = $2",
+            "INSERT INTO machines (id, body, round) VALUES ($1, $2, $3)
+             ON CONFLICT (round, id) DO UPDATE SET body = $2",
             id.as_str(),
-            json(machine)
+            json(machine),
+            round
         ),
         None => {
-            sqlx::query!("UPDATE machines SET key_hash = NULL, body = NULL WHERE id = $1", id.as_str())
+            sqlx::query!(
+                "UPDATE machines SET key_hash = NULL, body = NULL WHERE round = $2 AND id = $1",
+                id.as_str(),
+                round
+            )
         }
     };
     written.execute(&mut **transaction).await.map(|_| ())
@@ -406,25 +550,27 @@ async fn write_machine(
 
 async fn write_model(
     transaction: &mut Transaction<'_, Postgres>,
-    repo: &str,
+    (round, repo): (i64, &str),
     (pipeline, step): (&PipelineId, &StepId),
     model: Option<&Model>,
 ) -> Result<(), sqlx::Error> {
     let (pipeline, step) = (pipeline.as_str(), step.as_str());
     let written = match model {
         Some(model) => sqlx::query!(
-            "INSERT INTO models (pipeline, step, body, repo) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (repo, pipeline, step) DO UPDATE SET body = $3",
+            "INSERT INTO models (pipeline, step, body, repo, round) VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (round, repo, pipeline, step) DO UPDATE SET body = $3",
             pipeline,
             step,
             json(model),
-            repo
+            repo,
+            round
         ),
         None => sqlx::query!(
-            "DELETE FROM models WHERE pipeline = $1 AND step = $2 AND repo = $3",
+            "DELETE FROM models WHERE round = $4 AND pipeline = $1 AND step = $2 AND repo = $3",
             pipeline,
             step,
-            repo
+            repo,
+            round
         ),
     };
     written.execute(&mut **transaction).await.map(|_| ())

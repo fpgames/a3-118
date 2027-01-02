@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO people (name, sealed, round) VALUES ($1, $2, $3)\n                 ON CONFLICT (round, name) DO UPDATE SET sealed = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "468d03d0c448eb06608a3ed801f8c74e2e6ba8739c1e5afec447a6ddc1034aae"
+}

@@ -52,12 +52,12 @@ async fn an_empty_factory_is_set_up_by_its_owner_alone() {
 #[test]
 fn a_factory_nobody_could_set_up_does_not_start() {
     let (long, database) = ("k".repeat(40), "postgres://nobody@127.0.0.1:1/none");
-    for (owner, database, missing) in
-        [("", database, "A3_OWNER"), (" ", database, "A3_OWNER"), ("boss", "", "A3_DATABASE_URL")]
+    for (key, database, missing) in
+        [("", database, "A3_GITHUB_SIGN_KEY"), ("short", database, ""), (&long, "", "A3_DATABASE_URL")]
     {
         let started = Program::new(env!("CARGO_BIN_EXE_a3-118"))
-            .args(["serve", "--admin-token", &long, "--github-token", "token", "--github-sign-key", &long])
-            .args(["--machines", "", "--owner", owner, "--database-url", database])
+            .args(["serve", "--admin-token", &long, "--github-token", "token", "--github-sign-key", key])
+            .args(["--listen", "127.0.0.1:0", "--machines", "", "--database-url", database])
             .env_remove("A3_GITHUB_REPO")
             .output()
             .unwrap();

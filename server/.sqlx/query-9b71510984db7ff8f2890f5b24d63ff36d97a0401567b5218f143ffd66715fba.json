@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT body FROM (\n               SELECT body, asked_at_ms FROM runs WHERE round = $3 AND repo = $2 ORDER BY open DESC, asked_at_ms DESC LIMIT $1\n             ) AS recent ORDER BY asked_at_ms",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "body",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "body"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9b71510984db7ff8f2890f5b24d63ff36d97a0401567b5218f143ffd66715fba"
+}

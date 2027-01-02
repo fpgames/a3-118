@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use a3_gateway::Secret;
 use a3_protocol::{
-    CommandOrder, EventView, Failure, FileLink, MachineView, OrderView, PlaceOrder, RunState, RunView, Say,
-    SayReply, Shop,
+    CommandOrder, EventView, Failure, FileLink, InstallCode, MachineView, OrderView, PlaceOrder, ResultReply,
+    RoundView, RunState, RunView, Say, SayReply, Shop,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep};
@@ -80,6 +80,26 @@ impl Client {
 
     pub async fn machines(&self) -> Result<Vec<MachineView>, ClientError> {
         self.call(self.http.get(self.at("/v1/machines")), None::<&()>).await
+    }
+
+    pub async fn reset(&self) -> Result<String, ClientError> {
+        let InstallCode { code } = self.call(self.http.post(self.at("/v1/admin/reset")), None::<&()>).await?;
+        Ok(code)
+    }
+
+    pub async fn rounds(&self) -> Result<Vec<RoundView>, ClientError> {
+        self.call(self.http.get(self.at("/v1/admin/rounds")), None::<&()>).await
+    }
+
+    pub async fn back_to(&self, round: u64) -> Result<(), ClientError> {
+        let path = self.at(&format!("/v1/admin/rounds/{round}"));
+        let _: ResultReply = self.call(self.http.post(path), None::<&()>).await?;
+        Ok(())
+    }
+
+    pub async fn unbind(&self) -> Result<(), ClientError> {
+        let _: ResultReply = self.call(self.http.post(self.at("/v1/admin/unbind")), None::<&()>).await?;
+        Ok(())
     }
 
     pub async fn announce_plugin(&self, minimum: &str) -> Result<bool, ClientError> {

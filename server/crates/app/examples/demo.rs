@@ -528,6 +528,7 @@ async fn main() {
         machines: access.machines().map(ToString::to_string).collect(),
         secrets: access.secrets().map(ToOwned::to_owned).collect(),
         lfs_hosts: Vec::new(),
+        since_ms: 0,
     })
     .unwrap();
     let login =
@@ -538,7 +539,7 @@ async fn main() {
     let people = Some(people);
     let supply = Some(Supply::new(config, code));
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
-    let tools = Tools { storage: Some(storage().await), supply, door, people, store };
+    let tools = Tools { storage: Some(storage().await), supply, door, people, store, house: None };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };

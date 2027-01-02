@@ -49,6 +49,11 @@ impl Orders {
         self.known.values()
     }
 
+    pub fn unfinished(&self) -> usize {
+        let over = |order: &&Order| matches!(order.stage, Stage::Merged | Stage::Cancelled);
+        self.placing.len() + self.known.values().filter(|order| !over(order)).count()
+    }
+
     pub fn placing(&self, key: &OrderKey) -> Option<&Placing> {
         self.placing.get(key)
     }

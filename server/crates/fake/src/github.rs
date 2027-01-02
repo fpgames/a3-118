@@ -7,7 +7,7 @@ use std::{
 };
 
 use axum::{
-    Extension, Json, Router,
+    Extension, Form, Json, Router,
     body::{Body, Bytes, to_bytes},
     extract::{Path, Query, Request, State},
     http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION},
@@ -110,6 +110,7 @@ struct App {
     people: BTreeMap<String, String>,
     stale: Vec<String>,
     renewals: BTreeMap<String, String>,
+    pem: String,
 }
 
 impl App {
@@ -247,6 +248,11 @@ impl GitHub {
             .route("/user/installations/{id}/repositories", get(shelf))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
             .with_state(shared.clone());
+        let making = Router::new()
+            .route("/settings/apps/new", post(make_app))
+            .route("/app-manifests/{code}/conversions", post(hand_over_app))
+            .with_state(shared.clone());
+        let common = common.merge(making);
         let bigs = shared.repo().bigs.routes();
         let routes = common.merge(shared.routes()).merge(tool.routes()).merge(bigs);
         tokio::spawn(async { axum::serve(listener, routes).await });
@@ -262,6 +268,11 @@ impl GitHub {
     pub fn use_app(&self) {
         let mut app = self.shared.app.lock().unwrap();
         (app.on, app.lasts_s) = (true, 8 * 60 * 60);
+    }
+
+    pub fn makes_app(&self, key: &str) {
+        let pem = String::from_utf8(BASE64_STANDARD.decode(key).unwrap()).unwrap();
+        self.shared.app.lock().unwrap().pem = pem;
     }
 
     pub fn passes_last(&self, seconds: u64) {
@@ -758,6 +769,24 @@ async fn lend(State(shared): State<Shared>, Json(body): Json<Value>) -> Reply {
 async fn authorize(Query(query): Query<BTreeMap<String, String>>) -> Redirect {
     let part = |name: &str| query.get(name).cloned().unwrap_or_default();
     Redirect::to(&format!("{}?code=code-{LOGIN}&state={}", part("redirect_uri"), part("state")))
+}
+
+async fn make_app(
+    Query(query): Query<BTreeMap<String, String>>,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> Redirect {
+    let manifest: Value = serde_json::from_str(form.get("manifest").unwrap()).unwrap();
+    let state = query.get("state").cloned().unwrap_or_default();
+    Redirect::to(&format!("{}?code=made-1&state={state}", text(&manifest, "redirect_url")))
+}
+
+async fn hand_over_app(State(shared): State<Shared>, Path(code): Path<String>) -> Reply {
+    let pem = shared.app.lock().unwrap().pem.clone();
+    if code != "made-1" || pem.is_empty() {
+        return Err(missing());
+    }
+    let made = json!({ "id": 7, "client_id": "app-id", "client_secret": "app-secret", "pem": pem });
+    Ok(Json(made))
 }
 
 async fn pass(State(shared): State<Shared>, Json(body): Json<Value>) -> Json<Value> {

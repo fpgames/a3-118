@@ -78,6 +78,8 @@ pub struct Workspace {
     read_at_ms: Option<u64>,
     configured: Option<String>,
     configs: BTreeMap<String, Result<Pipelines, String>>,
+    since_ms: u64,
+    others: BTreeSet<u64>,
 }
 
 #[derive(Deserialize)]
@@ -179,7 +181,8 @@ impl Workspace {
     }
 
     pub fn behind(Place { repo, config }: Place, screen: Screen) -> Result<Self, GitHubError> {
-        let Config { first: _, keyring, sign_key, api, web, machines: _, secrets: _, lfs_hosts: _ } = config;
+        let Config { first: _, keyring, sign_key, api, web, machines: _, secrets: _, lfs_hosts: _, since_ms } =
+            config;
         Ok(Self {
             web,
             api: Api::repo(api, keyring, repo.clone())?,
@@ -192,7 +195,14 @@ impl Workspace {
             read_at_ms: None,
             configured: None,
             configs: BTreeMap::new(),
+            since_ms,
+            others: BTreeSet::new(),
         })
+    }
+
+    #[must_use]
+    pub fn leaving_out(self, others: BTreeSet<u64>) -> Self {
+        Self { others, ..self }
     }
 
     #[must_use]
@@ -468,6 +478,10 @@ impl Workspace {
 
     fn see_issue(&mut self, repo: u64, entry: Entry) -> Option<OrderId> {
         let (id, closed) = (OrderId(entry.number), entry.state == "closed");
+        let earlier = || page::read_moment(&entry.created_at).is_some_and(|at_ms| at_ms < self.since_ms);
+        if self.others.contains(&entry.number) || earlier() {
+            return None;
+        }
         if let Some(known) = self.known.get_mut(&id) {
             known.closed = closed;
             return Some(id);

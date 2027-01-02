@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +15,7 @@ use a3_core::{
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
     Access, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following, HandedIn,
-    InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront, Shown,
+    Hitch, InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront, Shown,
     Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
 };
 use a3_github::{Door, GitHubError, Role, Stamped};
@@ -32,6 +32,7 @@ use crate::{
     Supply, World,
     clerk::{Desk, Errand, Heard, Telling},
     feed::Feed,
+    house::House,
     network::Network,
     world::{new_code, new_state},
 };
@@ -68,6 +69,7 @@ pub struct Tools {
     pub door: Option<Door>,
     pub people: Option<mpsc::UnboundedReceiver<Stamped>>,
     pub store: Option<Store>,
+    pub house: Option<House>,
 }
 
 struct Shop {
@@ -103,6 +105,7 @@ pub struct Engine {
     door: Option<Door>,
     people: Option<mpsc::UnboundedReceiver<Stamped>>,
     store: Option<Store>,
+    house: Option<House>,
     feed: Feed,
     keys: Keys,
     looking: BTreeMap<String, Looking>,
@@ -117,7 +120,7 @@ pub struct Engine {
 
 impl Engine {
     pub async fn open(access: &Access, world: World, tools: Tools) -> Result<Self, StoreError> {
-        let Tools { storage, supply, door, people, mut store } = tools;
+        let Tools { storage, supply, door, people, mut store, house } = tools;
         let (mut saved, mut recent, mut fresh) = (Saved::default(), Vec::new(), Vec::new());
         let keys = access.keys();
         let mut works = Works::new(access.machines().filter(|_| store.is_none()).cloned());
@@ -161,6 +164,7 @@ impl Engine {
             door,
             people,
             store,
+            house,
             feed: Feed::new(recent, saved.last_seq),
             keys,
             looking: BTreeMap::new(),
@@ -191,6 +195,14 @@ impl Engine {
         let workspace = supply
             .workspace(&repo, self.door.as_ref().map(Door::wallet))
             .map_err(|problem| Trouble::GitHub(problem.to_string()))?;
+        let others = match &mut self.store {
+            None => BTreeSet::new(),
+            Some(store) => store.elsewhere(&repo).await.map_err(|problem| {
+                error!(%repo, "读不了以前的订单。{problem}");
+                Trouble::Store
+            })?,
+        };
+        let workspace = workspace.leaving_out(others);
         let moves = self.works.open(site, kept, (self.world.now_ms)())?;
         let url = workspace.url();
         let (pace, now_ms) = (self.world.pace, self.world.now_ms.clone());
@@ -218,11 +230,15 @@ impl Engine {
         }
     }
 
-    pub async fn run(mut self, mut requests: mpsc::Receiver<Request>, stop: impl Future<Output = ()>) {
+    pub async fn run(
+        mut self,
+        mut requests: mpsc::Receiver<Request>,
+        stop: impl Future<Output = ()>,
+    ) -> (Option<House>, Option<Store>) {
         tokio::pin!(stop);
         let mut timer = interval(self.world.pace.tick);
         timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
+        while !self.house.as_ref().is_some_and(|house| house.moved) {
             tokio::select! {
                 () = &mut stop => break,
                 Some(Ok((machine, number))) = self.gone.join_next(), if !self.gone.is_empty() => {
@@ -280,6 +296,7 @@ impl Engine {
                 },
             }
         }
+        (self.house, self.store)
     }
 
     async fn handle(&mut self, request: Request) {
@@ -377,6 +394,10 @@ impl Engine {
                 answer(reply, ());
             }
             Request::Arrange(arrange) => self.arrange(arrange).await,
+            Request::Chore(chore) => match (&mut self.house, &mut self.store) {
+                (Some(house), Some(store)) => house.chore(store, self.works.unfinished(), chore).await,
+                (_, _) => chore.refuse(Hitch::Fixed),
+            },
         }
     }
 
@@ -1356,7 +1377,7 @@ mod tests {
     async fn full_line_cannot_silently_lose_a_cancellation() {
         let machine = MachineId::parse("worker").expect("机器名");
         let access = Access::parse(&"a".repeat(40), &format!("worker={}", "m".repeat(40))).expect("配置");
-        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None };
+        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None, house: None };
         let mut engine = Engine::open(&access, World::real(), tools).await.expect("启动");
         let line = engine.listen(machine.clone(), None).await.expect("连接");
         let calls = &engine.lines.get(&machine).expect("有连接").calls;

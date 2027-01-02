@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events (seq, order_number, at_ms, body, repo, round) VALUES ($1, $2, $3, $4, $5, $6)\n             ON CONFLICT (seq) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Jsonb",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8d2d40e9424c4d8b435f28d3edd32b1ae83c265c03133f859b6634b36cc33a03"
+}

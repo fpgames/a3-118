@@ -2,7 +2,7 @@ use std::fmt;
 
 use a3_core::RepoId;
 
-use crate::{Screen, keyring::Keyring};
+use crate::{GitHubError, Screen, keyring::Keyring};
 
 const SHORTEST_KEY: usize = 32;
 
@@ -36,6 +36,7 @@ pub struct Settings {
     pub machines: Vec<String>,
     pub secrets: Vec<String>,
     pub lfs_hosts: Vec<String>,
+    pub since_ms: u64,
 }
 
 #[derive(Clone)]
@@ -48,6 +49,7 @@ pub struct Config {
     pub(crate) machines: Vec<String>,
     pub(crate) secrets: Vec<String>,
     pub(crate) lfs_hosts: Vec<String>,
+    pub(crate) since_ms: u64,
 }
 
 #[derive(Clone)]
@@ -64,8 +66,8 @@ impl fmt::Debug for Config {
 
 impl Config {
     pub fn parse(settings: Settings) -> Result<Self, ConfigError> {
-        let Settings { repo, token, app_id, app_key, sign_key, api, web, machines, mut secrets, lfs_hosts } =
-            settings;
+        let Settings { repo, token, app_id, app_key, sign_key, api, web, .. } = settings;
+        let Settings { machines, mut secrets, lfs_hosts, since_ms, .. } = settings;
         let named = Some(repo).filter(|repo| !repo.is_empty());
         let first = named.map(|repo| RepoId::parse(&repo)).transpose().map_err(|_| ConfigError::Repo)?;
         let visible = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
@@ -100,11 +102,15 @@ impl Config {
         };
         secrets.extend([token, app_key, sign_key.clone()]);
         secrets.retain(|secret| !secret.is_empty());
-        Ok(Self { first, keyring, sign_key, api, web, machines, secrets, lfs_hosts })
+        Ok(Self { first, keyring, sign_key, api, web, machines, secrets, lfs_hosts, since_ms })
     }
 
     pub fn first(&self) -> Option<&RepoId> {
         self.first.as_ref()
+    }
+
+    pub async fn app_page(&self) -> Result<Option<String>, GitHubError> {
+        self.keyring.page().await
     }
 
     pub fn at(&self, repo: RepoId) -> Place {
@@ -132,6 +138,7 @@ mod tests {
             machines: vec!["mac-7".to_owned()],
             secrets: vec![],
             lfs_hosts: vec![],
+            since_ms: 0,
         }
     }
 

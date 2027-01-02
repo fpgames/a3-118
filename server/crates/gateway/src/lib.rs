@@ -1,6 +1,8 @@
 mod access;
 mod code;
 mod convert;
+mod house;
+mod install;
 mod knocks;
 mod login;
 mod reply;
@@ -10,11 +12,12 @@ mod transport;
 
 pub use access::{Access, AccessError, Keys, Secret, fingerprint};
 pub use code::{CodeCall, CodeSource, Package};
+pub use install::{Foyer, install_router};
 pub use login::Surroundings;
 pub use request::{
-    Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand, Following, HandedIn, InputLink, Lent,
-    Link, Listening, Local, Offered, Offers, Parcel, Request, Requests, Shopfront, Shown, Standing, Station,
-    Summary, Ticket, Told, Trouble, Upload,
+    Answer, Arrange, Author, Bench, Call, Checkout, Chore, Directory, Doing, Errand, Fitting, Fittings,
+    Following, HandedIn, Hitch, InputLink, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request,
+    Requests, Shopfront, Shown, Standing, Station, Summary, Ticket, Told, Trouble, Upload,
 };
 pub use routes::router;
 pub use transport::{Http, Transport};

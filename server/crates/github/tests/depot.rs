@@ -56,6 +56,7 @@ impl Yard {
             machines: vec!["mac-7".to_owned()],
             secrets: vec!["admin-token-123456".to_owned()],
             lfs_hosts: Vec::new(),
+            since_ms: 0,
         };
         let screen = Config::parse(settings).unwrap().screen();
         let yard = Self { depot: Depot::local(remote, screen, root.join("depot")), root };

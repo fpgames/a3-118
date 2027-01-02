@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET repo = $1 WHERE round = $2 AND repo = '' AND order_number IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd9f921c679562308900142679372eafb5f317cd3d2ac301e59af4e1977a5442"
+}

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO machines (id, body, round) VALUES ($1, $2, $3)\n             ON CONFLICT (round, id) DO UPDATE SET body = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c44700845141dd89c083116b62950c7db9253ee08d42556e87bc9373e499f15d"
+}

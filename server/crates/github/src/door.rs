@@ -147,7 +147,7 @@ impl Door {
     }
 
     pub async fn more(&self) -> Result<Option<String>, GitHubError> {
-        self.keyring.page().await
+        Ok(self.keyring.page().await?.map(|page| format!("{page}/installations/new")))
     }
 
     pub async fn offers(&self, person: &Person) -> Result<Vec<Offer>, GitHubError> {

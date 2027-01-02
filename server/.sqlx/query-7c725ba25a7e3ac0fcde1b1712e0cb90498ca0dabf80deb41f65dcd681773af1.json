@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE rounds SET active = FALSE WHERE active",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7c725ba25a7e3ac0fcde1b1712e0cb90498ca0dabf80deb41f65dcd681773af1"
+}

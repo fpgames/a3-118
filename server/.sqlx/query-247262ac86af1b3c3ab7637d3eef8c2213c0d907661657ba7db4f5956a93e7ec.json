@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE events SET repo = $1 WHERE round = $2 AND repo = ''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "247262ac86af1b3c3ab7637d3eef8c2213c0d907661657ba7db4f5956a93e7ec"
+}

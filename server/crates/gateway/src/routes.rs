@@ -1,4 +1,4 @@
-use std::{convert::Infallible, future::ready, sync::Arc, time::Duration};
+use std::{convert::Infallible, future::ready, path::PathBuf, sync::Arc, time::Duration};
 
 use a3_core::{
     ANSWER_LIMIT, CommandKey, Edit, MachineId, OrderId, OrderKey, Person, PipelineId, Receipt, RepoId, RunId,
@@ -41,7 +41,7 @@ use crate::{
     Access, Arrange, Call, Checkout, Directory, Following, Local, Request, Requests, Standing, Surroundings,
     Told, Trouble,
     code::{CodeCall, CodeSource, Package, READ},
-    convert,
+    convert, house,
     knocks::{Knock, Knocks, Unheard},
     login::{Passes, forget},
     reply::Problem,
@@ -54,11 +54,12 @@ const LOOK_LIMIT: Duration = Duration::from_secs(25);
 const VERSION_LIMIT: usize = 32;
 const HOST: &str = "cli";
 const PROJECTS: &str = "/v1/projects/";
-const POLICY: &str = "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; default-src 'self'";
+const POLICY: &str =
+    "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; default-src 'self'";
 const LAST_SEEN: HeaderName = HeaderName::from_static("last-event-id");
 
 #[derive(Clone)]
-struct Gate {
+pub(crate) struct Gate {
     upgrade: watch::Sender<Option<(String, Instant)>>,
     minimum: Option<String>,
     access: Arc<Access>,
@@ -70,11 +71,11 @@ struct Gate {
     knocks: Knocks,
 }
 
-struct Admin;
+pub(crate) struct Admin;
 
 struct Machine(MachineId);
 
-struct Visitor {
+pub(crate) struct Visitor {
     person: Person,
     host: bool,
 }
@@ -91,16 +92,16 @@ struct Manager {
     repo: RepoId,
 }
 
-struct Owner(Person);
+pub(crate) struct Owner(pub Person);
 
 #[derive(Clone)]
 struct Chosen(RepoId);
 
-type Body<T> = Result<Json<T>, JsonRejection>;
+pub(crate) type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub fn router(access: Access, requests: Requests, surroundings: Surroundings) -> Router {
-    let Surroundings { now_ms, random, web, files, code } = surroundings;
-    let passes = Passes::new(access.admin());
+    let Surroundings { now_ms, random, web, files, code, round } = surroundings;
+    let passes = Passes::new(access.admin(), round);
     let api = Router::new()
         .route("/healthz", get(async || "ok"))
         .route("/login", get(way_in))
@@ -161,6 +162,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/workshop/skills/{name}", get(skill))
         .route("/v1/admin/say", post(say))
         .route("/v1/admin/plugin-update", put(announce))
+        .merge(house::routes())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(Gate {
             upgrade: watch::channel(None).0,
@@ -173,18 +175,24 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
             code,
             knocks: Knocks::default(),
         });
-    let site = match web {
+    let api = Router::new().fallback_service(MapRequestLayer::new(narrow).layer(behind(api, web)));
+    dressed(api, &policy(files.as_deref(), None))
+}
+
+pub(crate) fn behind(api: Router, web: Option<PathBuf>) -> Router {
+    match web {
         None => api,
         Some(web) => {
             let index = ServeFile::new(web.join("index.html"));
             api.fallback_service(ServeDir::new(web).fallback(index))
         }
-    };
-    let site = Router::new().fallback_service(MapRequestLayer::new(narrow).layer(site));
+    }
+}
+
+pub(crate) fn dressed(site: Router, policy: &HeaderValue) -> Router {
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    let policy = policy(files.as_deref());
     let fresh = HeaderValue::from_static("no-cache");
-    site.layer(SetResponseHeaderLayer::overriding(CONTENT_SECURITY_POLICY, policy))
+    site.layer(SetResponseHeaderLayer::overriding(CONTENT_SECURITY_POLICY, policy.clone()))
         .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, fresh))
         .layer(fixed(X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(REFERRER_POLICY, "no-referrer"))
@@ -205,10 +213,11 @@ fn narrow(mut request: axum::extract::Request) -> axum::extract::Request {
     request
 }
 
-fn policy(files: Option<&str>) -> HeaderValue {
-    let files = files.unwrap_or_default();
-    let text = format!("{POLICY}; img-src 'self' {files}; media-src 'self' {files}");
-    HeaderValue::from_str(&text).expect("存储的地址检查过，只有字母数字和点")
+pub(crate) fn policy(files: Option<&str>, github: Option<&str>) -> HeaderValue {
+    let (files, github) = (files.unwrap_or_default(), github.unwrap_or_default());
+    let text =
+        format!("{POLICY}; form-action 'self' {github}; img-src 'self' {files}; media-src 'self' {files}");
+    HeaderValue::from_str(&text).expect("两个地址都检查过，没有特别的字符")
 }
 
 impl FromRequestParts<Gate> for Admin {
@@ -273,6 +282,13 @@ impl FromRequestParts<Gate> for Owner {
 }
 
 impl Gate {
+    pub(crate) async fn owner(&self, headers: &HeaderMap) -> Result<bool, Problem> {
+        match self.visitor(headers) {
+            Some(visitor) => self.is_owner(&visitor).await,
+            None => Ok(false),
+        }
+    }
+
     fn visitor(&self, headers: &HeaderMap) -> Option<Visitor> {
         if self.access.is_admin(headers) {
             let person = Person::parse(HOST).expect("写在代码里的名字合规");
@@ -366,7 +382,10 @@ impl Gate {
         self.ask(|reply| Request::At { repo, local: local(reply) }).await
     }
 
-    async fn ask<T>(&self, request: impl FnOnce(oneshot::Sender<T>) -> Request) -> Result<T, Problem> {
+    pub(crate) async fn ask<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, Problem> {
         let (reply, answer) = oneshot::channel();
         let request = request(reply);
         if matches!(request, Request::Pushed { .. }) {
@@ -572,9 +591,9 @@ async fn show(
 }
 
 #[derive(Deserialize)]
-struct Callback {
-    code: Option<String>,
-    state: Option<String>,
+pub(crate) struct Callback {
+    pub code: Option<String>,
+    pub state: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -611,7 +630,7 @@ async fn go_out() -> Response {
     ([(SET_COOKIE, forget())], StatusCode::NO_CONTENT).into_response()
 }
 
-fn send_to(place: &str, cookie: Option<HeaderValue>) -> Response {
+pub(crate) fn send_to(place: &str, cookie: Option<HeaderValue>) -> Response {
     let mut reply = StatusCode::FOUND.into_response();
     let headers = reply.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
