@@ -20,12 +20,11 @@ pub(crate) struct Installer {
     pub house: House,
     pub store: Store,
     waiting: BTreeMap<Person, Option<String>>,
-    drafting: String,
 }
 
 impl Installer {
     pub fn new(house: House, store: Store) -> Self {
-        Self { house, store, waiting: BTreeMap::new(), drafting: String::new() }
+        Self { house, store, waiting: BTreeMap::new() }
     }
 
     pub async fn run(
@@ -75,7 +74,7 @@ impl Installer {
             wire::InstallStep::App
         };
         let (earlier, now) = if entered {
-            (self.earlier().await, Some(self.house.book.clone()).filter(|_| has_app))
+            (self.earlier().await, has_app.then(|| self.house.book.clone()))
         } else {
             (None, None)
         };
@@ -158,7 +157,8 @@ impl Installer {
         let url =
             recipe.page().ok_or_else(|| Hitch::Setting("组织的名字不对，照 GitHub 上的写".to_owned()))?;
         let manifest = recipe.manifest();
-        self.drafting = address;
+        let book = Book { address, ..self.house.book.clone() };
+        self.house.keep(&mut self.store, book).await.map_err(lost)?;
         Ok(wire::AppDraft { url, manifest })
     }
 
@@ -167,8 +167,7 @@ impl Installer {
             warn!("GitHub App 没建成。{problem}");
             Trouble::GitHub(problem.to_string())
         })?;
-        let address = if self.drafting.is_empty() { &self.house.book.address } else { &self.drafting };
-        let mut book = Book { address: address.clone(), token: String::new(), ..self.house.book.clone() };
+        let mut book = Book { token: String::new(), ..self.house.book.clone() };
         book.use_app(made);
         book.github(&self.house.site, &self.house.access, 0)
             .map_err(|problem| Hitch::Setting(problem.to_string()))?;
