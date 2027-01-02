@@ -275,7 +275,7 @@ function Banner({ order, ask }: BannerProps) {
             <h2>
               「{name}」{status(order, 0)}
             </h2>
-            <span class="stat small-stat" title="在哪台机器上">
+            <span class="stat" title="在哪台机器上">
               <Icon kind="monitor" />
               {state.machine}
             </span>
@@ -360,7 +360,7 @@ function Handed({ attempt, changes }: HandedProps) {
     <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
       {typeof used === "string" && (
-        <span class="stat small-stat" title="用的模型">
+        <span class="stat" title="用的模型">
           <Icon kind="chip" />
           {used}
         </span>
@@ -460,7 +460,7 @@ function Words({ order }: { readonly order: OrderView }) {
   ];
   return (
     <>
-      <span class="stat small-stat" title="谁下的单">
+      <span class="stat" title="谁下的单">
         <Icon kind="person" />
         {order.by}
       </span>

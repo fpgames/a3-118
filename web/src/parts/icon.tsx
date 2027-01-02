@@ -1,5 +1,3 @@
-import type { ComponentChildren } from "preact";
-
 const PATHS = {
   monitor: "M1.800 2.800h12.400v8.200H1.800zM5 13.700h6M8 11v2.700",
   flow: "M1.800 4h3.400v3.400H1.800zM10.800 4h3.400v3.400h-3.400zM5.200 5.700h5.600M8 5.700v5.600h2.800M10.800 9.600h3.400V13h-3.400z",
@@ -73,22 +71,5 @@ export function IconButton({
     >
       <Icon kind={kind} />
     </button>
-  );
-}
-
-interface StatProps {
-  readonly kind: IconKind;
-  readonly label: string;
-  readonly tone?: string;
-  readonly small?: boolean;
-  readonly children: ComponentChildren;
-}
-
-export function Stat({ kind, label, tone = "", small = false, children }: StatProps) {
-  return (
-    <span class={`stat ${small ? "small-stat" : ""} ${tone}`} role="group" title={label} aria-label={label}>
-      <Icon kind={kind} />
-      {small ? children : <b>{children}</b>}
-    </span>
   );
 }

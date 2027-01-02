@@ -24,7 +24,7 @@ describe("和工厂说话", () => {
     expect(why({ kind: "outside" })).toContain("重新登录");
   });
 
-  test("拓扑只看全厂，保留在办订单和缺少回执的机器，退出页面可以中止请求", async () => {
+  test("机器页看全厂的在办订单和网络情况，缺少回执的机器也留着，请求可以中止", async () => {
     const controller = new AbortController();
     const job = {
       repo: "someone/game",
