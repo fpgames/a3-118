@@ -196,6 +196,7 @@ const Thrown = z.object({ code: z.string(), message: z.string(), retryable: z.bo
 const Block = z.object({ type: z.literal("text"), text: z.string() });
 
 const WORTH_ANOTHER_TRY = new Set(["TASK_BUSY", "HOST_NOT_READY"]);
+const MARKET_MARK = "/market.json";
 const LOOK_LIMIT_MS = 10_000;
 const GREETING = "这是工厂开的会话，活马上发过来。先什么都不用做，只回一个字：好";
 const REASON_LIMIT = 600;
@@ -231,6 +232,13 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
           ?.deviceName;
       } catch {
         return undefined;
+      }
+    },
+    renews: async () => {
+      try {
+        return (await sameOrigin(MARKET_MARK)).ok;
+      } catch {
+        return false;
       }
     },
     open: async (url) => {

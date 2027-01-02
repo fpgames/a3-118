@@ -3087,6 +3087,9 @@ input.six {
   height: 16px;
   color: var(--spark);
 }
+.facts .going .icon {
+  animation: turn 1.2s linear infinite;
+}
 .facts .shaky,
 .facts .shaky .icon {
   color: var(--warning);
@@ -3105,7 +3108,7 @@ input.six {
 .ways li {
   position: relative;
   display: grid;
-  grid-template-rows: auto auto 44px;
+  align-content: start;
   justify-items: center;
   gap: 12px;
   text-align: center;
@@ -3142,6 +3145,10 @@ input.six {
   padding: 0 14px;
   border: 1px solid var(--glass-shine);
   background: var(--glass-inset);
+}
+.chip small {
+  color: var(--spark);
+  white-space: nowrap;
 }
 .chip code {
   min-width: 0;

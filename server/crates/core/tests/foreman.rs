@@ -107,7 +107,8 @@ impl Shop {
                 | Action::Reply { .. }
                 | Action::Nudge { .. }
                 | Action::Tidy { .. }
-                | Action::Prepare { .. } => {}
+                | Action::Prepare { .. }
+                | Action::Renew { .. } => {}
             }
         }
         if let Some(order) = self.factory.survey() {

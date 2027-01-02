@@ -8,7 +8,7 @@ use crate::{
     Model, NOTE_LIMIT, News, ORDER_LIMIT, Offer, OpenPull, Order, OrderId, OrderKey, PULL_TITLE_LIMIT,
     Person, Pipeline, PipelineId, Placing, Project, Prompt, Question, RUN_LIMIT, RepoId, RunId, SessionId,
     Skill, Spec, Stage, StepId, StepKind, TEXT_LIMIT, Tuning, Verdict, Wait, Write, order::sheet,
-    orders::Orders,
+    orders::Orders, renew::Load,
 };
 
 const AWAY_LIMIT_MS: u64 = 10 * 60 * 1000;
@@ -223,6 +223,7 @@ pub enum Action {
     Tidy { machine: MachineId, run: RunId, session: SessionId },
     Start { order: OrderId },
     Prepare { machine: MachineId },
+    Renew { machine: MachineId },
     Write(Write),
 }
 
@@ -379,6 +380,7 @@ pub struct Factory {
     fits: BTreeMap<MachineId, Fit>,
     refitted: bool,
     online: BTreeSet<MachineId>,
+    reserved: Option<MachineId>,
     tidying: BTreeSet<(MachineId, SessionId)>,
     away_since: BTreeMap<MachineId, u64>,
     elsewhere: BTreeMap<MachineId, usize>,
@@ -413,6 +415,7 @@ impl Factory {
             fits: BTreeMap::new(),
             refitted: false,
             online: BTreeSet::new(),
+            reserved: None,
             tidying: BTreeSet::new(),
             away_since: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
@@ -465,7 +468,7 @@ impl Factory {
 
     pub(crate) fn unprepared(&self) -> Vec<MachineId> {
         let Some(prepare) = &self.prepare else { return Vec::new() };
-        let there = |id: &MachineId| self.project(id) == Some(&Project::Ready) && self.online.contains(id);
+        let there = |id: &MachineId| self.project(id) == Some(&Project::Ready) && self.is_at_hand(id);
         let known = |id: &MachineId| self.fits.get(id).is_some_and(|fit| fit.skill == prepare.text);
         let machines = self.machines.values().filter(|machine| machine.tuning.enabled);
         machines.map(|machine| &machine.id).filter(|id| there(id) && !known(id)).cloned().collect()
@@ -613,6 +616,28 @@ impl Factory {
 
     pub(crate) fn share(&mut self, elsewhere: BTreeMap<MachineId, usize>) {
         self.elsewhere = elsewhere;
+    }
+
+    pub(crate) fn reserve(&mut self, machine: Option<&MachineId>) {
+        self.reserved = machine.cloned();
+    }
+
+    fn is_reserved(&self, machine: &MachineId) -> bool {
+        self.reserved.as_ref() == Some(machine)
+    }
+
+    fn is_at_hand(&self, machine: &MachineId) -> bool {
+        self.online.contains(machine) && !self.is_reserved(machine)
+    }
+
+    pub(crate) fn load(&self, machine: &MachineId) -> Load {
+        let open = self.runs.values().filter(|run| run.machine == *machine && run.state.is_open()).count();
+        let mine = |run: &RunId| self.runs.get(run).is_some_and(|run| run.machine == *machine);
+        let waits_for_people = self.orders().any(|order| {
+            let Stage::Working { run, held, asked, .. } = &order.stage else { return false };
+            (held.is_some() || asked.is_some()) && mine(run)
+        });
+        Load { open, waits_for_people }
     }
 
     pub(crate) fn busy(&self, machine: &MachineId) -> usize {
@@ -1154,7 +1179,7 @@ impl Factory {
     fn foreman_at_hand(&self) -> Option<&Machine> {
         let there = |machine: &&Machine| {
             let project = self.projects.is_none() || self.project(&machine.id) == Some(&Project::Ready);
-            project && self.online.contains(&machine.id) && machine.allows(LOOKS)
+            project && self.is_at_hand(&machine.id) && machine.allows(LOOKS)
         };
         self.foreman().filter(there)
     }
@@ -1179,7 +1204,7 @@ impl Factory {
             let ready = (order.main.is_some() && order.review_queue().is_none()) || machine.tuning.enabled;
             ready
                 && suits(machine, order)
-                && self.online.contains(&machine.id)
+                && self.is_at_hand(&machine.id)
                 && self.is_ready(&machine.id)
                 && machine.tuning.has_room(taken(&machine.id))
         });
@@ -1191,6 +1216,7 @@ impl Factory {
             let foreman = self.foreman()?;
             return Some(match self.foreman_at_hand() {
                 Some(_) => Wait::Busy,
+                None if self.is_reserved(&foreman.id) => Wait::Renewing,
                 None if !self.online.contains(&foreman.id) => Wait::Away,
                 None if !foreman.allows(LOOKS) => Wait::NeedsPlugin,
                 None => Wait::Unready,
@@ -1220,6 +1246,9 @@ impl Factory {
         suitable.retain(|machine| order.main.is_some() || machine.tuning.enabled);
         if suitable.is_empty() {
             return Some(Wait::Paused);
+        }
+        if suitable.iter().all(|machine| self.is_reserved(&machine.id)) {
+            return Some(Wait::Renewing);
         }
         suitable.retain(|machine| self.online.contains(&machine.id));
         if suitable.is_empty() {
@@ -1423,7 +1452,7 @@ impl Factory {
             return Err(Refusal::RepeatedRun(id));
         }
         let session = continues.map(|earlier| self.session_of(earlier, &machine)).transpose()?;
-        let online = self.online.contains(&machine);
+        let online = self.is_at_hand(&machine);
         let state = if online { RunState::Sent } else { RunState::Waiting };
         let run = Run {
             permission: None,

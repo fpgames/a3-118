@@ -1,10 +1,17 @@
 #![expect(clippy::unwrap_used, reason = "用例里出错就该立刻停下")]
 
-use std::{pin::Pin, time::Duration};
+use std::{
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
-use a3_app::{Client, Setup, Tools, World, serve};
+use a3_app::{Client, Pace, Setup, Tools, World, serve};
 use a3_gateway::{Access, Secret};
-use a3_protocol::{ErrorCode, Failure, Receipt, ResultReply, RunEnd, RunState, Say, Work};
+use a3_protocol::{ErrorCode, Failure, Receipt, Renewal, ResultReply, RunEnd, RunState, Say, Work};
 use futures_util::{Stream, StreamExt};
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, from_str, json};
@@ -37,12 +44,16 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        Self::in_a(World::real()).await
+    }
+
+    async fn in_a(world: World) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
         let tools = Tools { storage: None, supply: None, door: None, people: None, store: None, house: None };
-        let setup = Setup { access, world: World::real(), tools, web: None };
+        let setup = Setup { access, world, tools, web: None };
         let task = tokio::spawn(serve(listener, setup, async {
             stopped.await.unwrap();
         }));
@@ -85,8 +96,12 @@ struct Line {
 
 impl Line {
     async fn open(server: &Server, token: &str) -> Self {
+        Self::open_as(server, token, "").await
+    }
+
+    async fn open_as(server: &Server, token: &str, about: &str) -> Self {
         let response = reqwest::Client::new()
-            .get(format!("{}/v1/work", server.url))
+            .get(format!("{}/v1/work{about}", server.url))
             .bearer_auth(token)
             .send()
             .await
@@ -297,4 +312,42 @@ async fn only_the_owner_probes_and_only_the_right_machine_can_answer() {
     assert_eq!(replacement.next().await.unwrap().0, "probe");
     let run = server.say("mac", "你好", None).await;
     assert_eq!(replacement.work().await.run, run);
+}
+
+#[tokio::test]
+async fn a_machine_steps_aside_to_renew_and_gets_its_work_once_it_is_back() {
+    let clock = Arc::new(AtomicU64::new(1));
+    let now_ms = clock.clone();
+    let real = World::real();
+    let server = Server::in_a(World {
+        now_ms: Arc::new(move || now_ms.load(Ordering::Relaxed)),
+        pace: Pace { tick: Duration::from_millis(20), ..real.pace },
+        plugin: Some((9, 0, 0)),
+        ..real
+    })
+    .await;
+    let mut stuck = Line::open_as(&server, &win(), "?version=8.0.0").await;
+    let mut line = Line::open_as(&server, &mac(), "?version=8.0.0&renews=1").await;
+    clock.fetch_add(40 * 60_000, Ordering::Relaxed);
+    assert_eq!(line.next().await.unwrap(), ("renew".to_owned(), json!({ "quiet_ms": 120_000 })));
+    let renewal = async |name: &str| {
+        let machines = server.client().machines().await.unwrap();
+        machines.into_iter().find(|view| view.machine == name).unwrap().renewal
+    };
+    assert_eq!(renewal("mac").await, Some(Renewal::Going));
+    let asked = server.say("mac", "在吗", None).await;
+    let other = server.say("win", "在吗", None).await;
+    assert_eq!(stuck.work().await.run, other, "不会自动更新的机器没被叫走，照常干活");
+    drop(line);
+    clock.fetch_add(10 * 60_000, Ordering::Relaxed);
+    timeout(SOON, async {
+        while renewal("mac").await != Some(Renewal::Stuck) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut back = Line::open_as(&server, &mac(), "?version=9.0.0&renews=1").await;
+    assert_eq!(back.work().await.run, asked);
+    assert_eq!(renewal("mac").await, None);
 }

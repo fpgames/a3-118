@@ -152,6 +152,9 @@ impl Engine {
             )];
         }
         works.restore(saved.yard, (world.now_ms)());
+        if let Some(version) = world.plugin {
+            works.renew_to(version, (world.now_ms)());
+        }
         let (telling, news) = mpsc::channel(WAITING_NEWS);
         let mut engine = Self {
             works,
@@ -341,7 +344,8 @@ impl Engine {
                 info!(%run, accepted = result.is_ok(), "收到结果");
                 answer(reply, result);
             }
-            Request::Listen { machine, version, reply } => {
+            Request::Listen { machine, version, can_renew, reply } => {
+                self.works.can_renew(&machine, can_renew);
                 answer(reply, self.listen(machine, version).await);
             }
             Request::Show { run, reply } => answer(reply, self.works.run(&run).cloned()),
@@ -711,6 +715,7 @@ impl Engine {
             }),
             machine: machine.clone(),
             online,
+            renewal: self.works.renewal(&machine.id, (self.world.now_ms)()),
             lent: self.works.given_to(&machine.id).filter_map(|repo| self.lent(repo, &machine.id)).collect(),
             doing: self.doings(&machine.id),
         });
@@ -1129,6 +1134,7 @@ impl Engine {
                 Action::Tidy { run, session, .. } => tidies.push((run, session)),
                 action @ (Action::Start { .. }
                 | Action::Prepare { .. }
+                | Action::Renew { .. }
                 | Action::Write(_)
                 | Action::Drop { .. }) => {
                     others.push(Move { repo, action });
@@ -1264,6 +1270,10 @@ impl Engine {
                     if self.lines.contains_key(&machine) {
                         self.dispatch(machine, Call::Tidy { run, session }).await;
                     }
+                }
+                Action::Renew { machine } => {
+                    info!(%machine, "叫它更新插件");
+                    self.dispatch(machine, Call::Renew).await;
                 }
                 Action::Prepare { machine } => {
                     let run = (self.world.new_run)();

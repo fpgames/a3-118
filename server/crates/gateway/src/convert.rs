@@ -2,8 +2,8 @@ use a3_core::{
     Advice, AdviceKind, Answer, App, Ask, Asked, Attempt, Check, Checked, Choice, Ci, CiRun, CiState, Code,
     Command, CommandKind, Config, Delivery, Draft, Engine, Entry, Fast, File, FileKind, FileName, Fit,
     FitState, Given, Look, MachineId, Md5, Model, NameError, NewsKind, Offer, OrderId, Outcome, Pipeline,
-    PipelineId, Project, Prompt, PromptKind, Proposal, Question, Receipt, Remark, Reply, RepoId, Run, RunId,
-    RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
+    PipelineId, Project, Prompt, PromptKind, Proposal, Question, Receipt, Remark, Renewal, Reply, RepoId,
+    Run, RunId, RunState, SessionId, Skill, Stage, Step, StepId, StepKind, Tuning, Verdict, Wait,
 };
 use a3_protocol as wire;
 
@@ -341,6 +341,7 @@ fn waiting(wait: Wait) -> wire::Wait {
         Wait::Paused => wire::Wait::Paused,
         Wait::Away => wire::Wait::Away,
         Wait::Unready => wire::Wait::Unready,
+        Wait::Renewing => wire::Wait::Renewing,
         Wait::Busy => wire::Wait::Busy,
     }
 }
@@ -763,8 +764,17 @@ fn lent(Lent { repo, project: state, pipelines, fit: known }: Lent) -> wire::Len
     wire::Lent { repo, fit, project, pipelines }
 }
 
+fn renewing(renewal: Renewal) -> wire::Renewal {
+    match renewal {
+        Renewal::Next => wire::Renewal::Next,
+        Renewal::Going => wire::Renewal::Going,
+        Renewal::Stuck => wire::Renewal::Stuck,
+        Renewal::Failing => wire::Renewal::Failing,
+    }
+}
+
 pub(crate) fn machine(
-    Station { machine, online, network, lent: theirs, doing }: Station,
+    Station { machine, online, network, renewal, lent: theirs, doing }: Station,
 ) -> wire::MachineView {
     let Tuning { enabled, slots, model: usual, full_access, foreman, .. } = machine.tuning;
     let projects: Vec<_> = theirs.into_iter().map(lent).collect();
@@ -778,6 +788,7 @@ pub(crate) fn machine(
         wire::Doing { order, title, step, since_ms: doing.since_ms, prompted: doing.prompted, repo }
     });
     wire::MachineView {
+        renewal: renewal.map(renewing),
         network,
         machine: machine.id.to_string(),
         online,

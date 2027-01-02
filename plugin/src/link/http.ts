@@ -11,6 +11,7 @@ import {
   PluginUpdate,
   PROTOCOL,
   Pushed,
+  Renew,
   Reply as Told,
   ResultReply,
   Tidy,
@@ -22,7 +23,10 @@ import { AWAY, type Answer, type Heard, type Link, type LinkState } from "./link
 
 export interface LinkNeeds {
   readonly version: string;
-  readonly cindy: Pick<Cindy, "server" | "computer" | "open" | "read" | "close" | "post" | "uploadFile">;
+  readonly cindy: Pick<
+    Cindy,
+    "server" | "computer" | "renews" | "open" | "read" | "close" | "post" | "uploadFile"
+  >;
   readonly random: () => number;
   readonly nowMs: () => number;
   readonly sleep: (ms: number) => Promise<void>;
@@ -46,6 +50,7 @@ const FIRST_RETRY_MS = 1_000;
 const KNOCK_AGAIN_MS = 3_000;
 const NAME_AGAIN_MS = 60_000;
 const LONGEST_RETRY_MS = 30_000;
+const LONGEST_QUIET_MS = 10 * 60_000;
 const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
@@ -77,6 +82,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
   let retryAtMs = 0;
   let computer: string | undefined;
   let nameAtMs = 0;
+  let quietMs = 0;
   let answerLimitBytes = DEFAULT_ANSWER_LIMIT_BYTES;
 
   const become = (next: LinkState): void => {
@@ -108,9 +114,17 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     if (reply.kind === "replied" && reply.status === 200) throw new NotYet(read(Knocked, reply.body).number);
   };
 
+  const stepAside = async (server: string): Promise<void> => {
+    await hangUp();
+    retryAtMs = nowMs() + Math.min(quietMs, LONGEST_QUIET_MS);
+    quietMs = 0;
+    become({ kind: "renewing", server });
+  };
+
   const dial = async (server: string): Promise<void> => {
     become({ kind: "connecting", server });
-    const opened = await cindy.open(`https://${server}/v1/work?version=${encodeURIComponent(version)}`);
+    const about = `version=${encodeURIComponent(version)}${(await cindy.renews()) ? "&renews=1" : ""}`;
+    const opened = await cindy.open(`https://${server}/v1/work?${about}`);
     switch (opened.kind) {
       case "open":
         line = { server, connection: opened.connection, cursor: 0, rest: "", heardAtMs: nowMs() };
@@ -176,6 +190,9 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
           void cindy.post(`https://${server}/v1/probes/${token}`, "{}").catch(() => undefined);
         return NOTHING;
       }
+      case "renew":
+        quietMs = read(Renew, data).quiet_ms;
+        return NOTHING;
       case "look":
         return { ...NOTHING, looks: [read(Look, data).look] };
       default:
@@ -192,7 +209,8 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     line = { ...current, cursor: heard.cursor, rest, heardAtMs };
     const parts = events.map((event) => take(current.server, event));
     const hello = parts.findLast((part) => part.open !== undefined);
-    if (heard.closed) await fail(current.server, "Server 断开了连接");
+    if (quietMs > 0) await stepAside(current.server);
+    else if (heard.closed) await fail(current.server, "Server 断开了连接");
     else if (nowMs() - heardAtMs > SILENCE_MS) await fail(current.server, "太久没有收到 Server 的消息");
     return {
       works: parts.flatMap((part) => part.works),
@@ -233,7 +251,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     ready: async () => {
       const untilMs = nowMs() + PATIENCE_MS;
       while (!isOnline() && nowMs() < untilMs) {
-        retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
+        if (state.kind !== "renewing") retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
         await sleep(NAP_MS);
       }
       return isOnline();

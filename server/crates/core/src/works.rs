@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Action, Changes, Event, Factory, Fit, Kept, Machine, MachineId, OrderId, PipelineId, Receipt, Refusal,
-    RepoId, Run, RunId, Tuning,
+    Renewal, RepoId, Run, RunId, Tuning,
+    renew::{Load, Renewals},
 };
 
 pub type Given = BTreeMap<MachineId, Option<BTreeSet<PipelineId>>>;
@@ -38,13 +39,31 @@ pub struct Works {
     yard: Factory,
     shops: BTreeMap<RepoId, Shop>,
     resited: BTreeSet<RepoId>,
+    renewals: Renewals,
 }
 
 type Moved = Result<(Receipt, Vec<Move>), Refusal>;
 
 impl Works {
     pub fn new(machines: impl IntoIterator<Item = MachineId>) -> Self {
-        Self { yard: Factory::new(machines), shops: BTreeMap::new(), resited: BTreeSet::new() }
+        Self {
+            yard: Factory::new(machines),
+            shops: BTreeMap::new(),
+            resited: BTreeSet::new(),
+            renewals: Renewals::default(),
+        }
+    }
+
+    pub fn renew_to(&mut self, version: (u32, u32, u32), now_ms: u64) {
+        self.renewals.aim(version, now_ms);
+    }
+
+    pub fn can_renew(&mut self, machine: &MachineId, able: bool) {
+        self.renewals.allow(machine, able);
+    }
+
+    pub fn renewal(&self, machine: &MachineId, now_ms: u64) -> Option<Renewal> {
+        self.renewals.of(machine, now_ms)
     }
 
     pub fn restore(&mut self, kept: Kept, now_ms: u64) {
@@ -71,7 +90,7 @@ impl Works {
         self.shops.insert(repo.clone(), Shop { factory, given });
         self.resited.insert(repo.clone());
         let moves = actions.into_iter().map(|action| Move { repo: Some(repo.clone()), action });
-        Ok(self.settle(moves.collect()))
+        Ok(self.settle(moves.collect(), now_ms))
     }
 
     pub fn shut(&mut self, repo: &RepoId) -> Result<(), Refusal> {
@@ -116,7 +135,7 @@ impl Works {
         }
         shop.given = given;
         self.resited.insert(repo.clone());
-        Ok(self.settle(Vec::new()))
+        Ok(self.settle(Vec::new(), now_ms))
     }
 
     pub fn apply(&mut self, repo: Option<&RepoId>, event: Event, now_ms: u64) -> Moved {
@@ -170,7 +189,7 @@ impl Works {
                 tagged(Some(repo), self.at_mut(Some(repo))?.advance(event, now_ms)?)
             }
         };
-        Ok((receipt, self.settle(moves)))
+        Ok((receipt, self.settle(moves, now_ms)))
     }
 
     fn tell_all(&mut self, event: Event, now_ms: u64) -> Moved {
@@ -194,6 +213,11 @@ impl Works {
             event
         };
         let (receipt, mut moves) = tagged(None, self.yard.advance(event.clone(), now_ms)?);
+        if let Event::Connected { machine, version } = &event {
+            self.renewals.back(machine, version.as_deref(), now_ms);
+        } else if let Event::Left { machine } = &event {
+            self.renewals.forget(machine);
+        }
         moves.extend(before);
         for (repo, shop) in &mut self.shops {
             let theirs = if let Event::Tuned { machine, tuning } = &event {
@@ -221,7 +245,26 @@ impl Works {
         Ok((receipt, moves))
     }
 
-    fn settle(&mut self, mut moves: Vec<Move>) -> Vec<Move> {
+    fn renew(&mut self, now_ms: u64) -> Option<Move> {
+        let (yard, shops) = (&self.yard, &self.shops);
+        let crew = yard.machines().filter(|(_, online)| *online).map(|(machine, _)| {
+            let factories = shops.values().map(|shop| &shop.factory).chain([yard]);
+            let loads = factories.map(|factory| factory.load(&machine.id));
+            let all = loads.fold(Load { open: 0, waits_for_people: false }, |all, load| Load {
+                open: all.open + load.open,
+                waits_for_people: all.waits_for_people || load.waits_for_people,
+            });
+            (machine, all)
+        });
+        let told = self.renewals.plan(crew, now_ms);
+        let reserved = self.renewals.reserved();
+        self.yard.reserve(self.renewals.away());
+        self.shops.values_mut().for_each(|shop| shop.factory.reserve(reserved));
+        told.map(|machine| Move { repo: None, action: Action::Renew { machine } })
+    }
+
+    fn settle(&mut self, mut moves: Vec<Move>, now_ms: u64) -> Vec<Move> {
+        moves.extend(self.renew(now_ms));
         let loads: BTreeMap<_, _> =
             self.shops.iter().map(|(repo, shop)| (repo.clone(), shop.factory.loads())).collect();
         let mut waiting = Vec::new();

@@ -52,6 +52,7 @@ use crate::{
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
 const CODE_LIMIT: usize = 52 * 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(15);
+const QUIET: Duration = Duration::from_mins(2);
 const LOOK_LIMIT: Duration = Duration::from_secs(25);
 const VERSION_LIMIT: usize = 32;
 const HOST: &str = "cli";
@@ -408,6 +409,7 @@ impl Gate {
 #[derive(Deserialize)]
 struct Caller {
     version: Option<String>,
+    renews: Option<u8>,
 }
 
 fn minimum_plugin(policy: &str) -> Option<String> {
@@ -469,7 +471,7 @@ fn notices(
 async fn listen(
     Machine(machine): Machine,
     State(gate): State<Gate>,
-    Query(Caller { version }): Query<Caller>,
+    Query(Caller { version, renews }): Query<Caller>,
 ) -> Result<Response, Problem> {
     let name = machine.to_string();
     let plain = |text: &String| {
@@ -485,7 +487,8 @@ async fn listen(
     }
     let updates = notices(gate.upgrade.subscribe(), current);
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
-    let listening = gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
+    let can_renew = renews == Some(1);
+    let listening = gate.ask(|reply| Request::Listen { machine, version, can_renew, reply }).await??;
     let link = |key: &String, Checkout { repo, name }: &Checkout| {
         let path = format!("/git/{key}/{name}.git");
         wire::RepoLink { name: name.clone(), path, repo: Some(repo.to_string()) }
@@ -517,6 +520,10 @@ async fn listen(
         Call::Tidy { run, session } => {
             let tidy = wire::Tidy { run: run.to_string(), session: session.to_string() };
             Event::default().event(wire::event::TIDY).json_data(tidy)
+        }
+        Call::Renew => {
+            let quiet_ms = QUIET.as_millis().try_into().expect("两分钟放得下");
+            Event::default().event(wire::event::RENEW).json_data(wire::Renew { quiet_ms })
         }
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });

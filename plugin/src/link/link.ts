@@ -22,6 +22,7 @@ export type LinkState =
   | { readonly kind: "unset" }
   | { readonly kind: "connecting"; readonly server: string }
   | { readonly kind: "knocking"; readonly server: string; readonly number: string }
+  | { readonly kind: "renewing"; readonly server: string }
   | {
       readonly kind: "online";
       readonly server: string;

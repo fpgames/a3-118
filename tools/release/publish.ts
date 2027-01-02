@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkVersion } from "./check.ts";
 import { changeSince, manifestAt, manifestIn, run } from "./git.ts";
+import { BRANCH, filesIn, offer, offered, shelf } from "./market.ts";
 
 run("git", ["fetch", "--quiet", "--tags", "origin", "main"]);
 const head = run("git", ["rev-parse", "FETCH_HEAD"]);
@@ -13,10 +14,32 @@ const isTrial = process.argv.includes("--dry-run");
 const gh = (...args: readonly string[]): string => run("gh", args);
 
 console.log(step());
+if (repo !== "" && !isTrial && isReleased()) console.log(shelve());
 
 function step(): string {
   if (repo === "") return "主线的插件还没写更新来源，先不发布";
   return isReleased() ? settled() : publish();
+}
+
+function shelve(): string {
+  if (offered(repo, id) === version) return `市场里已经是 ${version}`;
+  const room = mkdtempSync(join(tmpdir(), "a3-118-market-"));
+  try {
+    const name = `${id}-${version}.cindy`;
+    gh("release", "download", tag, "-R", repo, "--pattern", name, "--dir", room);
+    const asked = ["--json", "assets", "--jq", `.assets[] | select(.name == "${name}") | .digest`];
+    const digest = `sha256:${createHash("sha256")
+      .update(readFileSync(join(room, name)))
+      .digest("hex")}`;
+    if (gh("release", "view", tag, "-R", repo, ...asked) !== digest)
+      throw new Error(`下载的 ${name} 和发布的不一样，先不放进市场`);
+    const dist = join(room, "dist");
+    run("unzip", ["-q", join(room, name), "-d", dist]);
+    offer(repo, version, shelf(id, filesIn(dist)));
+    return `${version} 放进了市场，在 ${BRANCH} 分支`;
+  } finally {
+    rmSync(room, { recursive: true, force: true });
+  }
 }
 
 function isReleased(): boolean {
@@ -55,7 +78,7 @@ function publish(): string {
     if (built !== version) throw new Error(`检查里打好的是 ${built}，不是 ${version}`);
     const name = `${id}-${version}.cindy`;
     const file = join(room, name);
-    run("zip", ["-q", "-X", "-D", "-r", file, "."], dist);
+    run("zip", ["-q", "-X", "-D", "-r", file, "."], { cwd: dist });
     if (isTrial) return `演练，${name} 打好了，没有发布`;
     const about = ["--target", head, "--title", `插件 ${version}`, "--generate-notes"];
     const url = gh("release", "create", tag, file, "-R", repo, ...about);

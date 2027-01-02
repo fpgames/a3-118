@@ -15,6 +15,7 @@ pub mod event {
     pub const PROBE: &str = "probe";
     pub const TIDY: &str = "tidy";
     pub const LOOK: &str = "look";
+    pub const RENEW: &str = "renew";
     pub const NEWS: &str = "news";
     pub const RESET: &str = "reset";
 }
@@ -23,6 +24,11 @@ pub mod event {
 pub struct PluginUpdate {
     pub minimum: String,
     pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Renew {
+    pub quiet_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -565,6 +571,7 @@ pub enum Wait {
     Paused,
     Away,
     Unready,
+    Renewing,
     Busy,
 }
 
@@ -952,8 +959,19 @@ pub struct NetworkView {
     pub disconnected_at_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Renewal {
+    Next,
+    Going,
+    Stuck,
+    Failing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MachineView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renewal: Option<Renewal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkView>,
     pub machine: String,
@@ -1372,6 +1390,7 @@ pub struct Protocol {
     pub digits: Digits,
     pub reset: Reset,
     pub plugin_update: PluginUpdate,
+    pub renew: Renew,
     pub hello: Hello,
     pub dropped: Dropped,
     pub work: Work,

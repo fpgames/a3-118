@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use a3_core::{
     Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Fit, Given, Machine, MachineId,
     Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Question,
-    Receipt, Refusal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
+    Receipt, Refusal, Renewal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait,
+    Work,
 };
 use a3_protocol::{self as wire, Catalog};
 use futures_util::{Stream, StreamExt, stream};
@@ -32,6 +33,7 @@ pub enum Call {
     Tidy { run: RunId, session: SessionId },
     Look(String),
     Probe(String),
+    Renew,
 }
 
 #[derive(Debug)]
@@ -317,6 +319,7 @@ pub struct Station {
     pub network: Option<a3_protocol::NetworkView>,
     pub machine: Machine,
     pub online: bool,
+    pub renewal: Option<Renewal>,
     pub lent: Vec<Lent>,
     pub doing: Vec<Doing>,
 }
@@ -597,6 +600,7 @@ pub enum Request {
     Listen {
         machine: MachineId,
         version: Option<String>,
+        can_renew: bool,
         reply: oneshot::Sender<Result<Listening, Refusal>>,
     },
     Show {

@@ -19,11 +19,13 @@ let calls: string[];
 let states: LinkState[];
 let link: Link;
 let nap: () => Promise<void>;
+let renews: boolean;
 
 beforeEach(() => {
   now = 0;
   sample = 1 - Number.EPSILON;
   nap = () => Promise.resolve();
+  renews = false;
   server = SERVER;
   opened = { kind: "open", connection: "c1" };
   reply = { kind: "replied", status: 200, body: '{"receipt":"applied"}' };
@@ -62,6 +64,7 @@ beforeEach(() => {
         calls.push(`关掉 ${connection}`);
         return Promise.resolve();
       },
+      renews: () => Promise.resolve(renews),
       computer: () => {
         calls.push("看电脑名");
         return Promise.resolve(computer);
@@ -98,6 +101,21 @@ test("连上，报到，收活；一条消息分几次到也不会丢", async ()
   expect(link.answerLimitBytes()).toBe(500);
   expect((await link.next(0)).works).toEqual([GIVEN]);
   expect(calls).toEqual([`打开 https://${SERVER}/v1/work?version=0.5.0`]);
+});
+
+test("从市场装的会说一声；工厂叫它更新就断开两分钟，中间谁催都不连，到点再连", async () => {
+  renews = true;
+  coming.push(`${HELLO}event: renew\ndata: {"quiet_ms":120000}\n\n`);
+  await link.next(0);
+  expect(calls).toEqual([`打开 https://${SERVER}/v1/work?version=0.5.0&renews=1`, "关掉 c1"]);
+  expect(last()).toEqual({ kind: "renewing", server: SERVER });
+  expect(await link.ready()).toBe(false);
+  while (now < 118_000) await link.next(0);
+  expect(calls).toHaveLength(2);
+  coming.push(HELLO);
+  await link.next(0);
+  await link.next(0);
+  expect(last()?.kind).toBe("online");
 });
 
 test("没填地址就不连，填了马上连，删了马上断", async () => {

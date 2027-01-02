@@ -159,7 +159,7 @@ impl Shop {
                 Action::Tidy { run, session, .. } => self.tidied.push((run, session)),
                 Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Nudge { remark, .. } => self.nudges.push(remark),
-                Action::Prepare { .. } => {}
+                Action::Prepare { .. } | Action::Renew { .. } => {}
             }
         }
         Ok(receipt)
@@ -1124,7 +1124,7 @@ impl Trial {
                 Action::Drop { run, .. } => self.sent.retain(|sent| sent.run != run),
                 Action::Reply { reply, .. } => self.replies.push(reply),
                 Action::Nudge { remark, .. } => self.nudges.push(remark),
-                Action::Prepare { .. } | Action::Tidy { .. } => {}
+                Action::Prepare { .. } | Action::Renew { .. } | Action::Tidy { .. } => {}
                 Action::Send { work, .. } => {
                     let main = if work.review {
                         session(&format!("independent-{}", work.run))

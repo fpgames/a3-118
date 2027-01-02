@@ -11,3 +11,4 @@ web/dist
 !server/.sqlx
 !server/crates
 !deploy/compatibility.json
+!plugin/ghost.json

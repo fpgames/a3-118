@@ -108,13 +108,14 @@ const say = async (text: string, continues?: string, expects: FileKind[] = []): 
 
 function network(
   token: string,
-): Pick<Cindy, "server" | "computer" | "open" | "read" | "close" | "post" | "uploadFile"> {
+): Pick<Cindy, "server" | "computer" | "renews" | "open" | "read" | "close" | "post" | "uploadFile"> {
   const lines = new Map<string, { text: string; closed: boolean; stop: AbortController }>();
   const plain = (url: string) => url.replace("https://", "http://");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   return {
     uploadFile: () => Promise.reject(new Error("用不到")),
     server: () => Promise.resolve(SERVER),
+    renews: () => Promise.resolve(false),
     open: async (url) => {
       const line = { text: "", closed: false, stop: new AbortController() };
       try {

@@ -136,6 +136,7 @@ const WAITS: Readonly<Record<Wait, string>> = {
   paused: "机器暂停接活了",
   away: "等机器上线",
   unready: "机器还在准备项目",
+  renewing: "机器在更新插件",
   busy: "等机器空出来",
 };
 

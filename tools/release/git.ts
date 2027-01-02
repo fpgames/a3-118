@@ -9,8 +9,13 @@ export interface Manifest {
   readonly githubRelease: string;
 }
 
-export function run(command: string, args: readonly string[], cwd?: string): string {
-  return execFileSync(command, args, { encoding: "utf8", ...(cwd === undefined ? {} : { cwd }) }).trim();
+export interface Surroundings {
+  readonly cwd?: string;
+  readonly input?: string;
+}
+
+export function run(command: string, args: readonly string[], about: Surroundings = {}): string {
+  return execFileSync(command, args, { encoding: "utf8", ...about }).trim();
 }
 
 export function changeSince(from: string, to: string): Change {
