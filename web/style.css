@@ -2676,6 +2676,9 @@ dialog.wide {
     --start: 14px;
   }
   .station,
+  .assignment {
+    padding: 12px 14px;
+  }
 }
 
 .install {
