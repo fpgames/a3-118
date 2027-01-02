@@ -302,6 +302,31 @@ test("电脑名取 Cindy 里这一台的，拿不到就不说", async () => {
   expect(await ask({})).toBeUndefined();
 });
 
+test("Cindy 说能自己更新才算能；更新的几种回答分得清", async () => {
+  const able = (features: unknown) =>
+    realCindy({ ...raw({}), host: { call: unused, capabilities: () => ({ features }) } }, unused).renews();
+  expect(await able({ "plugin.selfUpdate": true })).toBe(true);
+  expect(await able({ "plugin.selfUpdate": false })).toBe(false);
+  expect(await able({})).toBe(false);
+  expect(await realCindy(raw({}), unused).renews()).toBe(false);
+  const asked: unknown[] = [];
+  const renew = (answer: () => Promise<unknown>) => {
+    const request = (body: unknown) => {
+      asked.push(body);
+      return answer();
+    };
+    return realCindy({ ...raw({}), request }, unused).renew();
+  };
+  expect(await renew(() => Promise.resolve({ ok: true, status: "updating", version: "9.0.0" }))).toBe(
+    "leaving",
+  );
+  expect(await renew(() => Promise.resolve({ ok: true, status: "current", version: "1.0.0" }))).toBe("stays");
+  expect(await renew(() => Promise.resolve({ ok: false, errorCode: "CONSENT_REQUIRED" }))).toBe("asks");
+  expect(await renew(() => Promise.resolve({ ok: false, errorCode: "PLUGIN_BUSY" }))).toBe("stays");
+  expect(await renew(unused)).toBe("stays");
+  expect(asked[0]).toEqual({ kind: "self-update" });
+});
+
 test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {
   const [asked, name, url]: [unknown[], string, string] = [[], "game-factory", "https://x/git/k/game.git"];
   const made = { ok: true, project_path: "/projects/game-factory" };

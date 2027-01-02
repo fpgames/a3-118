@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "vitest";
-import type { Heard, Opened, Reply } from "../src/cindy/cindy.ts";
+import type { Heard, Opened, Renewed, Reply } from "../src/cindy/cindy.ts";
 import { createHttpLink } from "../src/link/http.ts";
 import { AWAY, type Link, type LinkState } from "../src/link/link.ts";
 
@@ -19,11 +19,13 @@ let calls: string[];
 let states: LinkState[];
 let link: Link;
 let nap: () => Promise<void>;
+let renewed: Renewed | undefined;
 
 beforeEach(() => {
   now = 0;
   sample = 1 - Number.EPSILON;
   nap = () => Promise.resolve();
+  renewed = undefined;
   server = SERVER;
   opened = { kind: "open", connection: "c1" };
   reply = { kind: "replied", status: 200, body: '{"receipt":"applied"}' };
@@ -62,6 +64,11 @@ beforeEach(() => {
         calls.push(`关掉 ${connection}`);
         return Promise.resolve();
       },
+      renews: () => Promise.resolve(renewed !== undefined),
+      renew: () => {
+        calls.push("让 Cindy 更新");
+        return Promise.resolve(renewed ?? "stays");
+      },
       computer: () => {
         calls.push("看电脑名");
         return Promise.resolve(computer);
@@ -98,6 +105,63 @@ test("连上，报到，收活；一条消息分几次到也不会丢", async ()
   expect(link.answerLimitBytes()).toBe(500);
   expect((await link.next(0)).works).toEqual([GIVEN]);
   expect(calls).toEqual([`打开 https://${SERVER}/v1/work?version=0.5.0`]);
+});
+
+const CALL = "event: renew\ndata: {}\n\n";
+const TOO_OLD = 'event: plugin_update\ndata: {"minimum":"0.16.0","required":true}\n\n';
+const LINE = `https://${SERVER}/v1/work?version=0.5.0`;
+
+test("工厂叫它更新，先断开再让 Cindy 装；装的时候谁催都不连，两分钟还在就连回去", async () => {
+  renewed = "leaving";
+  coming.push(HELLO + CALL);
+  await link.next(0);
+  expect(calls).toEqual([`打开 ${LINE}&renews=itself`, "关掉 c1", "让 Cindy 更新"]);
+  expect(last()).toEqual({ kind: "renewing", server: SERVER });
+  expect(await link.ready()).toBe(false);
+  while (now < 118_000) await link.next(0);
+  expect(calls).toHaveLength(3);
+  coming.push(HELLO);
+  await link.next(0);
+  await link.next(0);
+  expect(last()?.kind).toBe("online");
+});
+
+test.each([
+  ["没有新版或者没装成，马上连回去接着干活", "stays", "itself"],
+  ["新版要人确认，连回去时说一声", "asks", "asks"],
+] as const)("%s", async (_, outcome, says) => {
+  renewed = outcome;
+  coming.push(HELLO + CALL, HELLO);
+  await link.next(0);
+  await link.next(0);
+  expect(last()?.kind).toBe("online");
+  expect(calls.slice(2)).toEqual(["让 Cindy 更新", `打开 ${LINE}&renews=${says}`]);
+  expect(now).toBe(0);
+});
+
+test("工厂嫌它太旧，它自己去更新，十分钟试一次", async () => {
+  renewed = "stays";
+  const tries = () => calls.filter((call) => call === "让 Cindy 更新").length;
+  const refused = async (untilMs: number) => {
+    while (now < untilMs) {
+      coming = [TOO_OLD];
+      await link.next(0);
+    }
+  };
+  await refused(1);
+  expect(tries()).toBe(1);
+  expect(last()).toMatchObject({ kind: "offline", minimum: "0.16.0" });
+  await refused(9 * 60_000);
+  expect(tries()).toBe(1);
+  await refused(11 * 60_000);
+  expect(tries()).toBe(2);
+});
+
+test("老的 Cindy 不会更新插件，就不说自己会，叫了也只是重连", async () => {
+  coming.push(HELLO + CALL, HELLO);
+  await link.next(0);
+  await link.next(0);
+  expect(calls).toEqual([`打开 ${LINE}`, "关掉 c1", `打开 ${LINE}`]);
 });
 
 test("没填地址就不连，填了马上连，删了马上断", async () => {

@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { why, type Answer, type Api } from "../api/api.ts";
-import type { KnockView, MachineView, NetworkView, Tuning } from "../generated/protocol.ts";
+import type { KnockView, MachineView, NetworkView, Renewal, Tuning } from "../generated/protocol.ts";
 import { USUAL_LIMIT, away, freeName, modelText, standing } from "../model/factory.ts";
 import { clock } from "../model/order.ts";
 import { isReady, owner, readiness, short } from "../model/project.ts";
@@ -209,6 +209,14 @@ function Stranger({ knock: { number, name }, refuse, agree }: StrangerProps) {
   );
 }
 
+const RENEWALS: Readonly<Record<Renewal, { readonly says: string; readonly look: string }>> = {
+  next: { says: "做完手上的就更新插件", look: "" },
+  going: { says: "正在更新插件，更新完才接活", look: "going" },
+  stuck: { says: "更新插件以后没连回来，先不更新别的机器", look: "shaky" },
+  asks: { says: "新版插件要更多权限，去这台电脑的 Cindy 插件设置里点更新", look: "shaky" },
+  failing: { says: "插件自动更新没成，去这台电脑的 Cindy 插件设置里看看", look: "shaky" },
+};
+
 const date = new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit",
   day: "2-digit",
@@ -238,7 +246,7 @@ const follow =
 
 function Machine({ machine, tune, open }: MachineProps) {
   const nowMs = useNow(1_000);
-  const { tuning, machine: name, online, doing, projects, version, network } = machine;
+  const { tuning, machine: name, online, doing, projects, version, network, renewal } = machine;
   const [foreman, gone] = [tuning.foreman === true, away(machine, nowMs)];
   return (
     <section class={`tile ${online ? "" : "away"}`}>
@@ -313,6 +321,15 @@ function Machine({ machine, tune, open }: MachineProps) {
           <Icon kind="plug" />
           {version ?? "?"}
         </li>
+        {renewal != null && (
+          <li
+            class={RENEWALS[renewal].look}
+            title={RENEWALS[renewal].says}
+            aria-label={RENEWALS[renewal].says}
+          >
+            <Icon kind="refresh" />
+          </li>
+        )}
         {online && network?.round_trip_ms != null && (
           <li title="延迟，包括插件处理的时间">
             <Icon kind="pulse" />

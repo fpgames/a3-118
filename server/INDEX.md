@@ -10,7 +10,7 @@
 
 | 模块 | 从哪看起 |
 |---|---|
-| `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`review.rs`，正式 PR 的评审和合并授权。`look.rs` 和 `orders/gaze.rs`，工头看什么、怎么读它的结论。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器设置、模型和会话权限。`news.rs`，有哪些事件。只是计算 |
+| `crates/core` | `works.rs`，几个项目怎么共用机器。`renew.rs`，轮到哪台机器更新插件。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`review.rs`，正式 PR 的评审和合并授权。`look.rs` 和 `orders/gaze.rs`，工头看什么、怎么读它的结论。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器设置、模型和会话权限。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
 | `crates/github` | `workspace.rs`，读写工作仓库。`review.rs` 和 `review/gate.rs`，核对正式 PR、发评审意见、查 CI 和合并条件。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`warehouse.rs`，替机器和 Git LFS 的存储打交道。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`app.rs`，新建 GitHub App。`safe.rs`，加密。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写。`faces.rs`，取头像 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |

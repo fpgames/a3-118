@@ -22,12 +22,20 @@ pub struct World {
     pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub new_run: Box<dyn FnMut() -> RunId + Send>,
     pub pace: Pace,
+    pub plugin: Option<(u32, u32, u32)>,
 }
 
 impl World {
     pub fn real() -> Self {
-        Self { now_ms: Arc::new(now_ms), new_run: Box::new(new_run), pace: PACE }
+        let plugin = plugin_version(include_str!("../../../../plugin/ghost.json"));
+        Self { now_ms: Arc::new(now_ms), new_run: Box::new(new_run), pace: PACE, plugin: Some(plugin) }
     }
+}
+
+fn plugin_version(card: &str) -> (u32, u32, u32) {
+    let card: serde_json::Value = serde_json::from_str(card).expect("插件的身份卡必须是 JSON");
+    let version = card.get("version").and_then(|version| version.as_str());
+    version.and_then(a3_core::plugin_version).expect("插件的版本必须是三段数字")
 }
 
 fn now_ms() -> u64 {

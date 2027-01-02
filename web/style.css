@@ -3087,6 +3087,9 @@ input.six {
   height: 16px;
   color: var(--spark);
 }
+.facts .going .icon {
+  animation: turn 1.2s linear infinite;
+}
 .facts .shaky,
 .facts .shaky .icon {
   color: var(--warning);

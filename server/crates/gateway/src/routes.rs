@@ -1,8 +1,8 @@
 use std::{convert::Infallible, future::ready, path::PathBuf, sync::Arc, time::Duration};
 
 use a3_core::{
-    ANSWER_LIMIT, CommandKey, Edit, MachineId, OrderId, OrderKey, Person, PipelineId, Receipt, RepoId, RunId,
-    SessionId, Spec, StepId,
+    ANSWER_LIMIT, CommandKey, Edit, MachineId, OrderId, OrderKey, Person, PipelineId, Receipt, Renews,
+    RepoId, RunId, SessionId, Spec, StepId,
 };
 use a3_protocol as wire;
 use axum::{
@@ -408,6 +408,7 @@ impl Gate {
 #[derive(Deserialize)]
 struct Caller {
     version: Option<String>,
+    renews: Option<String>,
 }
 
 fn minimum_plugin(policy: &str) -> Option<String> {
@@ -469,7 +470,7 @@ fn notices(
 async fn listen(
     Machine(machine): Machine,
     State(gate): State<Gate>,
-    Query(Caller { version }): Query<Caller>,
+    Query(Caller { version, renews }): Query<Caller>,
 ) -> Result<Response, Problem> {
     let name = machine.to_string();
     let plain = |text: &String| {
@@ -485,7 +486,12 @@ async fn listen(
     }
     let updates = notices(gate.upgrade.subscribe(), current);
     let key = gate.access.keys().key(&machine).map(|key| gate.passes.git_key(&key));
-    let listening = gate.ask(|reply| Request::Listen { machine, version, reply }).await??;
+    let renews = match renews.as_deref() {
+        Some("itself") => Some(Renews::Itself),
+        Some("asks") => Some(Renews::Asks),
+        _ => None,
+    };
+    let listening = gate.ask(|reply| Request::Listen { machine, version, renews, reply }).await??;
     let link = |key: &String, Checkout { repo, name }: &Checkout| {
         let path = format!("/git/{key}/{name}.git");
         wire::RepoLink { name: name.clone(), path, repo: Some(repo.to_string()) }
@@ -518,6 +524,7 @@ async fn listen(
             let tidy = wire::Tidy { run: run.to_string(), session: session.to_string() };
             Event::default().event(wire::event::TIDY).json_data(tidy)
         }
+        Call::Renew => Ok(Event::default().event(wire::event::RENEW).data("{}")),
         Call::Look(look) => Event::default().event(wire::event::LOOK).json_data(wire::Look { look }),
     });
     let work = calls.map(|event| Some(event.expect("这些类型都能写成 JSON"))).chain(stream::iter([None]));

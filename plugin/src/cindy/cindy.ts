@@ -84,9 +84,13 @@ export interface Upload {
   readonly about: Readonly<Record<string, string>>;
 }
 
+export type Renewed = "leaving" | "asks" | "stays";
+
 export interface Cindy {
   readonly server: () => Promise<string | null>;
   readonly computer: () => Promise<string | undefined>;
+  readonly renews: () => Promise<boolean>;
+  readonly renew: () => Promise<Renewed>;
   readonly open: (url: string) => Promise<Opened>;
   readonly read: (connection: string, cursor: number, waitMs: number) => Promise<Heard>;
   readonly close: (connection: string) => Promise<void>;

@@ -6,6 +6,7 @@ const LinkState = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unset") }),
   z.object({ kind: z.literal("connecting"), server: z.string() }),
   z.object({ kind: z.literal("knocking"), server: z.string(), number: z.string() }),
+  z.object({ kind: z.literal("renewing"), server: z.string() }),
   z.object({
     kind: z.literal("online"),
     server: z.string(),

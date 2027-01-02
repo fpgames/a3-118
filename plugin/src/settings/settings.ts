@@ -93,6 +93,9 @@ function show(message: Message): void {
     case "knocking":
       status.textContent = `短号 ${state.number}，到工厂的机器页点同意`;
       return;
+    case "renewing":
+      status.textContent = "正在更新插件，一会儿自己连回来";
+      return;
     case "online":
       status.textContent = `已连上，叫 ${state.machine}`;
       return;

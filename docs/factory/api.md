@@ -126,6 +126,14 @@ data: {"seq":42,"order":7,"at_ms":1767225600000,"news":{"kind":"stopped","step":
 
 机器事件流里的 `plugin_update` 含 `minimum` 和 `required`。预告的 `required` 为假，最低版本是空字符串表示预告到期。已低于运行中 Server 的硬性要求时只返回 `required` 为真的升级事件，不建立接单会话。旧版插件可以忽略不认识的事件。
 
+## 叫机器更新插件
+
+`GET /v1/work` 带上 `renews`，说明这个插件会不会自己更新：`itself` 会，`asks` 是新版要人去那台电脑确认。不带就是不会。
+
+轮到 `itself` 的机器时，Server 发 `renew`，内容是空的。插件断开连接，更新，再连回来。从发出到重新连上，不会派活给它。规则见[插件自己更新](machines.md#插件自己更新)。
+
+机器列表里的 `renewal` 说它到哪一步：`next` 做完手上的就更新，`going` 正在更新，`stuck` 没连回来，`asks` 等人确认，`failing` 试了几次没成。
+
 ## 看机器在做什么、网络怎样
 
 `GET /v1/topology` 返回机器列表，每台机器的 `doing` 列出正在执行的项目、订单、步骤、起始时间和是否等人。`network` 里有这次 Server 启动后重连的次数 `reconnects`，有记录时还会给出最近断线时间 `disconnected_at_ms` 和通讯往返毫秒数 `round_trip_ms`。

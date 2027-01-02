@@ -88,6 +88,7 @@ pub enum Wait {
     Paused,
     Away,
     Unready,
+    Renewing,
     Busy,
 }
 

@@ -236,6 +236,9 @@ export const RunView = z.object({
 });
 export type RunView = z.infer<typeof RunView>;
 
+export const Renewal = z.enum(["next", "going", "stuck", "asks", "failing"]);
+export type Renewal = z.infer<typeof Renewal>;
+
 export const NetworkView = z.object({
   reconnects: z.int().nonnegative(),
   round_trip_ms: z.int().nonnegative().nullable().optional(),
@@ -290,6 +293,7 @@ export const Lent = z.object({
 export type Lent = z.infer<typeof Lent>;
 
 export const MachineView = z.object({
+  renewal: Renewal.nullable().optional(),
   network: NetworkView.nullable().optional(),
   machine: z.string(),
   online: z.boolean(),
@@ -528,6 +532,7 @@ export const Wait = z.enum([
   "paused",
   "away",
   "unready",
+  "renewing",
   "busy",
 ]);
 export type Wait = z.infer<typeof Wait>;

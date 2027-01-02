@@ -22,7 +22,10 @@ import { AWAY, type Answer, type Heard, type Link, type LinkState } from "./link
 
 export interface LinkNeeds {
   readonly version: string;
-  readonly cindy: Pick<Cindy, "server" | "computer" | "open" | "read" | "close" | "post" | "uploadFile">;
+  readonly cindy: Pick<
+    Cindy,
+    "server" | "computer" | "renews" | "renew" | "open" | "read" | "close" | "post" | "uploadFile"
+  >;
   readonly random: () => number;
   readonly nowMs: () => number;
   readonly sleep: (ms: number) => Promise<void>;
@@ -46,6 +49,8 @@ const FIRST_RETRY_MS = 1_000;
 const KNOCK_AGAIN_MS = 3_000;
 const NAME_AGAIN_MS = 60_000;
 const LONGEST_RETRY_MS = 30_000;
+const LEAVING_MS = 2 * 60_000;
+const RENEW_AGAIN_MS = 10 * 60_000;
 const REST_LIMIT = 1_000_000;
 const DEFAULT_ANSWER_LIMIT_BYTES = 100_000;
 
@@ -60,6 +65,8 @@ class LinkDown extends Error {
     this.minimum = minimum;
   }
 }
+
+class Outdated extends LinkDown {}
 
 class NotYet extends Error {
   readonly number: string;
@@ -77,6 +84,9 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
   let retryAtMs = 0;
   let computer: string | undefined;
   let nameAtMs = 0;
+  let isCalled = false;
+  let asks = false;
+  let renewAtMs = 0;
   let answerLimitBytes = DEFAULT_ANSWER_LIMIT_BYTES;
 
   const become = (next: LinkState): void => {
@@ -87,6 +97,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
   const hangUp = async (): Promise<void> => {
     const old = line;
     line = undefined;
+    isCalled = false;
     if (old) await cindy.close(old.connection);
   };
 
@@ -108,9 +119,24 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     if (reply.kind === "replied" && reply.status === 200) throw new NotYet(read(Knocked, reply.body).number);
   };
 
+  const renew = async (server: string): Promise<boolean> => {
+    await hangUp();
+    if (nowMs() < renewAtMs || !(await cindy.renews())) return false;
+    renewAtMs = nowMs() + RENEW_AGAIN_MS;
+    become({ kind: "renewing", server });
+    const outcome = await cindy.renew();
+    asks = outcome === "asks";
+    if (outcome !== "leaving") return false;
+    retryAtMs = nowMs() + LEAVING_MS;
+    return true;
+  };
+
   const dial = async (server: string): Promise<void> => {
     become({ kind: "connecting", server });
-    const opened = await cindy.open(`https://${server}/v1/work?version=${encodeURIComponent(version)}`);
+    const renews = (await cindy.renews()) ? `&renews=${asks ? "asks" : "itself"}` : "";
+    const opened = await cindy.open(
+      `https://${server}/v1/work?version=${encodeURIComponent(version)}${renews}`,
+    );
     switch (opened.kind) {
       case "open":
         line = { server, connection: opened.connection, cursor: 0, rest: "", heardAtMs: nowMs() };
@@ -140,14 +166,14 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
             minimum.split(".").some((part) => Number(part) > 4294967295))
         )
           return NOTHING;
-        if (required && minimum) throw new LinkDown("当前插件版本过低，暂时无法接单", minimum);
+        if (required && minimum) throw new Outdated("当前插件版本过低，暂时无法接单", minimum);
         if (state.kind === "online")
           become({ kind: "online", server, machine: state.machine, ...(minimum ? { minimum } : {}) });
         return NOTHING;
       }
       case "hello": {
         const hello = read(Hello, data);
-        if (hello.protocol !== PROTOCOL) throw new LinkDown("和 Server 的版本对不上，需要更新插件");
+        if (hello.protocol !== PROTOCOL) throw new Outdated("和 Server 的版本对不上，需要更新插件");
         answerLimitBytes = hello.answer_limit_bytes;
         failures = 0;
         become({ kind: "online", server, machine: hello.machine });
@@ -176,6 +202,9 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
           void cindy.post(`https://${server}/v1/probes/${token}`, "{}").catch(() => undefined);
         return NOTHING;
       }
+      case "renew":
+        isCalled = true;
+        return NOTHING;
       case "look":
         return { ...NOTHING, looks: [read(Look, data).look] };
       default:
@@ -192,7 +221,9 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     line = { ...current, cursor: heard.cursor, rest, heardAtMs };
     const parts = events.map((event) => take(current.server, event));
     const hello = parts.findLast((part) => part.open !== undefined);
-    if (heard.closed) await fail(current.server, "Server 断开了连接");
+    if (isCalled) {
+      if (!(await renew(current.server))) become({ kind: "connecting", server: current.server });
+    } else if (heard.closed) await fail(current.server, "Server 断开了连接");
     else if (nowMs() - heardAtMs > SILENCE_MS) await fail(current.server, "太久没有收到 Server 的消息");
     return {
       works: parts.flatMap((part) => part.works),
@@ -233,7 +264,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
     ready: async () => {
       const untilMs = nowMs() + PATIENCE_MS;
       while (!isOnline() && nowMs() < untilMs) {
-        retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
+        if (state.kind !== "renewing") retryAtMs = Math.min(retryAtMs, nowMs() + NAP_MS);
         await sleep(NAP_MS);
       }
       return isOnline();
@@ -265,6 +296,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
           return NOTHING;
         }
         if (!(error instanceof LinkDown)) throw error;
+        if (error instanceof Outdated && (await renew(server))) return NOTHING;
         await fail(server, error.message, error.minimum);
         return NOTHING;
       }
@@ -322,7 +354,7 @@ export function createHttpLink({ version, cindy, nowMs, sleep, report, random }:
 
 function read<T extends z.ZodType>(shape: T, text: string): z.infer<T> {
   const parsed = shape.safeParse(json(text));
-  if (!parsed.success) throw new LinkDown("读不懂 Server 发来的内容，可能需要更新插件");
+  if (!parsed.success) throw new Outdated("读不懂 Server 发来的内容，可能需要更新插件");
   return parsed.data;
 }
 
