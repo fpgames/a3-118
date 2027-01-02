@@ -64,7 +64,7 @@ export function Install({ api, view, refresh }: InstallProps) {
 
 interface CardProps {
   readonly title: string;
-  readonly hint: string;
+  readonly hint?: string;
   readonly children: ComponentChildren;
 }
 
@@ -72,7 +72,7 @@ function Card({ title, hint, children }: CardProps) {
   return (
     <section class="panel">
       <h1>{title}</h1>
-      <p class="hint">{hint}</p>
+      {hint !== undefined && <p class="hint">{hint}</p>}
       {children}
     </section>
   );
@@ -154,7 +154,7 @@ function Login({ api, view, next, changing, change }: LoginProps) {
     );
   if (person)
     return (
-      <Card title="用这个账号当主人？" hint="主人能加项目、管机器、重置工厂。定了以后要重置才能换。">
+      <Card title="用这个账号当主人？" hint="定了以后要重置工厂才能换。">
         <b class="account">
           <GitHubMark />
           {person}
@@ -171,7 +171,7 @@ function Login({ api, view, next, changing, change }: LoginProps) {
       </Card>
     );
   return (
-    <Card title="登录，当工厂的主人" hint="登录后会先让你看一眼是哪个账号，再确认。">
+    <Card title="登录，当工厂的主人">
       <Big
         onClick={() => {
           location.assign("/login");
@@ -207,7 +207,7 @@ const WAYS = [
 function App({ api, earlier, next, back }: AppProps) {
   const [way, setWay] = useState<"have" | "make">(earlier === undefined && !back ? "make" : "have");
   return (
-    <Card title="接上 GitHub" hint="工厂靠一个 GitHub App 读写仓库。">
+    <Card title="接上 GitHub">
       <Segments label="用哪个 GitHub App" options={WAYS} chosen={way} choose={setWay} />
       {way === "have" ? <Have api={api} earlier={earlier} next={next} /> : <Make api={api} />}
       {back && (
@@ -259,7 +259,6 @@ function Have({ api, earlier, next }: StepProps & { readonly earlier: string | u
           <GitHubMark />
           {busy ? "正在核对…" : `用 ${earlier}`}
         </Big>
-        <p class="hint">这个工厂以前用过它，点一下就行。</p>
         {fault}
         {swap("填另一个", true)}
       </div>
@@ -392,7 +391,7 @@ function Storage({ api, next }: StepProps) {
     });
   }, [api]);
   return (
-    <Card title="图片和视频存哪" hint="会话交来的图片、视频和模型放这里。只交代码的可以先不配。">
+    <Card title="图片和视频存哪" hint="只交代码的可以先不配。">
       {problem !== "" && <p class="problem">{problem}</p>}
       {earlier !== undefined && (
         <Files

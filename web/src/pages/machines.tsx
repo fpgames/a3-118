@@ -427,8 +427,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
     );
   return (
     <Dialog title={`${name} 的设置`} onClose={close}>
-      <p class="hint">改了马上生效，不用保存。</p>
-      <Field name="同时做几张" hint="不限就是有活马上做。这台电脑忙不过来，再设上限，多的会排队">
+      <Field name="同时做几张">
         <Segments
           label="同时做几张"
           options={[
@@ -448,7 +447,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
           />
         )}
       </Field>
-      <Field name="默认模型" hint="步骤和项目都没选模型时，用它">
+      <Field name="默认模型">
         <button
           type="button"
           class="picked"
@@ -464,7 +463,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
       {tuning.full_access != null && (
         <Field
           name="完全访问"
-          hint="仅对分配给这台机器的项目生效。允许后，项目管理员可让新会话使用这台电脑的本机权限。关闭不会中断已启动的会话。"
+          hint="允许后，给它用的项目能让会话动这台电脑上的任何东西。关掉不会中断已经开始的。"
         >
           <div class="checks">
             <label>

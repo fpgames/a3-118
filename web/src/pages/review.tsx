@@ -69,9 +69,6 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
   const missing = enabled && (!skill || !skills?.includes(skill));
   return (
     <Dialog title="正式 PR 评审" onClose={close}>
-      <p class="hint">
-        只管本项目的新订单。原有验收全部通过、PR 转正后，独立会话开始评审，工厂把报告发到 PR。
-      </p>
       <div class="checks">
         <label>
           <input
@@ -111,9 +108,7 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
           授权工厂自动合并
         </label>
       </div>
-      <p class="hint">
-        只在独立评审、正式必需检查、审批和讨论全部符合要求时合并。更改设置会撤销旧订单尚未执行的自动合并授权。
-      </p>
+      <p class="hint">评审、必需检查、审批和讨论都过了才合并。改了设置，还没合并的旧授权作废。</p>
       {problem && (
         <p class="problem" role="alert">
           {problem}

@@ -51,7 +51,6 @@ export function Settings({ api, started }: SettingsProps) {
     <main>
       <div class="head">
         <h1>设置</h1>
-        {house && <p>{house.address.replace("https://", "")}</p>}
       </div>
       {problem !== "" && <p class="problem">{problem}</p>}
       {house && (

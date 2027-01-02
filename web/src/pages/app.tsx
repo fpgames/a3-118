@@ -170,7 +170,6 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
             <HomeLink>
               <Wordmark />
             </HomeLink>
-            <span class="repo">全部项目</span>
           </div>
         </div>
         <Nav pages={pages} />
@@ -304,7 +303,6 @@ function Door() {
       <h1>
         <Wordmark />
       </h1>
-      <p>一间 Agent 工厂。用 GitHub 账号登录，能写入工厂里任何一个项目的人都能进来。</p>
       {why !== undefined && <p class="problem">{why}</p>}
       <Big
         onClick={() => {

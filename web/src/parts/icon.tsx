@@ -1,3 +1,5 @@
+import type { ComponentChildren } from "preact";
+
 const PATHS = {
   monitor: "M1.800 2.800h12.400v8.200H1.800zM5 13.700h6M8 11v2.700",
   flow: "M1.800 4h3.400v3.400H1.800zM10.800 4h3.400v3.400h-3.400zM5.200 5.700h5.600M8 5.700v5.600h2.800M10.800 9.600h3.400V13h-3.400z",
@@ -16,6 +18,10 @@ const PATHS = {
   plug: "M5.600 1.800v3.400M10.400 1.800v3.400M3.600 5.200h8.800v2.200A4.400 4.400 0 0 1 8 11.800a4.400 4.400 0 0 1-4.400-4.400zM8 11.800v2.600",
   link: "M6.600 9.400a2.700 2.700 0 0 0 3.900 0l2.700-2.700a2.700 2.700 0 0 0-3.900-3.900l-1 1M9.400 6.600a2.700 2.700 0 0 0-3.900 0L2.800 9.300a2.700 2.700 0 0 0 3.900 3.900l1-1",
   copy: "M5.400 5.400h8.200v8.200H5.400zM10.600 5.200V2.400H2.400v8.200h2.800",
+  pulse: "M1.500 8h3l2-4.500 3 9 2-4.500h3",
+  broken:
+    "M6.200 3.800 7.600 2.400a2.900 2.900 0 0 1 4.100 4.100L10.300 7.900M9.800 12.200l-1.400 1.400a2.900 2.900 0 0 1-4.100-4.100L5.700 8.100M2 4.600l1.800.600M4.800 2l.600 1.800M14 11.400l-1.800-.600M11.200 14l-.600-1.800",
+  clock: "M14.200 8a6.200 6.200 0 1 1-12.400 0 6.200 6.200 0 1 1 12.400 0M8 4.600V8l2.400 1.500",
   layers:
     "M8 1.900 14.400 5.200 8 8.500 1.600 5.200zM1.800 8.400 8 11.600l6.200-3.200M1.800 11.400 8 14.500l6.200-3.100",
   chip: "M4.400 4.400h7.200v7.200H4.400zM6.400 1.800v2.600M9.600 1.800v2.600M6.400 11.600v2.600M9.600 11.600v2.600M1.800 6.400h2.600M1.800 9.600h2.600M11.600 6.400h2.600M11.600 9.600h2.600",
@@ -52,5 +58,22 @@ export function IconButton({ kind, label, on, busy = false, onClick }: IconButto
     >
       <Icon kind={kind} />
     </button>
+  );
+}
+
+interface StatProps {
+  readonly kind: IconKind;
+  readonly label: string;
+  readonly tone?: string;
+  readonly small?: boolean;
+  readonly children: ComponentChildren;
+}
+
+export function Stat({ kind, label, tone = "", small = false, children }: StatProps) {
+  return (
+    <span class={`stat ${small ? "small-stat" : ""} ${tone}`} role="group" title={label} aria-label={label}>
+      <Icon kind={kind} />
+      {small ? children : <b>{children}</b>}
+    </span>
   );
 }

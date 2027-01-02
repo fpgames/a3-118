@@ -215,7 +215,6 @@ function Add({ api, send, refresh, close }: AddProps) {
     );
   return (
     <Dialog title="加一个项目" onClose={close}>
-      <p class="hint">第 1 步，共 2 步</p>
       <input
         type="search"
         aria-label="搜项目名"
@@ -254,11 +253,10 @@ function Add({ api, send, refresh, close }: AddProps) {
       )}
       {page !== undefined && (
         <p class="hint">
-          没看到想要的？
+          没有想要的？
           <a href={page} target="_blank" rel="noreferrer">
-            去 GitHub 上给工厂勾选
+            去 GitHub 勾选
           </a>
-          ，回来就能看到。
         </p>
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
@@ -326,41 +324,35 @@ function Settle({ api, send, repo, refresh, back, close }: SettleProps) {
   const names = preview?.pipelines.map(({ name }) => name).join("、") ?? "";
   return (
     <Dialog title={short(repo)} onClose={close}>
-      <p class="hint">第 2 步，共 2 步</p>
       <div class="ticks">
         <h3>流水线</h3>
-        {!preview && problem === "" && <p class="hint">正在看项目里有没有…</p>}
         {preview && typeof preview.problem === "string" && (
           <p class="problem">{preview.problem}。先加进来也行，改好之前下不了单。</p>
         )}
         {preview && typeof preview.problem !== "string" && (
           <p class="told">
             <b>{ready ? names : STARTER.name}</b>
-            <small>
-              {ready
-                ? "项目里写好的，直接用"
-                : `项目里还没有，先放一条：${STARTER.steps.map(({ name }) => name).join(" → ")}`}
-            </small>
+            {!ready && <small>{STARTER.steps.map(({ name }) => name).join(" → ")}</small>}
           </p>
         )}
       </div>
-      <div class="ticks">
-        <h3>给它用哪几台机器</h3>
-        {machines.length === 0 && <p class="hint">还没有机器，加进来以后再接也行</p>}
-        {machines.map(({ machine, online }) => (
-          <Tick
-            key={machine}
-            kind="checkbox"
-            on={chosen.has(machine)}
-            title={machine}
-            about={online ? "在线" : "不在线"}
-            press={() => {
-              toggle(machine);
-            }}
-          />
-        ))}
-      </div>
-      <p class="hint">选中的机器会自己拉项目，再照项目写的装好、查齐，好了才接活。</p>
+      {machines.length > 0 && (
+        <div class="ticks">
+          <h3>机器</h3>
+          {machines.map(({ machine, online }) => (
+            <Tick
+              key={machine}
+              kind="checkbox"
+              on={chosen.has(machine)}
+              title={machine}
+              about={online ? "在线" : "不在线"}
+              press={() => {
+                toggle(machine);
+              }}
+            />
+          ))}
+        </div>
+      )}
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p />

@@ -163,7 +163,6 @@ function Choose({ api, repo, refresh, close }: ChooseProps) {
   return (
     <Dialog title="给它用哪几台机器" onClose={close}>
       <div class="ticks">
-        {!all && problem === "" && <p class="hint">正在看有哪些机器…</p>}
         {all?.map((machine) => (
           <Tick
             key={machine.machine}
@@ -248,7 +247,6 @@ function Pick({ api, repo, machine, machines, pipelines, refresh, close }: PickP
   };
   return (
     <Dialog title={`${machine} 接哪些流水线`} onClose={close}>
-      <p class="hint">只管这个项目，改了马上生效。</p>
       <Segments
         label="接哪些流水线"
         options={[

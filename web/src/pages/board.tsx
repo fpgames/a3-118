@@ -3,6 +3,7 @@ import type { Api } from "../api/api.ts";
 import type { OrderView, PipelineView } from "../generated/protocol.ts";
 import { lanes, needsYou, type Lane } from "../model/order.ts";
 import { useNow, usePhone } from "../parts/hooks.ts";
+import { Icon } from "../parts/icon.tsx";
 import { Ask } from "./ask.tsx";
 import { Card } from "./card.tsx";
 
@@ -54,11 +55,11 @@ export function Board({ api, pipeline, orders, put }: BoardProps) {
             aria-label={lane.name}
           >
             <header>
-              <h2>
+              <h2 title={lane.about}>
+                {lane.human && <Icon kind="person" />}
                 {lane.name}
                 {lane.orders.length > 0 && <i>{lane.orders.length}</i>}
               </h2>
-              <small>{lane.about}</small>
             </header>
             <div class="cards">
               {lane.orders.map((order) => (

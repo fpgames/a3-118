@@ -92,7 +92,6 @@ export function Pipelines(props: PipelinesProps) {
     <main>
       <div class="head">
         <h1>流水线</h1>
-        <p>流水线保存在项目仓库，会话和评审设置保存在工厂。新订单按生效后的设置执行。</p>
         {admin && (
           <div class="doings">
             {workshop.sessions && (
@@ -581,7 +580,7 @@ function StepForm(props: StepFormProps) {
         )}
       </div>
       {step.human ? (
-        <p class="hint">走到这一步，订单会停下来，在看板上标黄等你。你看过前面交的东西，满意就往下走。</p>
+        <p class="hint">停下来等你看，满意了才往下走。</p>
       ) : (
         <SkillField {...props} change={change} />
       )}

@@ -62,7 +62,7 @@ export function Files({ api, earlier, later, done, skip }: FilesProps) {
           <Big disabled={busy} onClick={() => void send({ kind: "earlier" })}>
             {busy ? "正在连…" : `用 ${earlier.bucket}`}
           </Big>
-          <p class="hint">{place(earlier)}，这个工厂以前用过它。</p>
+          <p class="hint">{place(earlier)}</p>
         </>
       )}
       {form && (

@@ -184,11 +184,7 @@ function Shelf({ catalog, chosen, without, choose, close }: ShelfProps) {
         </div>
       </div>
       <aside>
-        {choice ? (
-          <Tune choice={choice} change={setChoice} />
-        ) : (
-          <p class="hint">从中间挑一个，这里调引擎和推理强度。</p>
-        )}
+        {choice && <Tune choice={choice} change={setChoice} />}
         {problem !== "" && <p class="problem">{problem}</p>}
         <div class="shelf-foot">
           <Big disabled={!choice || busy} onClick={() => void finish(choice && modelOf(choice))}>
