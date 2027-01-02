@@ -34,8 +34,8 @@ impl Supply {
         Self { config, home, screen, depots: Arc::default() }
     }
 
-    pub(crate) fn first(&self) -> &RepoId {
-        self.config.repo()
+    pub(crate) fn first(&self) -> Option<&RepoId> {
+        self.config.first()
     }
 
     pub(crate) fn workspace(&self, repo: &RepoId, wallet: Option<Wallet>) -> Result<Workspace, GitHubError> {

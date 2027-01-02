@@ -365,6 +365,7 @@ async fn start(command: Command) -> Result<(), Failure> {
             } = *settings;
             let access = Access::parse(&admin_token, &machines)?.owned_by(&owner)?;
             let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
+            can_be_set_up(github.as_ref(), &owner, &database_url)?;
             let (keeping, people) = mpsc::unbounded_channel();
             let door = login.door(github.as_ref(), keeping)?;
             let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
@@ -431,6 +432,21 @@ async fn start(command: Command) -> Result<(), Failure> {
         }
         Command::Machines { server, prepare_plugin } => machines(&server.connect()?, prepare_plugin).await,
     }
+}
+
+fn can_be_set_up(github: Option<&GitHubConfig>, owner: &str, database_url: &str) -> Result<(), Failure> {
+    if github.is_none_or(|config| config.first().is_some()) {
+        return Ok(());
+    }
+    if database_url.is_empty() {
+        return Err("没写 A3_GITHUB_REPO，就要配 A3_DATABASE_URL，主人加的项目存在那里".into());
+    }
+    if owner.trim().is_empty() {
+        return Err(
+            "没写 A3_GITHUB_REPO，就要在 A3_OWNER 写上工厂主人的 GitHub 用户名，项目由主人登录后加".into()
+        );
+    }
+    Ok(())
 }
 
 async fn machines(client: &Client, prepare_plugin: Option<String>) -> Result<(), Failure> {

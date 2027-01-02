@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       A3_ADMIN_TOKEN: ${A3_ADMIN_TOKEN:?}
-      A3_MACHINES: ${A3_MACHINES:?}
+      A3_MACHINES: ${A3_MACHINES:-}
       A3_GITHUB_REPO: ${A3_GITHUB_REPO:-}
       A3_GITHUB_APP_ID: ${A3_GITHUB_APP_ID:-}
       A3_GITHUB_APP_KEY: ${A3_GITHUB_APP_KEY:-}
