@@ -368,7 +368,8 @@ async fn keep(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    let kind = headers.get(CONTENT_TYPE).unwrap().to_str().unwrap().to_owned();
+    let kind =
+        headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or("text/plain").to_owned();
     shelf.lock().unwrap().insert(key, (kind, body));
     StatusCode::OK
 }
