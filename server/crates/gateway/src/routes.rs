@@ -1341,6 +1341,7 @@ mod tests {
             web: None,
             files: None,
             code: None,
+            round: 1,
         };
         let service = router(access, requests, surroundings);
         let request = HttpRequest::get("/v1/work")

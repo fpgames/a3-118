@@ -10,6 +10,11 @@
 |---|---|
 | 用 GitHub 账号登录、退出 | `GET /login`、`POST /logout` |
 | 我是谁，是不是项目的管理员、工厂的主人 | `GET /v1/me` |
+| 工厂装到哪一步了，装好了是 `done` | `GET /v1/install` |
+| 安装：填安装码、接着用上次的 GitHub App、新建一个 | `POST /v1/install/code`、`/reuse`、`/app` |
+| 主人看工厂的设置、换存储、改信得过的大文件服务 | `GET /v1/house`、`PUT /v1/house/files`、`PUT /v1/house/lfs` |
+| 主人绑定验证码，要一个新的、填 6 位确认 | `POST`、`PUT /v1/house/digits` |
+| 主人[重置工厂](config.md#重置)，要带「重置」两个字和 6 位验证码，回新的安装码 | `POST /v1/house/reset` |
 | 我能看的项目，各自有几张在做、几张等人 | `GET /v1/projects` |
 | 加一个项目、移除一个 | `POST /v1/projects`、`DELETE /v1/projects/{主人}/{仓库}` |
 | 我能加的项目，和去 GitHub 上勾选的地址 | `GET /v1/choices` |

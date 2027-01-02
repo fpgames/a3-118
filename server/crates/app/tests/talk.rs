@@ -41,7 +41,7 @@ impl Server {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&admin(), &format!("mac={},win={}", mac(), win())).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None };
+        let tools = Tools { storage: None, supply: None, door: None, people: None, store: None, house: None };
         let setup = Setup { access, world: World::real(), tools, web: None };
         let task = tokio::spawn(serve(listener, setup, async {
             stopped.await.unwrap();

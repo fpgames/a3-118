@@ -125,7 +125,7 @@ impl Server {
         let right = json!({ "code": home.digits(&secret) });
         self.as_someone(boss, Method::PUT, "/v1/house/digits", right).await;
         assert_eq!(self.step(boss).await, "files");
-        self.as_someone(boss, Method::PUT, "/v1/house/files", json!({ "choice": "later" })).await;
+        self.as_someone(boss, Method::PUT, "/v1/house/files", json!({ "kind": "later" })).await;
         assert_eq!(self.step(boss).await, "done");
         secret
     }
@@ -171,6 +171,7 @@ async fn a_factory_is_installed_from_its_first_page_started_over_and_gone_back_t
         let (status, _) = server.call_as("", "", Method::GET, path, Value::Null).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
     }
+    assert!(host.machines().await.unwrap().is_empty() && host.announce_plugin("0.17.0").await.unwrap());
     let code = host.reset().await.unwrap();
     for (path, body) in
         [("/v1/install/code", json!({ "code": "AAAA-AAAA" })), ("/v1/install/reuse", json!({}))]
@@ -187,7 +188,8 @@ async fn a_factory_is_installed_from_its_first_page_started_over_and_gone_back_t
     let asked = asked.json(&json!({ "address": server.url })).send().await.unwrap();
     let remembered = cookies(&asked);
     let draft: Value = asked.json().await.unwrap();
-    let manifest: String = text(&draft, "manifest").bytes().map(|byte| format!("%{byte:02X}")).collect();
+    let manifest = text(&draft, "manifest");
+    let manifest = manifest.bytes().fold(String::new(), |all, byte| format!("{all}%{byte:02X}"));
     let page = browser().post(text(&draft, "url")).body(format!("manifest={manifest}"));
     let page = page.header("content-type", "application/x-www-form-urlencoded");
     let back = page.send().await.unwrap().headers().get(LOCATION).unwrap().to_str().unwrap().to_owned();

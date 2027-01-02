@@ -14,9 +14,9 @@ use a3_core::{
 };
 use a3_files::{Storage, StorageError};
 use a3_gateway::{
-    Access, Arrange, Author, Bench, Call, Checkout, Directory, Doing, Errand as Push, Following, HandedIn,
-    Hitch, InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request, Shopfront, Shown,
-    Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
+    Access, Arrange, Author, Bench, Call, Checkout, Chore, Directory, Doing, Errand as Push, Following,
+    HandedIn, Hitch, InputLink, Keys, Lent, Link, Listening, Local, Offered, Offers, Parcel, Request,
+    Shopfront, Shown, Standing, Station, Summary, Ticket, Trouble, Upload, fingerprint,
 };
 use a3_github::{Door, GitHubError, Role, Stamped};
 use a3_protocol::Catalog;
@@ -394,10 +394,14 @@ impl Engine {
                 answer(reply, ());
             }
             Request::Arrange(arrange) => self.arrange(arrange).await,
-            Request::Chore(chore) => match (&mut self.house, &mut self.store) {
-                (Some(house), Some(store)) => house.chore(store, self.works.unfinished(), chore).await,
-                (_, _) => chore.refuse(Hitch::Fixed),
-            },
+            Request::Chore(chore) => self.chore(chore).await,
+        }
+    }
+
+    async fn chore(&mut self, chore: Chore) {
+        match (&mut self.house, &mut self.store) {
+            (Some(house), Some(store)) => house.chore(store, self.works.unfinished(), chore).await,
+            (_, _) => chore.refuse(Hitch::Fixed),
         }
     }
 

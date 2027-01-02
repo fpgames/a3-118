@@ -507,7 +507,7 @@ async fn write_run(
     sqlx::query!(
         "INSERT INTO runs (id, order_number, machine, session, open, asked_at_ms, body, repo, round)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (id) DO UPDATE SET session = $4, open = $5, body = $7",
+         ON CONFLICT (id) DO UPDATE SET session = $4, open = $5, body = $7 WHERE runs.round = $9",
         run.id.as_str(),
         run.order.map(number),
         run.machine.as_str(),

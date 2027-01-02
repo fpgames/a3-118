@@ -6,7 +6,7 @@ use axum::{
     extract::{FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, header::SET_COOKIE, request::Parts},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post, put},
 };
 use tokio::sync::oneshot;
 
@@ -58,8 +58,10 @@ pub fn install_router(foyer: Foyer, fittings: Fittings) -> Router {
         .route("/v1/admin/reset", post(reset))
         .route("/v1/admin/rounds", get(rounds))
         .route("/v1/admin/rounds/{round}", post(back))
-        .route("/v1/{*rest}", axum::routing::any(closed))
-        .route("/git/{*rest}", axum::routing::any(closed))
+        .route("/v1/admin/plugin-update", put(async |_: Host| Json(true)))
+        .route("/v1/machines", get(async |_: Host| Json(Vec::<wire::MachineView>::new())))
+        .route("/v1/{*rest}", any(closed))
+        .route("/git/{*rest}", any(closed))
         .with_state(Porch { access: Arc::new(access), passes, fittings, now_ms, random });
     dressed(behind(api, web), &policy(None, Some(&github)))
 }

@@ -13,7 +13,9 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
+use a3_app::{
+    Client, Premises, Setup, Site, Supply, Tools, World, new_command_key, new_order_key, occupy, serve,
+};
 use a3_fake::{Database, GitHub, LOGIN, REPO, catalog};
 use a3_files::{Config as FilesConfig, Settings as FilesSettings, Storage};
 use a3_gateway::{Access, Secret};
@@ -379,7 +381,7 @@ async fn give(
     Ok(([("content-type", kind)], body))
 }
 
-async fn storage() -> Storage {
+async fn shelf() -> FilesSettings {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let routes = Router::new()
@@ -387,7 +389,7 @@ async fn storage() -> Storage {
         .layer(DefaultBodyLimit::disable())
         .with_state(Shelf::default());
     tokio::spawn(async { axum::serve(listener, routes).await });
-    let settings = FilesSettings {
+    FilesSettings {
         kind: "s3".to_owned(),
         endpoint,
         region: "auto".to_owned(),
@@ -396,8 +398,30 @@ async fn storage() -> Storage {
         key_id: "id".to_owned(),
         key_secret: "secret".to_owned(),
         link_minutes: 15,
+    }
+}
+
+async fn bare(listener: TcpListener, github: &GitHub, admin: String, web: PathBuf) {
+    github.makes_app(&app_key());
+    let premises = Premises {
+        store: Store::open(&Database::new().await.url).await.unwrap(),
+        admin: admin.clone(),
+        site: Site { api: github.url.clone(), web: github.url.clone(), sign_key: "k".repeat(40) },
+        code_dir: Some(env::temp_dir().join("a3-118-demo-code")),
+        web: Some(web),
+        written: None,
+        machines: String::new(),
+        world: Box::new(World::real),
     };
-    Storage::new(FilesConfig::parse(settings).unwrap()).unwrap()
+    let FilesSettings { endpoint, region, bucket, .. } = shelf().await;
+    let host = Client::new(URL, Secret::parse(&admin).unwrap()).unwrap();
+    let told = async {
+        sleep(MOMENT).await;
+        println!("安装码 {}", host.reset().await.unwrap());
+        println!("存储选 S3：地域 {region}，桶 {bucket}，密钥随便填，地址 {endpoint}");
+    };
+    let served = tokio::join!(occupy(listener, premises, pending()), told, knock(reqwest::Client::new()));
+    served.0.unwrap();
 }
 
 fn put_example(github: &GitHub, root: &Path, folder: &Path) {
@@ -502,10 +526,10 @@ fn app_key() -> String {
 async fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let (flags, paths): (Vec<_>, Vec<_>) = env::args().skip(1).partition(|one| one == "--bare");
-    let bare = !flags.is_empty();
+    let is_bare = !flags.is_empty();
     let images = paths.iter().map(|path| Bytes::from(fs::read(path).unwrap())).collect();
     let admin = "a".repeat(40);
-    let token = if bare { format!("a3k_{}", "7".repeat(64)) } else { "m".repeat(40) };
+    let token = "m".repeat(40);
     let github = GitHub::start().await;
     let example = root.join("pipelines/example");
     put_example(&github, &example, &example);
@@ -515,10 +539,16 @@ async fn main() {
     tool.allow(LOGIN, "admin");
     github.use_app();
 
-    let machines = if bare { String::new() } else { format!("mac-7={token},studio-2={}", "s".repeat(40)) };
-    let access = Access::parse(&admin, &machines).unwrap().owned_by(if bare { LOGIN } else { "" }).unwrap();
+    let listener = TcpListener::bind(ADDRESS).await.unwrap();
+    println!("打开 {URL}");
+    if is_bare {
+        return bare(listener, &github, admin, root.join("web/dist")).await;
+    }
+
+    let machines = format!("mac-7={token},studio-2={}", "s".repeat(40));
+    let access = Access::parse(&admin, &machines).unwrap();
     let config = Config::parse(Settings {
-        repo: if bare { String::new() } else { REPO.to_owned() },
+        repo: REPO.to_owned(),
         token: String::new(),
         app_id: "app-id".to_owned(),
         app_key: app_key(),
@@ -539,7 +569,8 @@ async fn main() {
     let people = Some(people);
     let supply = Some(Supply::new(config, code));
     let store = Some(Store::open(&Database::new().await.url).await.unwrap());
-    let tools = Tools { storage: Some(storage().await), supply, door, people, store, house: None };
+    let storage = Some(Storage::new(FilesConfig::parse(shelf().await).unwrap()).unwrap());
+    let tools = Tools { storage, supply, door, people, store, house: None };
     let mut world = World::real();
     world.pace.refresh = Duration::from_secs(2);
     let setup = Setup { access, world, tools, web: Some(root.join("web/dist")) };
@@ -548,16 +579,10 @@ async fn main() {
     let client = Arc::new(client.on(Some(REPO.to_owned())));
     let machine =
         Arc::new(Machine { http: reqwest::Client::new(), checked: AtomicBool::new(false), token, images });
-    let listener = TcpListener::bind(ADDRESS).await.unwrap();
-    println!("打开 {URL}");
     let served = tokio::join!(
         serve(listener, setup, pending()),
         machine.work(),
-        async {
-            if !bare {
-                play(client, github).await;
-            }
-        },
+        play(client, github),
         knock(reqwest::Client::new())
     );
     drop(served);

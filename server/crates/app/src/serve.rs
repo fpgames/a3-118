@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf, sync::Arc};
+use std::{io, path::PathBuf, sync::Arc, time::Duration};
 
 use a3_files::Storage;
 use a3_gateway::{Access, Http, Surroundings, Transport};
@@ -6,6 +6,7 @@ use a3_github::Door;
 use tokio::{
     net::TcpListener,
     sync::{mpsc, watch},
+    time::timeout,
 };
 use tracing::{error, info};
 
@@ -19,6 +20,7 @@ use crate::{
 };
 
 pub(crate) const WAITING_REQUESTS: usize = 256;
+const LAST_REPLIES: Duration = Duration::from_secs(10);
 
 pub struct Setup {
     pub access: Access,
@@ -36,7 +38,7 @@ pub async fn serve_with(
     setup: Setup,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
-    drive(transport, setup, stop).await.map(drop)
+    Box::pin(drive(transport, setup, stop)).await.map(drop)
 }
 
 pub(crate) async fn drive(
@@ -63,7 +65,7 @@ pub(crate) async fn drive(
                 stopping.send_replace(true);
                 serving.await
             }
-            () = until(stopped.clone()) => serving.await,
+            () = until(stopped.clone()) => timeout(LAST_REPLIES, &mut serving).await.unwrap_or(Ok(())),
             result = &mut serving => {
                 stopping.send_replace(true);
                 result

@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use a3_core::Person;
+use a3_files::StorageError;
 use a3_gateway::{Access, Chore, Hitch, Trouble};
 use a3_github::{GitHubError, Safe};
 use a3_protocol as wire;
@@ -180,8 +181,16 @@ impl House {
             return self.keep(store, book).await.map_err(lost);
         };
         let wrong = |problem: String| Trouble::Hitch(Hitch::Setting(problem));
-        let shelf = storage(files.clone(), self.book.link_minutes).map_err(|it| wrong(it.to_string()))?;
-        shelf.probe((self.now_ms)()).await.map_err(|problem| wrong(problem.to_string()))?;
+        let depot = storage(files.clone(), self.book.link_minutes).map_err(|it| wrong(it.to_string()))?;
+        depot.try_out((self.now_ms)()).await.map_err(|problem| {
+            warn!("新填的存储用不了。{problem}");
+            wrong(match problem {
+                StorageError::Network(_) => "连不上这个存储，看看地域、桶和地址".to_owned(),
+                StorageError::Refused(404) => "存储里没有这个桶，或者它不在这个地域".to_owned(),
+                StorageError::Refused(403) => "存储不认这个密钥，或者它没有这个桶的权限".to_owned(),
+                StorageError::Refused(status) => format!("存储不同意，回了 {status}"),
+            })
+        })?;
         let book = Book { files: Some(files), settled: true, ..self.book.clone() };
         self.keep(store, book).await.map_err(lost)?;
         info!("换了产物存储");
@@ -312,7 +321,7 @@ impl House {
     }
 }
 
-pub(crate) fn lost(problem: StoreError) -> Trouble {
+pub(crate) fn lost<E: std::error::Error>(problem: E) -> Trouble {
     error!("设置没存下来。{problem}");
     Trouble::Store
 }

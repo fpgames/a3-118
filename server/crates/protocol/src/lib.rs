@@ -1267,7 +1267,7 @@ impl fmt::Debug for FilesForm {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "choice", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FilesChoice {
     Earlier,
     Later,
