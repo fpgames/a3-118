@@ -48,8 +48,18 @@ export function Projects({ api, send, me, projects, refresh }: ProjectsProps) {
       {inOrder(projects).map((project) => (
         <Project key={project.repo} project={project} />
       ))}
-      {projects.length === 0 && (
-        <p class="empty">{me.owner ? "还没有项目，加一个就能开工。" : "工厂里还没有你能看的项目。"}</p>
+      {projects.length === 0 && !me.owner && <p class="empty">工厂里还没有你能看的项目。</p>}
+      {projects.length === 0 && me.owner && (
+        <div class="empty first">
+          <p>先接一台干活的电脑，再加要做的项目。</p>
+          <Big
+            onClick={() => {
+              go("/machines");
+            }}
+          >
+            去接电脑
+          </Big>
+        </div>
       )}
       {adding && (
         <Add

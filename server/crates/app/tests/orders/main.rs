@@ -9,6 +9,7 @@ mod code;
 mod control;
 mod foreman;
 mod formal;
+mod house;
 mod many;
 mod merge;
 mod ready;
@@ -118,6 +119,7 @@ impl<'a> Opening<'a> {
             machines: access.machines().map(ToString::to_string).collect(),
             secrets: access.secrets().map(ToOwned::to_owned).collect(),
             lfs_hosts: self.lfs_hosts,
+            since_ms: 0,
         };
         let config = Config::parse(settings).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -144,7 +146,7 @@ impl<'a> Opening<'a> {
         let (now_ms, later_ms) = (real.now_ms.clone(), self.later_ms);
         let now_ms = Arc::new(move || now_ms() + later_ms.load(Ordering::Relaxed));
         let world = World { pace, now_ms, ..real };
-        let tools = Tools { storage: None, supply, door, people: Some(people), store };
+        let tools = Tools { storage: None, supply, door, people: Some(people), store, house: None };
         let setup = Setup { access, world, tools, web: None };
         let server = Server { url, task: tokio::spawn(serve(listener, setup, std::future::pending())) };
         if self.token == TOKEN {

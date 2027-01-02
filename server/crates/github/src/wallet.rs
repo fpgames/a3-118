@@ -6,17 +6,13 @@ use std::{
 };
 
 use a3_core::Person;
-use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
-use base64::{Engine as _, prelude::BASE64_STANDARD};
-use hmac::{Hmac, KeyInit, Mac};
 use reqwest::{Client, header::ACCEPT};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::Sha256;
 use tokio::sync::{Mutex, mpsc};
 use tracing::warn;
 
-use crate::{GitHubError, LoginSettings, api::Api};
+use crate::{GitHubError, LoginSettings, Safe, api::Api};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const EARLY_MS: u64 = 5 * 60_000;
@@ -46,7 +42,7 @@ pub struct Wallet {
     base: String,
     id: String,
     secret: String,
-    lock: Arc<RandomizedNonceKey>,
+    safe: Safe,
     known: Arc<Mutex<BTreeMap<String, Pass>>>,
     keeping: mpsc::UnboundedSender<Stamped>,
 }
@@ -77,13 +73,10 @@ impl Wallet {
         sign_key: &str,
         keeping: mpsc::UnboundedSender<Stamped>,
     ) -> Result<Self, GitHubError> {
-        let mut mac = Hmac::<Sha256>::new_from_slice(sign_key.as_bytes()).expect("HMAC 的钥匙多长都行");
-        mac.update(b"a3-118 people");
-        let lock = RandomizedNonceKey::new(&AES_256_GCM, &mac.finalize().into_bytes());
-        let lock = Arc::new(lock.map_err(|_| GitHubError::Unreadable("锁登录凭据的钥匙不对"))?);
+        let safe = Safe::new(sign_key, "people");
         let http = Client::builder().timeout(TIMEOUT).build()?;
         let LoginSettings { address: _, id, secret } = settings;
-        Ok(Self { http, web, base, id, secret, lock, known: Arc::default(), keeping })
+        Ok(Self { http, web, base, id, secret, safe, known: Arc::default(), keeping })
     }
 
     pub async fn recall(&self, kept: impl IntoIterator<Item = (Person, String)>) {
@@ -172,17 +165,11 @@ impl Wallet {
     }
 
     fn close(&self, person: &Person, pass: &Pass) -> Option<String> {
-        let mut text = serde_json::to_vec(pass).ok()?;
-        let nonce = self.lock.seal_in_place_append_tag(Aad::from(place(person)), &mut text).ok()?;
-        Some(BASE64_STANDARD.encode([&nonce.as_ref()[..], &text].concat()))
+        Some(self.safe.close(&place(person), serde_json::to_vec(pass).ok()?))
     }
 
     fn open(&self, person: &Person, sealed: &str) -> Option<Pass> {
-        let mut all = BASE64_STANDARD.decode(sealed).ok()?;
-        let mut text = all.split_off(NONCE_LEN.min(all.len()));
-        let nonce = Nonce::try_assume_unique_for_key(&all).ok()?;
-        let text = self.lock.open_in_place(nonce, Aad::from(place(person)), &mut text).ok()?;
-        serde_json::from_slice(text).ok()
+        serde_json::from_slice(&self.safe.open(&place(person), sealed)?).ok()
     }
 }
 

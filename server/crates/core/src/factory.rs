@@ -509,6 +509,11 @@ impl Factory {
         self.orders.all()
     }
 
+    pub fn unfinished(&self) -> usize {
+        let alone = self.runs.values().filter(|run| run.order.is_none() && run.state.is_open());
+        self.orders.unfinished() + alone.count()
+    }
+
     pub fn placing(&self, key: &OrderKey) -> Option<&Placing> {
         self.orders.placing(key)
     }

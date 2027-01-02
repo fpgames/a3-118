@@ -279,6 +279,11 @@ impl Works {
         self.shops.keys()
     }
 
+    pub fn unfinished(&self) -> usize {
+        let factories = self.shops.values().map(|shop| &shop.factory).chain([&self.yard]);
+        factories.map(Factory::unfinished).sum()
+    }
+
     pub fn only(&self) -> Option<&RepoId> {
         let mut repos = self.shops.keys();
         repos.next().filter(|_| repos.next().is_none())

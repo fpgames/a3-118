@@ -5,7 +5,7 @@ use a3_core::{
     Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Question,
     Receipt, Refusal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait, Work,
 };
-use a3_protocol::Catalog;
+use a3_protocol::{self as wire, Catalog};
 use futures_util::{Stream, StreamExt, stream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
@@ -111,7 +111,81 @@ pub enum Trouble {
     ProposalWaiting(String),
     #[error("{0}")]
     Stale(String),
+    #[error(transparent)]
+    Hitch(#[from] Hitch),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Hitch {
+    #[error("先输入安装码")]
+    NotEntered,
+    #[error("安装码不对。它打在 Server 的日志里，重启会换一个")]
+    WrongInstallCode,
+    #[error("验证码不对，看看手机上现在是哪 6 位")]
+    WrongDigits,
+    #[error("这个验证码用过了，等手机上换成下一个")]
+    UsedDigits,
+    #[error("错得太多了，{0} 分钟后再试")]
+    TooMany(u64),
+    #[error("还没有绑定验证码")]
+    Unbound,
+    #[error("还有 {0} 件事没做完，做完或者撤销了再来")]
+    Unfinished(usize),
+    #[error("以前没有配过，没有能接着用的")]
+    NothingEarlier,
+    #[error("没有第 {0} 轮")]
+    NoRound(u64),
+    #[error("这个工厂没有接数据库，设置写在主机上")]
+    Fixed,
+    #[error("{0}")]
+    Setting(String),
+}
+
+#[derive(Debug)]
+pub enum Chore {
+    Step { reply: oneshot::Sender<wire::InstallStep> },
+    Look { reply: Answer<wire::HouseView> },
+    Files { choice: wire::FilesChoice, reply: Answer<()> },
+    Trust { hosts: Vec<String>, reply: Answer<()> },
+    Bind { person: Person, code: Option<String>, reply: Answer<wire::Binding> },
+    Confirm { code: String, reply: Answer<()> },
+    Unbind { reply: Answer<()> },
+    Reset { code: Option<String>, reply: Answer<String> },
+    Rounds { reply: Answer<Vec<wire::RoundView>> },
+    Return { round: u64, reply: Answer<()> },
+}
+
+impl Chore {
+    pub fn refuse(self, hitch: Hitch) {
+        let why = Trouble::Hitch(hitch);
+        match self {
+            Self::Step { reply } => drop(reply.send(wire::InstallStep::Done)),
+            Self::Look { reply } => drop(reply.send(Err(why))),
+            Self::Bind { reply, .. } => drop(reply.send(Err(why))),
+            Self::Reset { reply, .. } => drop(reply.send(Err(why))),
+            Self::Rounds { reply } => drop(reply.send(Err(why))),
+            Self::Files { reply, .. }
+            | Self::Trust { reply, .. }
+            | Self::Confirm { reply, .. }
+            | Self::Unbind { reply }
+            | Self::Return { reply, .. } => drop(reply.send(Err(why))),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Fitting {
+    Look { entered: bool, reply: oneshot::Sender<wire::InstallView> },
+    Enter { code: String, reply: Answer<()> },
+    Reuse { reply: Answer<()> },
+    Draft { draft: wire::DraftApp, state: String, reply: Answer<wire::AppDraft> },
+    Made { code: String, reply: Answer<()> },
+    WayIn { state: String, reply: Answer<String> },
+    Who { code: String, reply: Answer<Person> },
+    Chore(Chore),
+}
+
+pub type Answer<T> = oneshot::Sender<Result<T, Trouble>>;
 
 #[derive(Debug)]
 pub struct Upload {
@@ -535,6 +609,8 @@ pub enum Request {
         reply: oneshot::Sender<Vec<Station>>,
     },
     Arrange(Arrange),
+    Chore(Chore),
 }
 
 pub type Requests = mpsc::Sender<Request>;
+pub type Fittings = mpsc::Sender<Fitting>;

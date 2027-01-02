@@ -1,15 +1,24 @@
+mod book;
 mod clerk;
 mod client;
+mod digits;
 mod engine;
 mod feed;
+mod house;
+mod install;
 mod network;
+mod premises;
 mod serve;
 mod supply;
 mod world;
 
+pub use book::{Book, Digits, Site};
 pub use clerk::Pace;
 pub use client::{Client, ClientError};
+pub use digits::digits_at;
 pub use engine::Tools;
+pub use house::House;
+pub use premises::{Premises, PremisesError, occupy};
 pub use serve::{Setup, serve, serve_with};
 pub use supply::Supply;
 pub use world::{World, new_command_key, new_order_key};

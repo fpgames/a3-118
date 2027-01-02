@@ -2,6 +2,79 @@ import { z } from "zod";
 
 export const PROTOCOL = 3;
 
+export const InstallStep = z.enum(["code", "app", "login", "digits", "files", "done"]);
+export type InstallStep = z.infer<typeof InstallStep>;
+
+export const InstallView = z.object({ step: InstallStep, earlier: z.string().nullable().optional() });
+export type InstallView = z.infer<typeof InstallView>;
+
+export const InstallCode = z.object({ code: z.string() });
+export type InstallCode = z.infer<typeof InstallCode>;
+
+export const DraftApp = z.object({ address: z.string(), owner: z.string().nullable().optional() });
+export type DraftApp = z.infer<typeof DraftApp>;
+
+export const AppDraft = z.object({ url: z.string(), manifest: z.string() });
+export type AppDraft = z.infer<typeof AppDraft>;
+
+export const FilesForm = z.object({
+  kind: z.string(),
+  endpoint: z.string(),
+  region: z.string(),
+  bucket: z.string(),
+  prefix: z.string(),
+  key_id: z.string(),
+  key_secret: z.string(),
+});
+export type FilesForm = z.infer<typeof FilesForm>;
+
+export const FilesChoice = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("earlier") }),
+  z.object({ kind: z.literal("later") }),
+  z.object({ kind: z.literal("given"), files: FilesForm }),
+]);
+export type FilesChoice = z.infer<typeof FilesChoice>;
+
+export const AppView = z.object({ id: z.string(), url: z.string().nullable().optional() });
+export type AppView = z.infer<typeof AppView>;
+
+export const FilesView = z.object({
+  kind: z.string(),
+  endpoint: z.string(),
+  region: z.string(),
+  bucket: z.string(),
+  prefix: z.string(),
+});
+export type FilesView = z.infer<typeof FilesView>;
+
+export const HouseView = z.object({
+  address: z.string(),
+  app: AppView.nullable().optional(),
+  files: FilesView.nullable().optional(),
+  earlier: FilesView.nullable().optional(),
+  lfs_hosts: z.array(z.string()),
+  bound: z.boolean(),
+  round: z.int().nonnegative(),
+  began_at_ms: z.int().nonnegative(),
+  unfinished: z.int().nonnegative(),
+});
+export type HouseView = z.infer<typeof HouseView>;
+
+export const LfsHosts = z.object({ hosts: z.array(z.string()) });
+export type LfsHosts = z.infer<typeof LfsHosts>;
+
+export const Bind = z.object({ code: z.string().nullable().optional() });
+export type Bind = z.infer<typeof Bind>;
+
+export const Binding = z.object({ secret: z.string(), link: z.string() });
+export type Binding = z.infer<typeof Binding>;
+
+export const Digits = z.object({ code: z.string() });
+export type Digits = z.infer<typeof Digits>;
+
+export const Reset = z.object({ word: z.string(), code: z.string() });
+export type Reset = z.infer<typeof Reset>;
+
 export const PluginUpdate = z.object({ minimum: z.string(), required: z.boolean() });
 export type PluginUpdate = z.infer<typeof PluginUpdate>;
 
@@ -256,6 +329,9 @@ export const ErrorCode = z.enum([
   "proposal_waiting",
   "stale",
   "no_store",
+  "not_installed",
+  "wrong_code",
+  "bad_setting",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 

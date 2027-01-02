@@ -1,0 +1,111 @@
+import { useEffect, useState } from "preact/hooks";
+import { why, type Api } from "../api/api.ts";
+import type { Binding } from "../generated/protocol.ts";
+import { Big } from "../parts/button.tsx";
+import { Copy } from "../parts/copy.tsx";
+import { Field } from "../parts/field.tsx";
+import { Qr } from "../parts/qr.tsx";
+
+const LENGTH = 6;
+
+interface SixProps {
+  readonly name: string;
+  readonly value: string;
+  readonly flaw?: string | undefined;
+  readonly change: (value: string) => void;
+  readonly enter: () => void;
+}
+
+export const isSix = (code: string): boolean => code.length === LENGTH;
+
+export function Six({ name, value, flaw, change, enter }: SixProps) {
+  return (
+    <Field name={name} flaw={flaw}>
+      <input
+        class="six"
+        type="text"
+        inputMode="numeric"
+        autocomplete="one-time-code"
+        aria-label={name}
+        placeholder="000000"
+        value={value}
+        onInput={(event) => {
+          change(event.currentTarget.value.replace(/\D/gu, "").slice(0, LENGTH));
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && isSix(value)) enter();
+        }}
+      />
+    </Field>
+  );
+}
+
+interface BindProps {
+  readonly api: Api;
+  readonly bound: boolean;
+  readonly done: () => void;
+}
+
+export function Bind({ api, bound, done }: BindProps) {
+  const [binding, setBinding] = useState<Binding>();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [flaw, setFlaw] = useState<string>();
+  const start = async (old?: string): Promise<void> => {
+    const answer = await api.bind(old);
+    if (answer.kind === "ok") setBinding(answer.value);
+    setCode("");
+    setFlaw(answer.kind === "ok" ? undefined : why(answer));
+  };
+  const confirm = async (): Promise<void> => {
+    setBusy(true);
+    const answer = await api.confirm(code);
+    setBusy(false);
+    if (answer.kind === "ok") done();
+    else setFlaw(why(answer));
+  };
+  useEffect(() => {
+    if (!bound) void start();
+  }, [api]);
+  if (bound && !binding)
+    return (
+      <div class="bind">
+        <Six
+          name="手机上现在的 6 位"
+          value={code}
+          flaw={flaw}
+          change={setCode}
+          enter={() => void start(code)}
+        />
+        <Big disabled={!isSix(code)} onClick={() => void start(code)}>
+          换一个
+        </Big>
+      </div>
+    );
+  if (!binding) return <p class={flaw === undefined ? "hint" : "problem"}>{flaw ?? "正在准备…"}</p>;
+  return (
+    <div class="bind">
+      <a class="small touch" href={binding.link}>
+        加到这台手机的「密码」里
+      </a>
+      <Qr text={binding.link} label="用手机扫的二维码" />
+      <details>
+        <summary>扫不了，手动填</summary>
+        <Copy label="密钥" text={binding.secret} />
+      </details>
+      <Six
+        name="手机上显示的 6 位"
+        value={code}
+        flaw={flaw}
+        change={(value) => {
+          setFlaw(undefined);
+          setCode(value);
+        }}
+        enter={() => void confirm()}
+      />
+      <Big disabled={busy || !isSix(code)} onClick={() => void confirm()}>
+        绑定
+      </Big>
+    </div>
+  );
+}

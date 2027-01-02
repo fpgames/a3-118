@@ -3,29 +3,10 @@ services:
     image: ${A3_IMAGE:-a3-118-server}
     restart: unless-stopped
     environment:
-      A3_ADMIN_TOKEN: ${A3_ADMIN_TOKEN:?}
-      A3_MACHINES: ${A3_MACHINES:-}
-      A3_GITHUB_REPO: ${A3_GITHUB_REPO:-}
-      A3_GITHUB_APP_ID: ${A3_GITHUB_APP_ID:-}
-      A3_GITHUB_APP_KEY: ${A3_GITHUB_APP_KEY:-}
-      A3_GITHUB_TOKEN: ${A3_GITHUB_TOKEN:-}
-      A3_GITHUB_SIGN_KEY: ${A3_GITHUB_SIGN_KEY:-}
+      A3_DATABASE_URL: ${A3_DATABASE_URL:?}
+      A3_GITHUB_SIGN_KEY: ${A3_GITHUB_SIGN_KEY:?}
       A3_GITHUB_API: ${A3_GITHUB_API:-https://api.github.com}
       A3_GITHUB_WEB: ${A3_GITHUB_WEB:-https://github.com}
-      A3_LFS_HOSTS: ${A3_LFS_HOSTS:-}
-      A3_ADDRESS: ${A3_ADDRESS:-}
-      A3_OWNER: ${A3_OWNER:-}
-      A3_LOGIN_ID: ${A3_LOGIN_ID:-}
-      A3_LOGIN_SECRET: ${A3_LOGIN_SECRET:-}
-      A3_DATABASE_URL: ${A3_DATABASE_URL:-}
-      A3_FILES_KIND: ${A3_FILES_KIND:-}
-      A3_FILES_ENDPOINT: ${A3_FILES_ENDPOINT:-}
-      A3_FILES_REGION: ${A3_FILES_REGION:-}
-      A3_FILES_BUCKET: ${A3_FILES_BUCKET:-}
-      A3_FILES_PREFIX: ${A3_FILES_PREFIX:-a3-118/}
-      A3_FILES_KEY_ID: ${A3_FILES_KEY_ID:-}
-      A3_FILES_KEY_SECRET: ${A3_FILES_KEY_SECRET:-}
-      A3_FILES_LINK_MINUTES: ${A3_FILES_LINK_MINUTES:-15}
     ports:
       - "127.0.0.1:8118:8118"
     volumes:

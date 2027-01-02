@@ -14,6 +14,7 @@ use crate::{
 const TIMEOUT: Duration = Duration::from_secs(15);
 const UPLOAD_S: u64 = 60 * 60;
 const CHECK_S: u64 = 60;
+const TRIED: &str = "ok";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -65,6 +66,19 @@ impl Storage {
 
     pub async fn probe(&self, now_ms: u64) -> Result<(), StorageError> {
         self.size(&format!("{}probe", self.config.prefix), now_ms).await.map(|_| ())
+    }
+
+    pub async fn try_out(&self, now_ms: u64) -> Result<(), StorageError> {
+        let key = format!("{}tried", self.config.prefix);
+        let url = self.sign("PUT", &key, Vec::new(), Vec::new(), now_ms, CHECK_S);
+        let status = self.http.put(url).body(TRIED).send().await?.status();
+        if !status.is_success() {
+            return Err(StorageError::Refused(status.as_u16()));
+        }
+        match self.size(&key, now_ms).await? {
+            Some(size) if size == u64::try_from(TRIED.len()).unwrap_or_default() => Ok(()),
+            _ => Err(StorageError::Refused(StatusCode::NOT_FOUND.as_u16())),
+        }
     }
 
     pub fn upload(&self, run: &RunId, file: &File, now_ms: u64) -> Upload {

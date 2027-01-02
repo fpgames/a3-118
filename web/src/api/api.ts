@@ -1,8 +1,13 @@
 import { z } from "zod";
 import {
+  AppDraft,
+  Binding,
   Catalog,
   Choices,
   EventView,
+  HouseView,
+  InstallCode,
+  InstallView,
   KnockView,
   MachineView,
   Me,
@@ -17,6 +22,8 @@ import {
   type Chosen,
   type Command,
   type CommandOrder,
+  type DraftApp,
+  type FilesChoice,
   type GiveMachine,
   type JoinMachine,
   type PlaceOrder,
@@ -32,6 +39,16 @@ export type Answer<T> =
   | { readonly kind: "failed"; readonly reason: string };
 
 export interface Api {
+  readonly install: () => Promise<Answer<InstallView>>;
+  readonly enter: (code: string) => Promise<Answer<ResultReply>>;
+  readonly reuse: () => Promise<Answer<ResultReply>>;
+  readonly draft: (app: DraftApp) => Promise<Answer<AppDraft>>;
+  readonly house: () => Promise<Answer<HouseView>>;
+  readonly files: (choice: FilesChoice) => Promise<Answer<ResultReply>>;
+  readonly trust: (hosts: readonly string[]) => Promise<Answer<ResultReply>>;
+  readonly bind: (code?: string) => Promise<Answer<Binding>>;
+  readonly confirm: (code: string) => Promise<Answer<ResultReply>>;
+  readonly reset: (word: string, code: string) => Promise<Answer<InstallCode>>;
   readonly projects: () => Promise<Answer<ProjectView[]>>;
   readonly choices: () => Promise<Answer<Choices>>;
   readonly preview: (repo: string) => Promise<Answer<Preview>>;
@@ -120,6 +137,16 @@ export function createApi(send: typeof fetch, project?: string): Api {
   const knock = (number: string): string => `/v1/knocks/${encodeURIComponent(number)}`;
   const proposal = (number: number): string => `${here}/workshop/proposals/${number}`;
   return {
+    install: () => ask(InstallView, "/v1/install"),
+    enter: (code) => ask(ResultReply, "/v1/install/code", { code }),
+    reuse: () => ask(ResultReply, "/v1/install/reuse", {}),
+    draft: (app) => ask(AppDraft, "/v1/install/app", app),
+    house: () => ask(HouseView, "/v1/house"),
+    files: (choice) => ask(ResultReply, "/v1/house/files", choice, "PUT"),
+    trust: (hosts) => ask(ResultReply, "/v1/house/lfs", { hosts }, "PUT"),
+    bind: (code) => ask(Binding, "/v1/house/digits", code === undefined ? {} : { code }),
+    confirm: (code) => ask(ResultReply, "/v1/house/digits", { code }, "PUT"),
+    reset: (word, code) => ask(InstallCode, "/v1/house/reset", { word, code }),
     projects: () => ask(z.array(ProjectView), "/v1/projects"),
     choices: () => ask(Choices, "/v1/choices"),
     preview: (repo) => ask(Preview, `/v1/choices/${repo}`),

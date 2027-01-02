@@ -4,19 +4,19 @@ const LONGEST_LINK_MINUTES: u64 = 7 * 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
-    #[error("A3_FILES_KIND 只能写 oss 或 s3")]
+    #[error("种类只能写 oss 或 s3")]
     Kind,
-    #[error("A3_FILES_ENDPOINT 要写成 https:// 开头的地址，后面不带路径")]
+    #[error("存储的地址要写成 https:// 开头，后面不带路径")]
     Endpoint,
-    #[error("A3_FILES_REGION 没写，或者格式不对")]
+    #[error("地域没写，或者格式不对")]
     Region,
-    #[error("A3_FILES_BUCKET 没写，或者格式不对")]
+    #[error("桶没写，或者格式不对")]
     Bucket,
-    #[error("A3_FILES_PREFIX 只能用字母、数字、连字符、下划线和斜杠")]
+    #[error("目录只能用字母、数字、连字符、下划线和斜杠")]
     Prefix,
-    #[error("A3_FILES_KEY_ID 或 A3_FILES_KEY_SECRET 没写，或者带了空格")]
+    #[error("密钥没写全，或者带了空格")]
     Key,
-    #[error("A3_FILES_LINK_MINUTES 要在 1 到 {LONGEST_LINK_MINUTES} 之间")]
+    #[error("临时链接的分钟数要在 1 到 {LONGEST_LINK_MINUTES} 之间")]
     LinkMinutes,
 }
 

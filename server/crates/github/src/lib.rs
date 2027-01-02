@@ -1,4 +1,5 @@
 mod api;
+mod app;
 mod ci;
 mod config;
 mod depot;
@@ -10,6 +11,7 @@ mod page;
 mod public;
 mod record;
 mod review;
+mod safe;
 mod seal;
 mod template;
 mod wallet;
@@ -18,11 +20,13 @@ mod workshop;
 mod workspace;
 
 pub use api::GitHubError;
+pub use app::{Made, Recipe};
 pub use config::{Config, ConfigError, Place, Settings};
 pub use depot::{CodeError, Depot, Store};
 pub use door::{Door, LoginConfigError, LoginSettings, Offer, Role};
 pub use mirror::{Heading, Mirror};
 pub use public::{Leak, Screen};
+pub use safe::{Safe, derive};
 pub use template::TemplateError;
 pub use wallet::{Author, Stamped, Wallet};
 pub use warehouse::Warehouse;

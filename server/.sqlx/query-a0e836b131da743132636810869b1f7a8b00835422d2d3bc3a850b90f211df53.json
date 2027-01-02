@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO rounds (id, began_at_ms, active) SELECT MAX(id) + 1, $1, TRUE FROM rounds",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a0e836b131da743132636810869b1f7a8b00835422d2d3bc3a850b90f211df53"
+}

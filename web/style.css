@@ -1577,6 +1577,7 @@ nav.pages a[aria-current] {
   line-height: 21px;
 }
 input[type="text"],
+input[type="password"],
 input[type="search"] {
   display: block;
   width: 100%;
@@ -2664,5 +2665,217 @@ dialog.wide {
   }
   .topology .head p {
     font-size: 13px;
+  }
+}
+
+.install {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 26px;
+  min-height: 100vh;
+  padding: 8vh 16px 40px;
+}
+.install > header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.install > header img {
+  width: 56px;
+  height: 56px;
+}
+.install > header .logo {
+  font-size: 44px;
+  line-height: 44px;
+}
+.rail {
+  display: flex;
+  width: min(560px, 100%);
+  padding: 0;
+  list-style: none;
+}
+.rail li {
+  flex: 1;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  color: var(--spark);
+  font-size: 14px;
+  line-height: 20px;
+}
+.rail li + li::before {
+  content: "";
+  position: absolute;
+  top: 15px;
+  right: calc(50% + 22px);
+  left: calc(-50% + 22px);
+  height: 1px;
+  background: var(--glass-shine);
+}
+.rail i {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--glass-shine);
+  background: var(--glass-inset);
+  font: 800 17px/28px var(--digits);
+  text-align: center;
+}
+.rail .past i {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: var(--ink);
+}
+.rail .past + li::before {
+  background: var(--teal);
+}
+.rail .now {
+  color: var(--white);
+  font-weight: 700;
+}
+.rail .now i {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--ink);
+}
+.install .panel {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: min(560px, 100%);
+  padding: 30px 32px 32px;
+  text-align: center;
+}
+.install .panel h1 {
+  font: 32px/44px var(--title);
+}
+.install .panel h1 + .hint {
+  margin-top: -10px;
+}
+.install .field {
+  width: 100%;
+  margin: 0;
+  text-align: left;
+}
+.bind {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: 100%;
+}
+.bind .two {
+  gap: 14px 16px;
+  width: 100%;
+}
+.bind .segments {
+  width: 100%;
+}
+.bind details {
+  width: 100%;
+  text-align: center;
+}
+.bind summary {
+  color: var(--spark);
+  font-size: 14px;
+  cursor: pointer;
+}
+.bind .copy {
+  text-align: left;
+}
+.touch {
+  display: none;
+}
+.qr {
+  width: 216px;
+  height: 216px;
+}
+.qr rect {
+  fill: white;
+}
+.qr path {
+  fill: black;
+}
+dialog .hint + .field {
+  margin-top: 16px;
+}
+input.six {
+  height: 60px;
+  font: 800 32px/56px var(--digits);
+  letter-spacing: 0.16em;
+  text-align: center;
+}
+.fresh {
+  color: var(--primary);
+  font: 900 60px/68px var(--digits);
+  letter-spacing: 0.06em;
+}
+.settings {
+  margin-bottom: 14px;
+}
+.setting {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 72px;
+  padding: 12px 20px;
+}
+.setting + .setting {
+  border-top: 1px solid var(--glass-edge);
+}
+.setting h2 {
+  font: 700 16px/24px var(--text);
+}
+.setting p {
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.setting p i {
+  color: var(--warning);
+  font-style: normal;
+}
+.setting a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.empty.first {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+}
+@media (pointer: coarse) {
+  .small.touch {
+    display: block;
+  }
+}
+@media (max-width: 760px) {
+  .install {
+    gap: 20px;
+    padding-top: 28px;
+  }
+  .install .panel {
+    padding: 22px 18px 24px;
+  }
+  .install .panel h1 {
+    font-size: 27px;
+    line-height: 38px;
+  }
+  .rail li {
+    font-size: 13px;
+  }
+  .setting {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px 14px;
+  }
+  .setting p {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    font-size: 15px;
+  }
+  .fresh {
+    font-size: 48px;
+    line-height: 56px;
   }
 }

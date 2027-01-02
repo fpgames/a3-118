@@ -205,12 +205,12 @@ impl Api {
     }
 }
 
-async fn read<T: DeserializeOwned>(reply: Response) -> Result<T, GitHubError> {
+pub(crate) async fn read<T: DeserializeOwned>(reply: Response) -> Result<T, GitHubError> {
     let bytes = reply.bytes().await?;
     serde_json::from_slice(&bytes).map_err(|_| GitHubError::Unreadable("字段对不上"))
 }
 
-async fn accepted(reply: Response) -> Result<Response, GitHubError> {
+pub(crate) async fn accepted(reply: Response) -> Result<Response, GitHubError> {
     let status = reply.status();
     if status.is_success() {
         return Ok(reply);

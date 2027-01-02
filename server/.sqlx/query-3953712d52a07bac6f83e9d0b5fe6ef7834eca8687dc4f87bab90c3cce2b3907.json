@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM people WHERE round = $2 AND name = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3953712d52a07bac6f83e9d0b5fe6ef7834eca8687dc4f87bab90c3cce2b3907"
+}

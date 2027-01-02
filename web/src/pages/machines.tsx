@@ -6,6 +6,7 @@ import { clock } from "../model/order.ts";
 import { isReady, readiness, short } from "../model/project.ts";
 import { Sign } from "../parts/sign.tsx";
 import { Big, Small } from "../parts/button.tsx";
+import { Copy } from "../parts/copy.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Count, Field, Segments } from "../parts/field.tsx";
 import { within } from "../parts/here.ts";
@@ -193,30 +194,6 @@ function Guide({ close }: GuideProps) {
         </Big>
       </div>
     </Dialog>
-  );
-}
-
-interface CopyProps {
-  readonly label: string;
-  readonly text: string;
-}
-
-function Copy({ label, text }: CopyProps) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div class="copy">
-      <small>{label}</small>
-      <code>{text}</code>
-      <Small
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-          })
-        }
-      >
-        {copied ? "复制好了" : "复制"}
-      </Small>
-    </div>
   );
 }
 

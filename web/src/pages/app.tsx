@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { createApi, type Api } from "../api/api.ts";
 import type { Inside, Live, View } from "../api/live.ts";
-import type { MachineView, Me, ProjectView, Workshop } from "../generated/protocol.ts";
+import type { InstallView, MachineView, Me, ProjectView, Workshop } from "../generated/protocol.ts";
 import { choices, pipelines, repo } from "../model/order.ts";
 import { busyness, inOrder, landing, owner, route, short } from "../model/project.ts";
 import { Big } from "../parts/button.tsx";
@@ -14,11 +14,13 @@ import { Picker } from "../parts/picker.tsx";
 import { Stage } from "../parts/stage.tsx";
 import { Board } from "./board.tsx";
 import { Detail } from "./detail.tsx";
+import { Install, Started } from "./install.tsx";
 import { Machines } from "./machines.tsx";
 import { Pipelines } from "./pipelines.tsx";
 import { Place } from "./place.tsx";
 import { Projects } from "./projects.tsx";
 import { Readiness } from "./readiness.tsx";
+import { Settings } from "./settings.tsx";
 import { Topology } from "./topology.tsx";
 
 const WHY: Readonly<Record<string, string>> = {
@@ -46,8 +48,16 @@ const LOOK_AGAIN_MS = 15_000;
 export function App({ send, open }: AppProps) {
   const api = useMemo(() => createApi(send), [send]);
   const [hall, setHall] = useState<Hall | "outside">();
+  const [install, setInstall] = useState<InstallView>();
+  const [started, setStarted] = useState<string>();
   const path = usePath();
   const refresh = async (): Promise<void> => {
+    const view = await api.install();
+    if (view.kind === "ok" && view.value.step !== "done") {
+      setInstall(view.value);
+      return;
+    }
+    if (view.kind === "ok") setInstall(undefined);
     const [me, projects] = await Promise.all([api.me(), api.projects()]);
     if (me.kind === "outside" || projects.kind === "outside") setHall("outside");
     if (me.kind === "ok" && projects.kind === "ok") setHall({ me: me.value, projects: projects.value });
@@ -65,6 +75,25 @@ export function App({ send, open }: AppProps) {
     if (next !== undefined) go(next, true);
   }, [next]);
   const { project, kind } = route(path);
+  if (started !== undefined)
+    return (
+      <>
+        <Stage />
+        <Started
+          code={started}
+          go={() => {
+            location.assign("/");
+          }}
+        />
+      </>
+    );
+  if (install)
+    return (
+      <>
+        <Stage />
+        <Install api={api} view={install} refresh={refresh} />
+      </>
+    );
   return (
     <>
       <Stage />
@@ -76,7 +105,7 @@ export function App({ send, open }: AppProps) {
         </InProject>
       )}
       {inside && project === undefined && next === undefined && (
-        <Lobby api={api} send={send} hall={inside} kind={kind} refresh={refresh} />
+        <Lobby api={api} send={send} hall={inside} kind={kind} refresh={refresh} started={setStarted} />
       )}
     </>
   );
@@ -88,13 +117,16 @@ interface LobbyProps {
   readonly hall: Hall;
   readonly kind: string;
   readonly refresh: () => Promise<void>;
+  readonly started: (code: string) => void;
 }
 
-function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
+function Lobby({ api, send, hall, kind, refresh, started }: LobbyProps) {
   const { me, projects } = hall;
   const [machines, setMachines] = useState<readonly MachineView[]>();
   const onMachines = kind === "machines" && me.owner;
   const onTopology = kind === "topology" && me.owner;
+  const onSettings = kind === "settings" && me.owner;
+  const onProjects = !onMachines && !onTopology && !onSettings;
   const look = async (): Promise<void> => {
     const answer = await api.machines();
     if (answer.kind === "ok") setMachines(answer.value);
@@ -108,11 +140,12 @@ function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
     };
   }, [onMachines]);
   const pages = [
-    { path: "/projects", on: !onMachines && !onTopology, name: "项目" },
+    { path: "/projects", on: onProjects, name: "项目" },
     ...(me.owner
       ? [
           { path: "/machines", on: onMachines, name: "机器" },
           { path: "/topology", on: onTopology, name: "拓扑" },
+          { path: "/settings", on: onSettings, name: "设置" },
         ]
       : []),
   ];
@@ -136,9 +169,8 @@ function Lobby({ api, send, hall, kind, refresh }: LobbyProps) {
       </header>
       <Again me={me} />
       {onTopology && <Topology api={api} />}
-      {!onMachines && !onTopology && (
-        <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />
-      )}
+      {onSettings && <Settings api={api} started={started} />}
+      {onProjects && <Projects api={api} send={send} me={me} projects={projects} refresh={refresh} />}
       {onMachines && machines && <Machines api={api} machines={machines} refresh={() => void look()} />}
       {onMachines && !machines && <p class="empty">正在看…</p>}
     </div>

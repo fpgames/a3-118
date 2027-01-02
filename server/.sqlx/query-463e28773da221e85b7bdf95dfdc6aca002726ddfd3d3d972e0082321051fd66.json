@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE models SET repo = $1 WHERE round = $2 AND repo = ''",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "463e28773da221e85b7bdf95dfdc6aca002726ddfd3d3d972e0082321051fd66"
+}

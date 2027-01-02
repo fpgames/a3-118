@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::Trouble;
+use crate::{Hitch, Trouble};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Problem {
@@ -29,6 +29,10 @@ pub(crate) enum Problem {
     Gone,
     #[error("没有这个 Skill")]
     NoSkill,
+    #[error("工厂还没装好，打开网页接着装")]
+    NotInstalled,
+    #[error("要输入「{0}」两个字")]
+    Unsure(&'static str),
     #[error("Server 正在停下")]
     Stopping,
     #[error("工厂正忙，请稍后重试")]
@@ -47,6 +51,20 @@ pub(crate) enum Problem {
     Trouble(#[from] Trouble),
 }
 
+fn stuck(hitch: &Hitch) -> (StatusCode, ErrorCode) {
+    match hitch {
+        Hitch::NotEntered | Hitch::WrongInstallCode | Hitch::WrongDigits | Hitch::UsedDigits => {
+            (StatusCode::CONFLICT, ErrorCode::WrongCode)
+        }
+        Hitch::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Full),
+        Hitch::Unfinished(_) => (StatusCode::CONFLICT, ErrorCode::Busy),
+        Hitch::Fixed => (StatusCode::CONFLICT, ErrorCode::NoStore),
+        Hitch::Unbound | Hitch::NothingEarlier | Hitch::NoRound(_) | Hitch::Setting(_) => {
+            (StatusCode::BAD_REQUEST, ErrorCode::BadSetting)
+        }
+    }
+}
+
 impl Problem {
     fn kind(&self) -> (StatusCode, ErrorCode) {
         match self {
@@ -57,6 +75,9 @@ impl Problem {
             Self::Crowded => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::Full),
             Self::Gone => (StatusCode::NOT_FOUND, ErrorCode::UnknownMachine),
             Self::NoSkill => (StatusCode::NOT_FOUND, ErrorCode::BadPipeline),
+            Self::NotInstalled => (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::NotInstalled),
+            Self::Unsure(_) => (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            Self::Trouble(Trouble::Hitch(hitch)) => stuck(hitch),
             Self::Stopping | Self::Trouble(Trouble::Store) => {
                 (StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Stopping)
             }

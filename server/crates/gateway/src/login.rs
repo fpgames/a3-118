@@ -16,8 +16,10 @@ type Known = BTreeMap<(Person, RepoId), (Standing, u64)>;
 
 const PASS: &str = "a3_pass";
 const STATE: &str = "a3_state";
+const INSTALL: &str = "a3_install";
 const PASS_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const STATE_MS: u64 = 10 * 60 * 1000;
+const INSTALL_MS: u64 = 24 * 60 * 60 * 1000;
 const ROLE_MS: u64 = 5 * 60 * 1000;
 
 pub struct Surroundings {
@@ -26,17 +28,27 @@ pub struct Surroundings {
     pub web: Option<PathBuf>,
     pub files: Option<String>,
     pub code: Option<CodeSource>,
+    pub round: u64,
 }
 
 #[derive(Clone)]
 pub(crate) struct Passes {
     key: Vec<u8>,
+    round: u64,
     roles: Arc<Mutex<Known>>,
 }
 
 impl Passes {
-    pub fn new(secret: &Secret) -> Self {
-        Self { key: secret.reveal().as_bytes().to_vec(), roles: Arc::default() }
+    pub fn new(secret: &Secret, round: u64) -> Self {
+        Self { key: secret.reveal().as_bytes().to_vec(), round, roles: Arc::default() }
+    }
+
+    pub fn let_install(&self, now_ms: u64) -> HeaderValue {
+        cookie(INSTALL, &self.close("install", INSTALL, now_ms + INSTALL_MS), INSTALL_MS)
+    }
+
+    pub fn may_install(&self, headers: &HeaderMap, now_ms: u64) -> bool {
+        read(headers, INSTALL).and_then(|text| self.open("install", &text, now_ms)).is_some()
     }
 
     pub fn git_key(&self, fingerprint: &str) -> String {
@@ -88,7 +100,8 @@ impl Passes {
 
     fn sign(&self, what: &str, text: &str, until_ms: u64) -> String {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC 的钥匙多长都行");
-        mac.update(format!("a3-118 {what}\n{text}\n{until_ms}").as_bytes());
+        let round = if self.round > 1 { format!("round {}\n", self.round) } else { String::new() };
+        mac.update(format!("a3-118 {what}\n{round}{text}\n{until_ms}").as_bytes());
         mac.finalize().into_bytes().iter().fold(String::new(), |hex, byte| format!("{hex}{byte:02x}"))
     }
 }
@@ -123,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_pass_cannot_be_made_up_changed_or_used_too_long() {
-        let passes = Passes::new(&Secret::parse(&"a".repeat(40)).unwrap());
+        let passes = Passes::new(&Secret::parse(&"a".repeat(40)).unwrap(), 1);
         let someone = Person::parse("some-one").unwrap();
         let pass = passes.issue(&someone, 1000);
         assert!(pass.to_str().unwrap().contains("HttpOnly; Secure; SameSite=Lax"));
@@ -131,8 +144,12 @@ mod tests {
         assert_eq!(passes.person(&carry(&pass), 1000 + PASS_MS), None);
         let changed = HeaderValue::from_str(&pass.to_str().unwrap().replace("some-one", "admin-1")).unwrap();
         assert_eq!(passes.person(&carry(&changed), 1000), None);
-        let other = Passes::new(&Secret::parse(&"b".repeat(40)).unwrap());
-        assert_eq!(other.person(&carry(&pass), 1000), None);
+        for (key, round) in [("b", 1), ("a", 2)] {
+            let other = Passes::new(&Secret::parse(&key.repeat(40)).unwrap(), round);
+            assert_eq!(other.person(&carry(&pass), 1000), None, "换了钥匙或者重置过，都要重新登录");
+        }
+        let entered = passes.let_install(1000);
+        assert!(passes.may_install(&carry(&entered), 1000) && !passes.may_install(&carry(&pass), 1000));
         let state = passes.remember("abc", 1000);
         assert!(passes.expects(&carry(&state), "abc", 1000) && !passes.expects(&carry(&state), "abd", 1000));
         assert!(!passes.expects(&carry(&pass), "some-one", 1000));

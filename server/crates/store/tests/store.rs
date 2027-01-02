@@ -8,6 +8,8 @@ use a3_core::{
 };
 use a3_fake::Database;
 use a3_store::{Batch, Part, Store, StoreError};
+use serde_json::json;
+use sqlx::{Connection, PgConnection, migrate::Migrator};
 
 fn game() -> RepoId {
     RepoId::parse("someone/game").unwrap()
@@ -315,4 +317,67 @@ async fn a_wrong_address_is_explained_without_showing_it() {
     let refused = Store::open("mysql://me:secret@db/x").await.unwrap_err();
     assert!(matches!(refused, StoreError::Address));
     assert!(!refused.to_string().contains("secret"));
+}
+
+#[tokio::test]
+async fn everything_saved_before_there_were_rounds_is_the_first_round() {
+    let database = Database::new().await;
+    let mut old = PgConnection::connect(&database.url).await.unwrap();
+    let all = sqlx::migrate!("./migrations");
+    let before: Vec<_> = all.iter().filter(|one| one.version < 5).cloned().collect();
+    Migrator { migrations: before.into(), ..Migrator::DEFAULT }.run(&mut old).await.unwrap();
+    let text = |value: serde_json::Value| value.to_string();
+    let (order, run) = (order(Stage::Ready), run(1, RunState::Sent));
+    let mac = Machine::new(MachineId::parse("mac-7").unwrap());
+    let site = json!({ "repo": game(), "given": {} });
+    for (order_sql, body) in [
+        (
+            "INSERT INTO orders (number, key, title, stage, body, repo) VALUES (12, 'k', 't', 's', $1::jsonb, 'someone/game')",
+            text(json!(order)),
+        ),
+        (
+            "INSERT INTO runs (id, order_number, machine, open, asked_at_ms, body, repo) VALUES ('run-000000000001', 12, 'mac-7', TRUE, 1, $1::jsonb, 'someone/game')",
+            text(json!(run)),
+        ),
+        ("INSERT INTO machines (id, key_hash, body) VALUES ('mac-7', 'key', $1::jsonb)", text(json!(mac))),
+        ("INSERT INTO projects (repo, body) VALUES ('someone/game', $1::jsonb)", text(site)),
+        ("INSERT INTO people (name, sealed) VALUES ('boss', $1)", "sealed".to_owned()),
+        (
+            "INSERT INTO events (seq, order_number, at_ms, body, repo) VALUES (656, 12, 1, $1::jsonb, 'someone/game')",
+            "{}".to_owned(),
+        ),
+    ] {
+        sqlx::query(order_sql).bind(body).execute(&mut old).await.unwrap();
+    }
+    old.close().await.unwrap();
+
+    let mut store = Store::open(&database.url).await.unwrap();
+    assert_eq!((store.round().id, store.round().settings.clone()), (1, None));
+    let first = store.load().await.unwrap();
+    assert_eq!(first.sites[0].1.orders, std::slice::from_ref(&order));
+    assert_eq!((first.sites[0].1.runs.len(), first.yard.machines.len()), (1, 1));
+    store.keep_settings("one").await.unwrap();
+    store.begin_again(5000).await.unwrap();
+    assert_eq!((store.round().id, store.round().began_at_ms), (2, 5000));
+    let second = store.load().await.unwrap();
+    assert!(second.sites.is_empty() && second.keys.is_empty() && second.yard.machines.is_empty());
+    assert_eq!(second.last_seq, 656, "事件的编号接着往下排");
+    assert!(store.people().await.unwrap().is_empty() && store.recent(10).await.unwrap().is_empty());
+    assert_eq!(store.elsewhere(&RepoId::parse("SomeOne/Game").unwrap()).await.unwrap(), [12].into());
+    store.adopt(&[(mac.id.clone(), "key".to_owned())]).await.unwrap();
+    store.settle(&game()).await.unwrap();
+    let other = Run { text: "另一轮".to_owned(), ..run.clone() };
+    let again = Part { repo: Some(&game()), orders: vec![&order], runs: vec![&other], ..Part::default() };
+    store.save(&Batch { parts: vec![again], ..Batch::default() }).await.unwrap();
+    assert!(!store.return_to(9).await.unwrap());
+    assert!(store.return_to(1).await.unwrap());
+    drop(store);
+    let mut store = Store::open(&database.url).await.unwrap();
+    assert_eq!((store.round().id, store.round().settings.as_deref()), (1, Some("one")));
+    let back = store.load().await.unwrap();
+    assert_eq!((back.sites.len(), back.keys.len()), (1, 1));
+    assert_eq!(back.sites[0].1.runs, [run], "别的轮次改不到这一轮");
+    let seen = store.rounds().await.unwrap();
+    let seen: Vec<_> = seen.iter().map(|past| (past.round.id, past.active, past.orders)).collect();
+    assert_eq!(seen, [(2, false, 1), (1, true, 1)]);
 }

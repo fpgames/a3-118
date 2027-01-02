@@ -7,12 +7,14 @@ use std::{
     time::Duration,
 };
 
-use a3_app::{Client, Setup, Supply, Tools, World, new_command_key, new_order_key, serve};
+use a3_app::{
+    Book, Client, Premises, Setup, Site, Supply, Tools, World, new_command_key, new_order_key, occupy, serve,
+};
 use a3_files::{Config, Settings, Storage};
 use a3_gateway::{Access, Secret};
-use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Stamped};
+use a3_github::{Config as GitHubConfig, Door, LoginSettings, Settings as GitHubSettings, Stamped, derive};
 use a3_protocol::{
-    AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, OrderState, OrderView,
+    AttemptView, Command as OrderCommand, CommandOrder, FileKind, FileView, FilesForm, OrderState, OrderView,
     PlaceOrder, RunEnd, RunState, RunView, Say, Verdict,
 };
 use a3_store::Store;
@@ -101,13 +103,36 @@ enum Command {
         #[arg(long, help = "预告升级所需的最低插件版本，输出核对清单")]
         prepare_plugin: Option<String>,
     },
+    #[command(about = "重置工厂，回到第一次打开的样子，给出新的安装码。数据都留着")]
+    Reset {
+        #[command(flatten)]
+        server: Server,
+    },
+    #[command(about = "看工厂开过几轮，或者回到以前的一轮")]
+    Rounds {
+        #[command(flatten)]
+        server: Server,
+        #[arg(long, value_name = "第几轮")]
+        back: Option<u64>,
+    },
+    #[command(about = "手机丢了，解开绑定的验证码")]
+    Unbind {
+        #[command(flatten)]
+        server: Server,
+    },
 }
 
 #[derive(Args)]
 struct Serve {
     #[arg(long, env = "A3_LISTEN", default_value = "127.0.0.1:8118")]
     listen: SocketAddr,
-    #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
+    #[arg(
+        long,
+        env = "A3_ADMIN_TOKEN",
+        default_value = "",
+        hide_env_values = true,
+        help = "主机上的命令用的口令。不写就从 A3_GITHUB_SIGN_KEY 算出来"
+    )]
     admin_token: String,
     #[arg(
         long,
@@ -210,7 +235,14 @@ struct Files {
 }
 
 impl Files {
+    fn is_untouched(&self) -> bool {
+        [&self.kind, &self.region, &self.bucket, &self.key_id].iter().all(|setting| setting.is_empty())
+    }
+
     fn storage(self) -> Result<Option<Storage>, Failure> {
+        if self.is_untouched() {
+            return Ok(None);
+        }
         let settings = Settings {
             kind: self.kind,
             endpoint: self.endpoint,
@@ -221,11 +253,8 @@ impl Files {
             key_secret: self.key_secret,
             link_minutes: self.link_minutes,
         };
-        let untouched = [&settings.kind, &settings.region, &settings.bucket, &settings.key_id];
-        if untouched.iter().all(|setting| setting.is_empty()) {
-            return Ok(None);
-        }
-        Ok(Some(Storage::new(Config::parse(settings)?)?))
+        let config = Config::parse(settings).map_err(|problem| format!("产物存储没配对：{problem}"))?;
+        Ok(Some(Storage::new(config)?))
     }
 }
 
@@ -266,8 +295,14 @@ struct GitHub {
 }
 
 impl GitHub {
+    fn hosts(&self) -> Vec<String> {
+        let hosts = self.lfs_hosts.split(',').map(str::trim).filter(|host| !host.is_empty());
+        hosts.map(Into::into).collect()
+    }
+
     fn config(self, access: &Access, secrets: [String; 2]) -> Result<Option<GitHubConfig>, Failure> {
-        let Self { repo, token, app_id, app_key, sign_key, api, web, lfs_hosts } = self;
+        let lfs_hosts = self.hosts();
+        let Self { repo, token, app_id, app_key, sign_key, api, web, lfs_hosts: _ } = self;
         if [&repo, &token, &app_key, &sign_key].iter().all(|setting| setting.is_empty()) {
             return Ok(None);
         }
@@ -283,12 +318,8 @@ impl GitHub {
             web,
             machines,
             secrets,
-            lfs_hosts: lfs_hosts
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-                .map(Into::into)
-                .collect(),
+            lfs_hosts,
+            since_ms: 0,
         })?))
     }
 }
@@ -319,8 +350,10 @@ impl Login {
 struct Server {
     #[arg(id = "to_server", long = "server", env = "A3_SERVER", default_value = "http://127.0.0.1:8118")]
     address: String,
-    #[arg(long, env = "A3_ADMIN_TOKEN", hide_env_values = true)]
+    #[arg(long, env = "A3_ADMIN_TOKEN", default_value = "", hide_env_values = true)]
     admin_token: String,
+    #[arg(long, env = "A3_GITHUB_SIGN_KEY", default_value = "", hide_env_values = true)]
+    sign_key: String,
     #[arg(
         long,
         env = "A3_PROJECT",
@@ -332,7 +365,8 @@ struct Server {
 
 impl Server {
     fn connect(&self) -> Result<Client, Failure> {
-        Ok(Client::new(&self.address, Secret::parse(&self.admin_token)?)?.on(self.project.clone()))
+        let admin = host_token(&self.admin_token, &self.sign_key);
+        Ok(Client::new(&self.address, Secret::parse(&admin)?)?.on(self.project.clone()))
     }
 }
 
@@ -351,40 +385,11 @@ async fn main() -> ExitCode {
 async fn start(command: Command) -> Result<(), Failure> {
     match command {
         Command::Serve(settings) => {
-            let Serve {
-                listen,
-                admin_token,
-                machines,
-                owner,
-                files,
-                github,
-                login,
-                database_url,
-                code_dir,
-                web,
-            } = *settings;
-            let access = Access::parse(&admin_token, &machines)?.owned_by(&owner)?;
-            let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
-            can_be_set_up(github.as_ref(), &owner, &database_url)?;
-            let (keeping, people) = mpsc::unbounded_channel();
-            let door = login.door(github.as_ref(), keeping)?;
-            let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
-            let supply = github.map(|config| Supply::new(config, code_dir));
-            let storage = files.storage()?;
-            let store = if database_url.is_empty() { None } else { Some(Store::open(&database_url).await?) };
-            let listener = TcpListener::bind(listen).await?;
-            info!(
-                %listen,
-                version = env!("CARGO_PKG_VERSION"),
-                files = storage.is_some(),
-                github = supply.is_some(),
-                login = door.is_some(),
-                database = store.is_some(),
-                "Server 启动了"
-            );
-            let tools = Tools { storage, supply, door, people: Some(people), store };
-            let setup = Setup { access, world: World::real(), tools, web };
-            Box::pin(serve(listener, setup, asked_to_stop())).await?;
+            if settings.database_url.is_empty() {
+                Box::pin(serve_as_written(*settings)).await?;
+            } else {
+                Box::pin(serve_from_database(*settings)).await?;
+            }
             info!("Server 停下了");
             Ok(())
         }
@@ -431,20 +436,111 @@ async fn start(command: Command) -> Result<(), Failure> {
             Ok(())
         }
         Command::Machines { server, prepare_plugin } => machines(&server.connect()?, prepare_plugin).await,
+        Command::Reset { server } => {
+            let code = server.connect()?.reset().await?;
+            writeln!(stdout(), "工厂重置了，数据都还在。打开网页，填上安装码 {code}")?;
+            Ok(())
+        }
+        Command::Rounds { server, back } => rounds(&server.connect()?, back).await,
+        Command::Unbind { server } => {
+            server.connect()?.unbind().await?;
+            writeln!(stdout(), "验证码解开了，去网页的设置里重新绑定")?;
+            Ok(())
+        }
     }
 }
 
-fn can_be_set_up(github: Option<&GitHubConfig>, owner: &str, database_url: &str) -> Result<(), Failure> {
-    if github.is_none_or(|config| config.first().is_some()) {
-        return Ok(());
+fn host_token(given: &str, sign_key: &str) -> String {
+    if given.is_empty() && !sign_key.is_empty() { derive(sign_key, "host") } else { given.to_owned() }
+}
+
+async fn serve_from_database(settings: Serve) -> Result<(), Failure> {
+    let Serve { listen, admin_token, machines, owner, files, github, login, database_url, code_dir, web } =
+        settings;
+    if github.sign_key.is_empty() {
+        return Err("要写 A3_GITHUB_SIGN_KEY，数据库里的设置靠它加密。自己随机生成，至少 32 个字符".into());
     }
-    if database_url.is_empty() {
+    let admin = host_token(&admin_token, &github.sign_key);
+    let site = Site { api: github.api.clone(), web: github.web.clone(), sign_key: github.sign_key.clone() };
+    let untouched = files.is_untouched() && github.token.is_empty() && github.app_key.is_empty();
+    let written = (!untouched).then(|| {
+        let link_minutes = files.link_minutes;
+        let lfs_hosts = github.hosts();
+        let Login { address, id, secret } = login;
+        Book {
+            first: github.repo,
+            owner,
+            address,
+            token: github.token,
+            app_id: github.app_id,
+            app_key: github.app_key,
+            login_id: id,
+            login_secret: secret,
+            files: (!files.is_untouched()).then_some(FilesForm {
+                kind: files.kind,
+                endpoint: files.endpoint,
+                region: files.region,
+                bucket: files.bucket,
+                prefix: files.prefix,
+                key_id: files.key_id,
+                key_secret: files.key_secret,
+            }),
+            link_minutes,
+            lfs_hosts,
+            ..Book::default()
+        }
+    });
+    let store = Store::open(&database_url).await?;
+    let listener = TcpListener::bind(listen).await?;
+    info!(%listen, version = env!("CARGO_PKG_VERSION"), database = true, "Server 启动了");
+    let premises =
+        Premises { store, admin, site, code_dir, web, written, machines, world: Box::new(World::real) };
+    Ok(Box::pin(occupy(listener, premises, asked_to_stop())).await?)
+}
+
+async fn serve_as_written(settings: Serve) -> Result<(), Failure> {
+    let Serve { listen, admin_token, machines, owner, files, github, login, code_dir, web, .. } = settings;
+    let access = Access::parse(&host_token(&admin_token, &github.sign_key), &machines)?.owned_by(&owner)?;
+    let github = github.config(&access, [files.key_secret.clone(), login.secret.clone()])?;
+    if github.as_ref().is_some_and(|config| config.first().is_none()) {
         return Err("没写 A3_GITHUB_REPO，就要配 A3_DATABASE_URL，主人加的项目存在那里".into());
     }
-    if owner.trim().is_empty() {
-        return Err(
-            "没写 A3_GITHUB_REPO，就要在 A3_OWNER 写上工厂主人的 GitHub 用户名，项目由主人登录后加".into()
-        );
+    let (keeping, people) = mpsc::unbounded_channel();
+    let door = login.door(github.as_ref(), keeping)?;
+    let code_dir = code_dir.unwrap_or_else(|| env::temp_dir().join("a3-118-code"));
+    let supply = github.map(|config| Supply::new(config, code_dir));
+    let storage = files.storage()?;
+    let listener = TcpListener::bind(listen).await?;
+    info!(
+        %listen,
+        version = env!("CARGO_PKG_VERSION"),
+        files = storage.is_some(),
+        github = supply.is_some(),
+        login = door.is_some(),
+        database = false,
+        "Server 启动了"
+    );
+    let tools = Tools { storage, supply, door, people: Some(people), store: None, house: None };
+    let setup = Setup { access, world: World::real(), tools, web };
+    Ok(Box::pin(serve(listener, setup, asked_to_stop())).await?)
+}
+
+async fn rounds(client: &Client, back: Option<u64>) -> Result<(), Failure> {
+    if let Some(round) = back {
+        client.back_to(round).await?;
+        writeln!(stdout(), "回到第 {round} 轮了")?;
+        return Ok(());
+    }
+    for round in client.rounds().await? {
+        let now = if round.active { "  现在这轮" } else { "" };
+        let owner = round.owner.as_deref().unwrap_or("还没有主人");
+        writeln!(
+            stdout(),
+            "第 {} 轮  {owner}  {} 个项目  {} 张订单{now}",
+            round.number,
+            round.projects,
+            round.orders
+        )?;
     }
     Ok(())
 }

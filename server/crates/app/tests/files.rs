@@ -76,7 +76,7 @@ impl Factory {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let access = Access::parse(&"a".repeat(40), &format!("mac={}", "m".repeat(40))).unwrap();
-        let tools = Tools { storage, supply: None, door: None, people: None, store: None };
+        let tools = Tools { storage, supply: None, door: None, people: None, store: None, house: None };
         let setup = Setup { access, world: World::real(), tools, web: Some(SITE.clone()) };
         tokio::spawn(serve(listener, setup, std::future::pending()));
         Self { url, storage: endpoint, shelf }
@@ -220,4 +220,40 @@ async fn work_that_needs_files_is_refused_without_a_storage() {
     let refused = factory.client().say(&Factory::say(vec![FileKind::Image])).await.unwrap_err();
     assert!(refused.to_string().contains("没有配产物存储"), "{refused}");
     assert!(factory.client().say(&Factory::say(vec![])).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_new_storage_is_tried_by_really_writing_to_it() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let taken = async |State(shelf): State<Shelf>, Path(key): Path<String>, body: Bytes| match key.as_str() {
+        "my-factory/a3-118/tried" => {
+            shelf.lock().unwrap().insert(key, body);
+            StatusCode::OK
+        }
+        key if key.starts_with("locked") => StatusCode::FORBIDDEN,
+        _ => StatusCode::NOT_FOUND,
+    };
+    let routes = Router::new().route("/{*key}", put(taken).get(give)).with_state(Shelf::default());
+    tokio::spawn(async { axum::serve(listener, routes).await });
+    for (bucket, wanted) in
+        [("my-factory", Ok(())), ("no-such", Err("回了 404")), ("locked", Err("回了 403"))]
+    {
+        let settings = Settings {
+            kind: "s3".to_owned(),
+            endpoint: endpoint.clone(),
+            region: "auto".to_owned(),
+            bucket: bucket.to_owned(),
+            prefix: "a3-118".to_owned(),
+            key_id: "id".to_owned(),
+            key_secret: "secret".to_owned(),
+            link_minutes: 15,
+        };
+        let storage = Storage::new(Config::parse(settings).unwrap()).unwrap();
+        let tried = storage.try_out(1_700_000_000_000).await.map_err(|problem| problem.to_string());
+        match wanted {
+            Ok(()) => assert_eq!(tried, Ok(())),
+            Err(why) => assert!(tried.unwrap_err().contains(why), "{bucket}"),
+        }
+    }
 }
