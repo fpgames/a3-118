@@ -1213,6 +1213,24 @@ pub struct InstallView {
     pub step: InstallStep,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExistingApp {
+    pub address: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub key: String,
+}
+
+impl fmt::Debug for ExistingApp {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.client_id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1334,6 +1352,7 @@ pub struct Protocol {
     pub install: InstallView,
     pub install_code: InstallCode,
     pub draft_app: DraftApp,
+    pub existing_app: ExistingApp,
     pub app_draft: AppDraft,
     pub files_choice: FilesChoice,
     pub house: HouseView,

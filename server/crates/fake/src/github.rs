@@ -111,6 +111,8 @@ struct App {
     stale: Vec<String>,
     renewals: BTreeMap<String, String>,
     pem: String,
+    lacks: Option<&'static str>,
+    callback: Option<String>,
 }
 
 impl App {
@@ -243,7 +245,7 @@ impl GitHub {
             .route("/login/oauth/access_token", post(pass))
             .route("/graphql", post(ready))
             .route("/app/installations/{id}/access_tokens", post(lend))
-            .route("/app", get(async || Json(json!({ "html_url": "https://github.com/apps/a3-118" }))))
+            .route("/app", get(about_app))
             .route("/user/installations", get(async || Json(json!({ "installations": [{ "id": 5 }] }))))
             .route("/user/installations/{id}/repositories", get(shelf))
             .layer(middleware::from_fn_with_state(shared.clone(), guard))
@@ -268,6 +270,14 @@ impl GitHub {
     pub fn use_app(&self) {
         let mut app = self.shared.app.lock().unwrap();
         (app.on, app.lasts_s) = (true, 8 * 60 * 60);
+    }
+
+    pub fn app_lacks(&self, permission: Option<&'static str>) {
+        self.shared.app.lock().unwrap().lacks = permission;
+    }
+
+    pub fn app_goes_back_to(&self, address: &str) {
+        self.shared.app.lock().unwrap().callback = Some(format!("{address}/login/callback"));
     }
 
     pub fn makes_app(&self, key: &str) {
@@ -789,20 +799,45 @@ async fn hand_over_app(State(shared): State<Shared>, Path(code): Path<String>) -
     Ok(Json(made))
 }
 
-async fn pass(State(shared): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
-    let right = text(&body, "client_id") == "app-id" && text(&body, "client_secret") == "app-secret";
+async fn about_app(State(shared): State<Shared>) -> Json<Value> {
+    let lacks = shared.app.lock().unwrap().lacks;
+    let all = [
+        ("contents", "write"),
+        ("issues", "write"),
+        ("pull_requests", "write"),
+        ("checks", "read"),
+        ("statuses", "read"),
+        ("actions", "read"),
+    ];
+    let given: BTreeMap<_, _> = all.into_iter().filter(|(name, _)| Some(*name) != lacks).collect();
+    Json(json!({ "html_url": "https://github.com/apps/a3-118", "permissions": given }))
+}
+
+async fn pass(State(shared): State<Shared>, Json(body): Json<Value>) -> Response {
+    if text(&body, "client_id") != "app-id" {
+        return refuse(StatusCode::NOT_FOUND, "Not Found");
+    }
+    let back = body.get("redirect_uri").and_then(Value::as_str);
+    let known = shared.app.lock().unwrap().callback.clone();
+    if text(&body, "client_secret") != "app-secret" {
+        return Json(json!({ "error": "incorrect_client_credentials" })).into_response();
+    }
+    if back.zip(known).is_some_and(|(back, known)| back != known) {
+        return Json(json!({ "error": "redirect_uri_mismatch" })).into_response();
+    }
     let mut app = shared.app.lock().unwrap();
     let refused = json!({ "error": "bad_verification_code" });
     if text(&body, "grant_type") == "refresh_token" {
         let person = app.renewals.remove(text(&body, "refresh_token"));
-        return Json(person.filter(|_| right).map_or(refused, |person| app.grant(&person)));
+        return Json(person.map_or(refused, |person| app.grant(&person))).into_response();
     }
-    let person = text(&body, "code").strip_prefix("code-").filter(|_| right).map(ToOwned::to_owned);
+    let person = text(&body, "code").strip_prefix("code-").map(ToOwned::to_owned);
     Json(match person {
         Some(person) if app.on => app.grant(&person),
         Some(person) => json!({ "access_token": format!("pass-{person}") }),
         None => refused,
     })
+    .into_response()
 }
 
 async fn permission(State(shared): State<Shared>, Path(person): Path<String>) -> Json<Value> {

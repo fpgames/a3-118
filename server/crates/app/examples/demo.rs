@@ -368,7 +368,8 @@ async fn keep(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    let kind = headers.get(CONTENT_TYPE).unwrap().to_str().unwrap().to_owned();
+    let kind =
+        headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or("text/plain").to_owned();
     shelf.lock().unwrap().insert(key, (kind, body));
     StatusCode::OK
 }
@@ -402,7 +403,10 @@ async fn shelf() -> FilesSettings {
 }
 
 async fn bare(listener: TcpListener, github: &GitHub, admin: String, web: PathBuf) {
-    github.makes_app(&app_key());
+    let key = app_key();
+    github.makes_app(&key);
+    let pem = env::temp_dir().join("a3-118-demo.pem");
+    fs::write(&pem, BASE64_STANDARD.decode(&key).unwrap()).unwrap();
     let premises = Premises {
         store: Store::open(&Database::new().await.url).await.unwrap(),
         admin: admin.clone(),
@@ -418,6 +422,7 @@ async fn bare(listener: TcpListener, github: &GitHub, admin: String, web: PathBu
     let told = async {
         sleep(MOMENT).await;
         println!("安装码 {}", host.reset().await.unwrap());
+        println!("已经有的 App：Client ID app-id，client secret app-secret，私钥 {}", pem.display());
         println!("存储选 S3：地域 {region}，桶 {bucket}，密钥随便填，地址 {endpoint}");
     };
     let served = tokio::join!(occupy(listener, premises, pending()), told, knock(reqwest::Client::new()));

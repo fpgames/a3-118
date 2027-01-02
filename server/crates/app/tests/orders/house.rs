@@ -1,4 +1,5 @@
 use a3_app::{Book, Premises, Site, digits_at, occupy};
+use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::Method;
 
 use super::*;
@@ -111,6 +112,15 @@ impl Server {
         assert_eq!(self.visit(&back, &remembered).await.0, "/?login=again", "没输过安装码的不算");
         let (place, pass) = self.visit(&back, &format!("{entered}; {remembered}")).await;
         assert_eq!(place, "/");
+        let cookie = format!("{entered}; {pass}");
+        let seen = self.as_someone(&cookie, Method::GET, "/v1/install", Value::Null).await;
+        assert_eq!((text(&seen, "step"), text(&seen, "person")), ("login".to_owned(), person.to_owned()));
+        for (stranger, why) in [(entered, "没登录"), (pass.as_str(), "没输过安装码")] {
+            let seen = self.as_someone(stranger, Method::GET, "/v1/install", Value::Null).await;
+            assert_eq!(seen.get("person"), None, "{why}的不显示");
+            self.says_no(stranger, "/v1/install/owner", json!({})).await;
+        }
+        self.as_someone(&cookie, Method::POST, "/v1/install/owner", json!({})).await;
         self.at_step(&pass, "digits").await;
         pass
     }
@@ -308,4 +318,63 @@ async fn what_was_written_on_the_host_moves_in_once_and_digits_cannot_be_guessed
     server.client().unbind().await.unwrap();
     let seen = server.as_someone(&boss, Method::GET, "/v1/house", Value::Null).await;
     assert_eq!(seen.get("bound"), Some(&json!(false)), "手机丢了在主机上解开");
+}
+
+#[tokio::test]
+async fn an_app_one_already_has_is_checked_before_it_is_used_and_can_be_changed() {
+    let (github, database) = (workshop().await, Database::new().await);
+    for person in ["boss", "guest"] {
+        github.allow(person, "admin");
+    }
+    let home = Home::new(&github, &database);
+    let server = home.open().await;
+    let entered = server.enter_code(&server.client().reset().await.unwrap()).await;
+    let pem = String::from_utf8(BASE64_STANDARD.decode(&*app::KEY).unwrap()).unwrap();
+    let app = |id: &str, secret: &str, key: &str| json!({ "address": server.url, "client_id": id, "client_secret": secret, "key": key });
+    let right = || app(" app-id ", "app-secret\n", &format!("\n{pem}"));
+    let refused = async |body: Value, why: &str| {
+        let (status, said) = server.says_no(&entered, "/v1/install/existing", body).await;
+        assert_eq!((status, said.contains(why)), (StatusCode::BAD_REQUEST, true), "{said}");
+        assert!(!said.contains("app-secret"), "{said}");
+        assert_eq!(server.step(&entered).await, "app", "没通过的不存");
+    };
+    refused(app("app-id", "app-secret", "乱写的"), "私钥看不懂").await;
+    refused(app("123456", "app-secret", &pem), "没有这个 Client ID").await;
+    refused(app("app-id", "old", &pem), "client secret 不对").await;
+    refused(right(), "私钥不是这个 App 的").await;
+    github.use_app();
+    github.app_goes_back_to("https://elsewhere.example.com");
+    refused(right(), &format!("{}/login/callback", server.url)).await;
+    github.app_goes_back_to(&server.url);
+    for (permission, shown) in [("issues", "Issues 读写"), ("actions", "Actions 只读")] {
+        github.app_lacks(Some(permission));
+        refused(right(), shown).await;
+    }
+    github.app_lacks(None);
+    assert_eq!(server.says_no("", "/v1/install/existing", right()).await.0, StatusCode::CONFLICT);
+    for _ in 0..2 {
+        server.as_someone(&entered, Method::POST, "/v1/install/existing", right()).await;
+        let seen = server.as_someone(&entered, Method::GET, "/v1/install", Value::Null).await;
+        assert_eq!((text(&seen, "step"), text(&seen, "app")), ("login".to_owned(), "a3-118".to_owned()));
+    }
+
+    let (way, _) = server.visit("/login?pick=1", &entered).await;
+    assert!(way.ends_with("&prompt=select_account"), "换账号时让 GitHub 问一句：{way}");
+    let (way, remembered) = server.visit("/login", &entered).await;
+    let state = way.rsplit_once("state=").unwrap().1;
+    let back = format!("/login/callback?code=code-guest&state={state}");
+    let (_, guest) = server.visit(&back, &format!("{entered}; {remembered}")).await;
+    server.as_someone(&entered, Method::POST, "/v1/install/existing", right()).await;
+    let guest = format!("{entered}; {guest}");
+    let late = server.says_no(&guest, "/v1/install/owner", json!({})).await;
+    assert!(late.1.contains("再登录一次"), "换过 App 就要重新登录：{late:?}");
+    let boss = server.become_owner(&entered, "boss").await;
+    server.bind(&home, &boss).await;
+    server.furnish(&boss, &format!("a3k_{}", "a".repeat(64))).await;
+    drop(server);
+    sleep(Duration::from_millis(200)).await;
+    let mut store = Store::open(&database.url).await.unwrap();
+    let kept: Vec<_> =
+        store.people().await.unwrap().into_iter().map(|(person, _)| person.to_string()).collect();
+    assert_eq!(kept, ["boss"], "没当主人的不留登录凭据");
 }

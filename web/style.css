@@ -1622,7 +1622,7 @@ textarea:disabled {
   color: var(--soft);
   white-space: nowrap;
 }
-.segments button:hover:not(:disabled) {
+.segments button:hover:not(:disabled, [aria-checked="true"]) {
   color: var(--white);
 }
 .segments button[aria-checked="true"] {
@@ -2739,7 +2739,8 @@ dialog.wide {
   background: var(--primary);
   color: var(--ink);
 }
-.install .panel {
+.install .panel,
+.begin {
   display: grid;
   justify-items: center;
   gap: 16px;
@@ -2752,6 +2753,22 @@ dialog.wide {
 }
 .install .panel h1 + .hint {
   margin-top: -10px;
+}
+.install .segments {
+  width: 100%;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 24px/34px var(--text);
+  overflow-wrap: anywhere;
+}
+.account .mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
 }
 .install .field {
   width: 100%;
@@ -2782,9 +2799,6 @@ dialog.wide {
 }
 .bind .copy {
   text-align: left;
-}
-.touch {
-  display: none;
 }
 .qr {
   width: 216px;
@@ -2840,15 +2854,56 @@ input.six {
   text-decoration-thickness: 1px;
   text-underline-offset: 4px;
 }
-.empty.first {
-  display: grid;
-  justify-items: center;
-  gap: 18px;
+.begin {
+  width: 100%;
+  margin-bottom: 18px;
 }
-@media (pointer: coarse) {
-  .small.touch {
-    display: block;
-  }
+.begin h2 {
+  font: 27px/38px var(--title);
+}
+.begin h2 + .hint {
+  margin-top: -10px;
+}
+.begin .rail {
+  width: min(380px, 100%);
+}
+.begin .guide,
+.begin .copy {
+  width: min(620px, 100%);
+  margin: 0;
+  text-align: left;
+}
+.expecting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--primary);
+}
+.expecting .lamp {
+  flex: none;
+}
+.tip {
+  margin-bottom: 14px;
+}
+.bind details .qr {
+  margin-top: 12px;
+}
+.install details {
+  width: 100%;
+}
+.install details > * + * {
+  margin-top: 12px;
+}
+.install summary {
+  color: var(--spark);
+  font-size: 14px;
+  cursor: pointer;
+}
+.install .copy {
+  text-align: left;
+}
+.install output {
+  display: block;
 }
 @media (max-width: 760px) {
   .install {

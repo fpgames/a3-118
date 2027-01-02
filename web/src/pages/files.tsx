@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { FilesChoice, FilesForm, FilesView } from "../generated/protocol.ts";
-import { Big, Small } from "../parts/button.tsx";
+import { Big } from "../parts/button.tsx";
 import { Field, Segments } from "../parts/field.tsx";
 
 const KINDS = [
@@ -60,16 +60,9 @@ export function Files({ api, earlier, later, done, skip }: FilesProps) {
       {earlier && !form && (
         <>
           <Big disabled={busy} onClick={() => void send({ kind: "earlier" })}>
-            {busy ? "正在连…" : "用上次的"}
+            {busy ? "正在连…" : `用 ${earlier.bucket}`}
           </Big>
-          <p class="hint">{place(earlier)}</p>
-          <Small
-            onClick={() => {
-              setForm(EMPTY);
-            }}
-          >
-            填一个新的
-          </Small>
+          <p class="hint">{place(earlier)}，这个工厂以前用过它。</p>
         </>
       )}
       {form && (
@@ -100,6 +93,18 @@ export function Files({ api, earlier, later, done, skip }: FilesProps) {
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="quiet">
+        {earlier && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setProblem("");
+              setForm(form ? undefined : EMPTY);
+            }}
+          >
+            {form ? `还是用 ${earlier.bucket}` : "填另一个"}
+          </button>
+        )}
         <button type="button" disabled={busy} onClick={skip}>
           {later}
         </button>

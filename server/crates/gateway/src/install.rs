@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get, post, put},
 };
+use serde::Deserialize;
 use tokio::sync::oneshot;
 
 use crate::{
@@ -54,7 +55,9 @@ pub fn install_router(foyer: Foyer, fittings: Fittings) -> Router {
         .route("/v1/install", get(look))
         .route("/v1/install/code", post(enter))
         .route("/v1/install/reuse", post(reuse))
+        .route("/v1/install/existing", post(adopt))
         .route("/v1/install/app", post(draft))
+        .route("/v1/install/owner", post(crown))
         .route("/v1/admin/reset", post(reset))
         .route("/v1/admin/rounds", get(rounds))
         .route("/v1/admin/rounds/{round}", post(back))
@@ -99,8 +102,10 @@ impl Porch {
 }
 
 async fn look(State(porch): State<Porch>, headers: HeaderMap) -> Result<Json<wire::InstallView>, Problem> {
-    let entered = porch.passes.may_install(&headers, (porch.now_ms)());
-    Ok(Json(porch.ask(|reply| Fitting::Look { entered, reply }).await?))
+    let now_ms = (porch.now_ms)();
+    let entered = porch.passes.may_install(&headers, now_ms);
+    let person = porch.passes.person(&headers, now_ms);
+    Ok(Json(porch.ask(|reply| Fitting::Look { entered, person, reply }).await?))
 }
 
 async fn enter(State(porch): State<Porch>, body: Body<wire::InstallCode>) -> Result<Response, Problem> {
@@ -112,6 +117,23 @@ async fn enter(State(porch): State<Porch>, body: Body<wire::InstallCode>) -> Res
 async fn reuse(_: Installer, State(porch): State<Porch>) -> Done {
     porch.ask(|reply| Fitting::Reuse { reply }).await??;
     Ok(done())
+}
+
+async fn adopt(_: Installer, State(porch): State<Porch>, body: Body<wire::ExistingApp>) -> Done {
+    let Json(app) = body?;
+    porch.ask(|reply| Fitting::Adopt { app, reply }).await??;
+    Ok(done())
+}
+
+async fn crown(_: Installer, State(porch): State<Porch>, headers: HeaderMap) -> Done {
+    let person = porch.passes.person(&headers, (porch.now_ms)()).ok_or(Problem::Unauthorized)?;
+    porch.ask(|reply| Fitting::Crown { person, reply }).await??;
+    Ok(done())
+}
+
+#[derive(Deserialize)]
+struct Way {
+    pick: Option<String>,
 }
 
 async fn draft(
@@ -136,10 +158,14 @@ async fn made(
     Ok(send_to(if made.is_ok() { "/" } else { "/?install=again" }, None))
 }
 
-async fn way_in(_: Installer, State(porch): State<Porch>) -> Result<Response, Problem> {
+async fn way_in(
+    _: Installer,
+    State(porch): State<Porch>,
+    Query(Way { pick }): Query<Way>,
+) -> Result<Response, Problem> {
     let state = (porch.random)();
     let remembered = porch.passes.remember(&state, (porch.now_ms)());
-    let way = porch.ask(|reply| Fitting::WayIn { state, reply }).await??;
+    let way = porch.ask(|reply| Fitting::WayIn { state, pick: pick.is_some(), reply }).await??;
     Ok(send_to(&way, Some(remembered)))
 }
 
