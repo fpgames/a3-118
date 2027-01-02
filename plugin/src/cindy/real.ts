@@ -38,7 +38,10 @@ export interface RawCindy {
     readonly getTeam: Call;
   };
   readonly targets: { readonly send: Call; readonly resolve: Call; readonly cancel?: Call };
-  readonly host: { readonly call: (server: string, tool: string, args: Request) => Promise<unknown> };
+  readonly host: {
+    readonly capabilities?: () => unknown;
+    readonly call: (server: string, tool: string, args: Request) => Promise<unknown>;
+  };
 }
 
 export interface RawHost extends RawCindy {
@@ -196,7 +199,9 @@ const Thrown = z.object({ code: z.string(), message: z.string(), retryable: z.bo
 const Block = z.object({ type: z.literal("text"), text: z.string() });
 
 const WORTH_ANOTHER_TRY = new Set(["TASK_BUSY", "HOST_NOT_READY"]);
-const MARKET_MARK = "/market.json";
+const Renewable = z.object({ features: z.object({ "plugin.selfUpdate": z.literal(true) }) });
+const Leaving = z.object({ ok: z.literal(true), status: z.literal("updating") });
+const Asking = z.object({ ok: z.literal(false), errorCode: z.literal("CONSENT_REQUIRED") });
 const LOOK_LIMIT_MS = 10_000;
 const GREETING = "这是工厂开的会话，活马上发过来。先什么都不用做，只回一个字：好";
 const REASON_LIMIT = 600;
@@ -236,9 +241,18 @@ export function realCindy(raw: RawCindy, sameOrigin: SameOrigin): Cindy {
     },
     renews: async () => {
       try {
-        return (await sameOrigin(MARKET_MARK)).ok;
+        return Renewable.safeParse(await raw.host.capabilities?.()).success;
       } catch {
         return false;
+      }
+    },
+    renew: async () => {
+      try {
+        const answer = await raw.request({ kind: "self-update" });
+        if (Leaving.safeParse(answer).success) return "leaving";
+        return Asking.safeParse(answer).success ? "asks" : "stays";
+      } catch {
+        return "stays";
       }
     },
     open: async (url) => {

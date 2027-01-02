@@ -36,7 +36,7 @@
 
 从 0.15.0 起，`src/cindy/upgrade.ts` 接收工厂的[升级预告](../docs/factory/api.md#提前提醒插件升级)，在 Cindy 提醒一次，设置页保留操作说明。相同工厂、相同最低版本和相同阶段的提示重连后不重复弹出。
 
-改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后，一台常开的电脑定时运行 `node tools/release/publish.ts`，把主线检查里打好的插件发到 GitHub Release，再把同一个包放进 `plugin` 分支，那里是 Cindy 的插件市场。版本号没变就不发。市场里的包多一个 `market.json`，插件读得到它，就知道自己会[自动更新](../docs/factory/machines.md#插件自己更新)。
+改了插件就改 `ghost.json` 里的版本号，不改 PR 过不了。合并以后，一台常开的电脑定时运行 `node tools/release/publish.ts`，把主线检查里打好的插件发到 GitHub Release，版本号没变就不发。装着的插件会从那里[自己更新](../docs/factory/machines.md#插件自己更新)。新版多要权限的话，每台都要人去确认，能不加就不加。
 
 试还没合并的改动：`npm ci && npm run build`，让 Cindy 安装 `plugin/dist` 这个目录。
 

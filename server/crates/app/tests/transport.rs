@@ -21,7 +21,7 @@ impl Transport for Memory {
         let machine = MachineId::parse("worker").unwrap();
         let (reply, listening) = oneshot::channel();
         requests
-            .send(Request::Listen { machine: machine.clone(), version: None, can_renew: false, reply })
+            .send(Request::Listen { machine: machine.clone(), version: None, renews: None, reply })
             .await
             .unwrap();
         let line = listening.await.unwrap().unwrap();
@@ -38,7 +38,7 @@ impl Transport for Memory {
         let run = asked.await.unwrap().unwrap();
         let (reply, connected) = oneshot::channel();
         requests
-            .send(Request::Listen { machine: machine.clone(), version: None, can_renew: false, reply })
+            .send(Request::Listen { machine: machine.clone(), version: None, renews: None, reply })
             .await
             .unwrap();
         let fresh = connected.await.unwrap().unwrap();

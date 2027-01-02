@@ -32,7 +32,7 @@ export function Copy({ label, text }: CopyProps) {
   );
 }
 
-export function CopyChip({ label, text, named = false }: CopyProps & { readonly named?: boolean }) {
+export function CopyChip({ label, text }: CopyProps) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -46,7 +46,6 @@ export function CopyChip({ label, text, named = false }: CopyProps & { readonly 
         })
       }
     >
-      {named && <small>{label}</small>}
       <code>{text.replace("https://", "")}</code>
       <Icon kind={copied ? "check" : "copy"} />
     </button>

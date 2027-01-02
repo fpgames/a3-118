@@ -12,6 +12,7 @@
   "launch": "resident",
   "settingsHtml": "settings.html",
   "githubRelease": "fpgames/a3-118",
+  "selfUpdate": true,
   "showTaskPreferences": false,
   "agent": {
     "tasks": true,

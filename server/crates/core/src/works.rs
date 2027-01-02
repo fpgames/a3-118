@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Action, Changes, Event, Factory, Fit, Kept, Machine, MachineId, OrderId, PipelineId, Receipt, Refusal,
-    Renewal, RepoId, Run, RunId, Tuning,
+    Renewal, Renews, RepoId, Run, RunId, Tuning,
     renew::{Load, Renewals},
 };
 
@@ -58,8 +58,8 @@ impl Works {
         self.renewals.aim(version, now_ms);
     }
 
-    pub fn can_renew(&mut self, machine: &MachineId, able: bool) {
-        self.renewals.allow(machine, able);
+    pub fn renews(&mut self, machine: &MachineId, way: Option<Renews>) {
+        self.renewals.learn(machine, way);
     }
 
     pub fn renewal(&self, machine: &MachineId, now_ms: u64) -> Option<Renewal> {

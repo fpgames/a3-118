@@ -344,8 +344,8 @@ impl Engine {
                 info!(%run, accepted = result.is_ok(), "收到结果");
                 answer(reply, result);
             }
-            Request::Listen { machine, version, can_renew, reply } => {
-                self.works.can_renew(&machine, can_renew);
+            Request::Listen { machine, version, renews, reply } => {
+                self.works.renews(&machine, renews);
                 answer(reply, self.listen(machine, version).await);
             }
             Request::Show { run, reply } => answer(reply, self.works.run(&run).cloned()),

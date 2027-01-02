@@ -769,6 +769,7 @@ fn renewing(renewal: Renewal) -> wire::Renewal {
         Renewal::Next => wire::Renewal::Next,
         Renewal::Going => wire::Renewal::Going,
         Renewal::Stuck => wire::Renewal::Stuck,
+        Renewal::Asks => wire::Renewal::Asks,
         Renewal::Failing => wire::Renewal::Failing,
     }
 }

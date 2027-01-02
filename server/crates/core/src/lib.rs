@@ -34,7 +34,7 @@ pub use order::{
     Remark, Spec, SpecError, Stage, Verdict, Write, closes, remarks,
 };
 pub use pipeline::{Config, ConfigError, Edit, Pipeline, Proposal, Skill, Step, StepKind};
-pub use renew::Renewal;
+pub use renew::{Renewal, Renews};
 pub use works::{Given, Move, Site, Works};
 
 pub const TEXT_LIMIT: usize = 30_000;

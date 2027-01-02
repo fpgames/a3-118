@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::{Machine, MachineId, plugin_version};
 
 const MINUTE_MS: u64 = 60_000;
-const FIRST_WAIT_MS: u64 = 40 * MINUTE_MS;
+const FIRST_WAIT_MS: u64 = 20 * MINUTE_MS;
 const LONGEST_WAIT_MS: u64 = 24 * 60 * MINUTE_MS;
 const BACK_WITHIN_MS: u64 = 10 * MINUTE_MS;
 const NEEDS_A_HAND: u32 = 3;
@@ -15,7 +15,14 @@ pub enum Renewal {
     Next,
     Going,
     Stuck,
+    Asks,
     Failing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renews {
+    Itself,
+    Asks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +59,7 @@ impl Tries {
 #[derive(Debug, Default)]
 pub(crate) struct Renewals {
     target: Option<Target>,
-    able: BTreeSet<MachineId>,
+    ways: BTreeMap<MachineId, Renews>,
     away: Option<Away>,
     next: Option<MachineId>,
     tries: BTreeMap<MachineId, Tries>,
@@ -63,12 +70,11 @@ impl Renewals {
         self.target = Some(Target { version, known_at_ms: now_ms });
     }
 
-    pub(crate) fn allow(&mut self, machine: &MachineId, able: bool) {
-        if able {
-            self.able.insert(machine.clone());
-        } else {
-            self.able.remove(machine);
-        }
+    pub(crate) fn learn(&mut self, machine: &MachineId, way: Option<Renews>) {
+        match way {
+            Some(way) => self.ways.insert(machine.clone(), way),
+            None => self.ways.remove(machine),
+        };
     }
 
     pub(crate) fn back(&mut self, machine: &MachineId, version: Option<&str>, now_ms: u64) {
@@ -81,7 +87,7 @@ impl Renewals {
     }
 
     pub(crate) fn forget(&mut self, machine: &MachineId) {
-        self.able.remove(machine);
+        self.ways.remove(machine);
         self.tries.remove(machine);
         self.away.take_if(|away| away.machine == *machine);
     }
@@ -130,6 +136,9 @@ impl Renewals {
         if self.next.as_ref() == Some(machine) {
             return Some(Renewal::Next);
         }
+        if self.ways.get(machine) == Some(&Renews::Asks) {
+            return Some(Renewal::Asks);
+        }
         self.tries.get(machine).filter(|tries| tries.times >= NEEDS_A_HAND).map(|_| Renewal::Failing)
     }
 
@@ -145,7 +154,7 @@ impl Renewals {
     fn is_due(&self, machine: &Machine, now_ms: u64) -> bool {
         let ripe = self.target.is_some_and(|target| now_ms >= target.known_at_ms + FIRST_WAIT_MS);
         let tries = self.tries.get(&machine.id).copied().unwrap_or_default();
-        ripe && self.able.contains(&machine.id)
+        ripe && self.ways.get(&machine.id) == Some(&Renews::Itself)
             && !self.is_current(machine.version.as_deref())
             && tries.is_over(now_ms)
     }

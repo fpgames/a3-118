@@ -3108,7 +3108,7 @@ input.six {
 .ways li {
   position: relative;
   display: grid;
-  align-content: start;
+  grid-template-rows: auto auto 44px;
   justify-items: center;
   gap: 12px;
   text-align: center;
@@ -3145,10 +3145,6 @@ input.six {
   padding: 0 14px;
   border: 1px solid var(--glass-shine);
   background: var(--glass-inset);
-}
-.chip small {
-  color: var(--spark);
-  white-space: nowrap;
 }
 .chip code {
   min-width: 0;

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use a3_core::{
     Action, App, Ask, Config, Delivery, Draft, Event, Kept, MachineId, Move, OrderId, OrderKey, Outcome,
-    Person, PipelineId, Project, Prompt, PromptKind, Renewal, RepoId, RunId, SessionId, Site, Spec, Stage,
-    Verdict, Wait, Works, Write,
+    Person, PipelineId, Project, Prompt, PromptKind, Renewal, Renews, RepoId, RunId, SessionId, Site, Spec,
+    Stage, Verdict, Wait, Works, Write,
 };
 use proptest::prelude::*;
 
@@ -98,8 +98,12 @@ impl Yard {
     }
 
     fn arrives(&mut self, machine: &MachineId, version: &str) {
+        self.arrives_as(machine, version, Renews::Itself);
+    }
+
+    fn arrives_as(&mut self, machine: &MachineId, version: &str, way: Renews) {
         self.renewing.remove(machine);
-        self.works.can_renew(machine, true);
+        self.works.renews(machine, Some(way));
         self.does(Event::Connected { machine: machine.clone(), version: Some(version.to_owned()) });
         self.does(Event::Prepared { machine: machine.clone(), project: Project::Ready });
     }
@@ -173,8 +177,8 @@ impl Yard {
 fn an_idle_machine_steps_aside_and_gets_no_work_until_it_is_back() {
     let mac = machine("mac-7");
     let mut yard = Yard::new(&["mac-7"]);
-    yard.passes(39);
-    assert!(yard.renewed.is_empty(), "Cindy 还来不及看到新版");
+    yard.passes(19);
+    assert!(yard.renewed.is_empty(), "新版多半还没发布");
     yard.passes(1);
     assert_eq!((yard.renewed.len(), yard.renewal(&mac)), (1, Some(Renewal::Going)));
     let order = yard.orders();
@@ -194,7 +198,7 @@ fn a_busy_machine_finishes_then_renews_then_takes_the_next_order() {
     let mac = machine("mac-7");
     let mut yard = Yard::new(&["mac-7"]);
     let first = yard.orders();
-    yard.passes(40);
+    yard.passes(20);
     assert_eq!((yard.renewed.len(), yard.renewal(&mac)), (0, Some(Renewal::Next)), "手上的先做完");
     let second = yard.orders();
     assert_eq!((yard.run_of(second), yard.wait(second)), (None, Some(Wait::Renewing)), "不再接新的");
@@ -209,7 +213,7 @@ fn a_busy_machine_finishes_then_renews_then_takes_the_next_order() {
 fn machines_take_turns_and_the_rest_keep_working() {
     let (mac, win) = (machine("mac-7"), machine("win-1"));
     let mut yard = Yard::new(&["mac-7", "win-1"]);
-    yard.passes(40);
+    yard.passes(20);
     assert_eq!(yard.renewed, std::slice::from_ref(&mac));
     yard.leaves(&mac);
     let order = yard.orders();
@@ -225,7 +229,7 @@ fn machines_take_turns_and_the_rest_keep_working() {
 fn a_machine_that_never_comes_back_stops_the_rest_from_renewing() {
     let (mac, win) = (machine("mac-7"), machine("win-1"));
     let mut yard = Yard::new(&["mac-7", "win-1"]);
-    yard.passes(40);
+    yard.passes(20);
     yard.leaves(&mac);
     yard.passes(24 * 60);
     assert_eq!((yard.renewed.len(), yard.renewal(&mac)), (1, Some(Renewal::Stuck)));
@@ -242,7 +246,7 @@ fn a_machine_that_never_comes_back_stops_the_rest_from_renewing() {
 fn coming_back_with_the_old_version_works_on_and_tries_again_later() {
     let (mac, win) = (machine("mac-7"), machine("win-1"));
     let mut yard = Yard::new(&["mac-7", "win-1"]);
-    yard.passes(40);
+    yard.passes(20);
     yard.leaves(&mac);
     yard.arrives(&mac, OLD);
     assert_eq!(yard.renewed.last(), Some(&win), "没更新成不挡别人");
@@ -251,7 +255,7 @@ fn coming_back_with_the_old_version_works_on_and_tries_again_later() {
     let order = yard.orders();
     assert_eq!(yard.run_of(order).unwrap().1, mac, "没更新成，照常派活");
     yard.finishes(order);
-    for wait in [40, 80] {
+    for wait in [20, 40] {
         yard.passes(wait - 1);
         let before = yard.renewed.len();
         yard.passes(1);
@@ -283,7 +287,7 @@ fn a_machine_waiting_for_a_person_is_left_alone() {
 fn a_machine_that_ignores_the_call_goes_back_to_work() {
     let mac = machine("mac-7");
     let mut yard = Yard::new(&["mac-7"]);
-    yard.passes(40);
+    yard.passes(20);
     let order = yard.orders();
     yard.passes(9);
     assert_eq!(yard.run_of(order), None);
@@ -296,7 +300,7 @@ fn a_machine_that_ignores_the_call_goes_back_to_work() {
 fn a_plain_question_waits_for_the_machine_to_come_back() {
     let mac = machine("mac-7");
     let mut yard = Yard::new(&["mac-7"]);
-    yard.passes(40);
+    yard.passes(20);
     let run = RunId::parse("run-000000000900").unwrap();
     let ask = Ask { machine: mac.clone(), text: "在吗".to_owned(), continues: None, expects: [].into() };
     yard.does(Event::Asked { run, ask });
@@ -307,12 +311,32 @@ fn a_plain_question_waits_for_the_machine_to_come_back() {
 }
 
 #[test]
-fn machines_that_cannot_step_aside_are_never_called() {
+fn machines_that_cannot_renew_themselves_are_never_called() {
     let mac = machine("mac-7");
     let mut yard = Yard::new(&["mac-7"]);
-    yard.works.can_renew(&mac, false);
+    yard.works.renews(&mac, None);
     yard.passes(24 * 60);
     assert!(yard.renewed.is_empty() && yard.renewal(&mac).is_none());
+}
+
+#[test]
+fn a_machine_whose_new_version_needs_a_person_says_so_and_keeps_working() {
+    let (mac, win) = (machine("mac-7"), machine("win-1"));
+    let mut yard = Yard::new(&["mac-7", "win-1"]);
+    yard.passes(20);
+    yard.leaves(&mac);
+    yard.arrives_as(&mac, OLD, Renews::Asks);
+    assert_eq!((yard.renewal(&mac), yard.renewed.last()), (Some(Renewal::Asks), Some(&win)));
+    yard.leaves(&win);
+    let order = yard.orders();
+    assert_eq!(yard.run_of(order).unwrap().1, mac, "等人确认的时候照常接活");
+    yard.finishes(order);
+    yard.arrives(&win, NEW);
+    yard.passes(24 * 60);
+    assert_eq!(yard.renewed.len(), 2, "人没确认，再叫也没用");
+    yard.leaves(&mac);
+    yard.arrives(&mac, NEW);
+    assert_eq!(yard.renewal(&mac), None);
 }
 
 #[derive(Debug, Clone)]

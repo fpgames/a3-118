@@ -27,11 +27,6 @@ pub struct PluginUpdate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Renew {
-    pub quiet_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Hello {
     pub protocol: u32,
     pub machine: String,
@@ -965,6 +960,7 @@ pub enum Renewal {
     Next,
     Going,
     Stuck,
+    Asks,
     Failing,
 }
 
@@ -1390,7 +1386,6 @@ pub struct Protocol {
     pub digits: Digits,
     pub reset: Reset,
     pub plugin_update: PluginUpdate,
-    pub renew: Renew,
     pub hello: Hello,
     pub dropped: Dropped,
     pub work: Work,

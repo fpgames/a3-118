@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use a3_core::{
     Ask, Code, Command, CommandKey, Config, Edit, Entry, FileKind, FileName, Fit, Given, Machine, MachineId,
     Model, Offer, Order, OrderId, OrderKey, Outcome, Person, PipelineId, Project, Prompt, Proposal, Question,
-    Receipt, Refusal, Renewal, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning, Wait,
-    Work,
+    Receipt, Refusal, Renewal, Renews, Reply, RepoId, Run, RunId, SessionId, Spec, StepId, StepKey, Tuning,
+    Wait, Work,
 };
 use a3_protocol::{self as wire, Catalog};
 use futures_util::{Stream, StreamExt, stream};
@@ -600,7 +600,7 @@ pub enum Request {
     Listen {
         machine: MachineId,
         version: Option<String>,
-        can_renew: bool,
+        renews: Option<Renews>,
         reply: oneshot::Sender<Result<Listening, Refusal>>,
     },
     Show {

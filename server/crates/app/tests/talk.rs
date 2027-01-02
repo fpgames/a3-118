@@ -327,9 +327,9 @@ async fn a_machine_steps_aside_to_renew_and_gets_its_work_once_it_is_back() {
     })
     .await;
     let mut stuck = Line::open_as(&server, &win(), "?version=8.0.0").await;
-    let mut line = Line::open_as(&server, &mac(), "?version=8.0.0&renews=1").await;
-    clock.fetch_add(40 * 60_000, Ordering::Relaxed);
-    assert_eq!(line.next().await.unwrap(), ("renew".to_owned(), json!({ "quiet_ms": 120_000 })));
+    let mut line = Line::open_as(&server, &mac(), "?version=8.0.0&renews=itself").await;
+    clock.fetch_add(20 * 60_000, Ordering::Relaxed);
+    assert_eq!(line.next().await.unwrap(), ("renew".to_owned(), json!({})));
     let renewal = async |name: &str| {
         let machines = server.client().machines().await.unwrap();
         machines.into_iter().find(|view| view.machine == name).unwrap().renewal
@@ -347,7 +347,7 @@ async fn a_machine_steps_aside_to_renew_and_gets_its_work_once_it_is_back() {
     })
     .await
     .unwrap();
-    let mut back = Line::open_as(&server, &mac(), "?version=9.0.0&renews=1").await;
+    let mut back = Line::open_as(&server, &mac(), "?version=9.0.0&renews=itself").await;
     assert_eq!(back.work().await.run, asked);
     assert_eq!(renewal("mac").await, None);
 }

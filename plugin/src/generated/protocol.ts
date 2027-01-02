@@ -91,9 +91,6 @@ export type Reset = z.infer<typeof Reset>;
 export const PluginUpdate = z.object({ minimum: z.string(), required: z.boolean() });
 export type PluginUpdate = z.infer<typeof PluginUpdate>;
 
-export const Renew = z.object({ quiet_ms: z.int().nonnegative() });
-export type Renew = z.infer<typeof Renew>;
-
 export const RepoLink = z.object({
   name: z.string(),
   path: z.string(),
@@ -239,7 +236,7 @@ export const RunView = z.object({
 });
 export type RunView = z.infer<typeof RunView>;
 
-export const Renewal = z.enum(["next", "going", "stuck", "failing"]);
+export const Renewal = z.enum(["next", "going", "stuck", "asks", "failing"]);
 export type Renewal = z.infer<typeof Renewal>;
 
 export const NetworkView = z.object({

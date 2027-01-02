@@ -25,7 +25,7 @@ interface MachinesProps {
   readonly refresh: () => void;
 }
 
-const MARKET = { source: "fpgames/a3-118", ref: "plugin" } as const;
+const PLUGIN = "https://github.com/fpgames/a3-118";
 
 function lamp({ online, tuning, projects }: MachineView): string {
   if (!online) return "off";
@@ -213,7 +213,8 @@ const RENEWALS: Readonly<Record<Renewal, { readonly says: string; readonly look:
   next: { says: "做完手上的就更新插件", look: "" },
   going: { says: "正在更新插件，更新完才接活", look: "going" },
   stuck: { says: "更新插件以后没连回来，先不更新别的机器", look: "shaky" },
-  failing: { says: "插件自动更新没成，去这台电脑的 Cindy 插件页看看", look: "shaky" },
+  asks: { says: "新版插件要更多权限，去这台电脑的 Cindy 插件设置里点更新", look: "shaky" },
+  failing: { says: "插件自动更新没成，去这台电脑的 Cindy 插件设置里看看", look: "shaky" },
 };
 
 const date = new Intl.DateTimeFormat("zh-CN", {
@@ -359,9 +360,8 @@ function HowTo() {
       </li>
       <li>
         <Icon kind="plug" />
-        <b>添加插件市场，装 A3-118</b>
-        <CopyChip named label="来源" text={MARKET.source} />
-        <CopyChip named label="Git 引用" text={MARKET.ref} />
+        <b>从 GitHub Release 装插件</b>
+        <CopyChip label="插件的地址" text={PLUGIN} />
       </li>
       <li>
         <Icon kind="link" />
