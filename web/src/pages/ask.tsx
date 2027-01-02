@@ -112,8 +112,25 @@ export function Ask({ api, order, question: asked, pipelines = [], target, put, 
   return (
     <Dialog
       title={question === "merge" ? `合并 #${order.number}` : words.title}
+      size={words.note === undefined && question !== "start" ? "narrow" : undefined}
       danger={danger}
       onClose={close}
+      act={
+        <>
+          {hearing && (
+            <Big tone="secondary" disabled={busy || empty} onClick={() => void send(false)}>
+              排队
+            </Big>
+          )}
+          <Big
+            tone={danger ? "danger" : "primary"}
+            disabled={busy || empty}
+            onClick={() => void send(hearing)}
+          >
+            {words.yes}
+          </Big>
+        </>
+      }
     >
       {question === "merge" && <b>{order.title}</b>}
       {question === "hand" && <b>{target?.title}</b>}
@@ -153,19 +170,6 @@ export function Ask({ api, order, question: asked, pipelines = [], target, put, 
         />
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        {hearing && (
-          <Big tone="secondary" disabled={busy || empty} onClick={() => void send(false)}>
-            排队
-          </Big>
-        )}
-        <Big tone={danger ? "danger" : "primary"} disabled={busy || empty} onClick={() => void send(hearing)}>
-          {words.yes}
-        </Big>
-      </div>
     </Dialog>
   );
 }

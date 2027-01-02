@@ -10,6 +10,7 @@ import { Bind, Six, isSix } from "./digits.tsx";
 import { Files, place } from "./files.tsx";
 
 const WORD = "重置";
+const KEEP = "不改了";
 
 interface SettingsProps {
   readonly api: Api;
@@ -83,16 +84,35 @@ export function Settings({ api, started }: SettingsProps) {
         </>
       )}
       {asked === "files" && house && (
-        <Dialog title="图片和视频存哪" onClose={close}>
-          <Files api={api} earlier={undefined} later="不改了" done={done} skip={close} />
-        </Dialog>
+        <Files
+          api={api}
+          earlier={undefined}
+          done={done}
+          frame={({ body, act, busy }) => (
+            <Dialog title="图片和视频存哪" no={KEEP} busy={busy} act={act} onClose={close}>
+              {body}
+            </Dialog>
+          )}
+        />
       )}
       {asked === "hosts" && house && <Hosts api={api} hosts={house.lfs_hosts} done={done} close={close} />}
       {asked === "digits" && house && (
-        <Dialog title={house.bound ? "换一个验证码" : "绑定验证码"} onClose={close}>
-          <Bind api={api} bound={house.bound} done={done} />
-          <Foot close={close} />
-        </Dialog>
+        <Bind
+          api={api}
+          bound={house.bound}
+          done={done}
+          frame={({ body, act }) => (
+            <Dialog
+              title={house.bound ? "换一个验证码" : "绑定验证码"}
+              size="narrow"
+              no={KEEP}
+              act={act}
+              onClose={close}
+            >
+              {body}
+            </Dialog>
+          )}
+        />
       )}
       {asked === "reset" && house && <Reset api={api} house={house} started={started} close={close} />}
     </main>
@@ -115,18 +135,6 @@ function Row({ name, act, children }: RowProps) {
   );
 }
 
-function Foot({ close, children }: { readonly close: () => void; readonly children?: ComponentChildren }) {
-  return (
-    <div class="dialog-foot">
-      <p />
-      <Big tone="secondary" onClick={close}>
-        不改了
-      </Big>
-      {children}
-    </div>
-  );
-}
-
 interface HostsProps {
   readonly api: Api;
   readonly hosts: readonly string[];
@@ -143,7 +151,12 @@ function Hosts({ api, hosts, done, close }: HostsProps) {
     else setFlaw(why(answer));
   };
   return (
-    <Dialog title="信得过的大文件服务" onClose={close}>
+    <Dialog
+      title="信得过的大文件服务"
+      no={KEEP}
+      onClose={close}
+      act={<Big onClick={() => void save()}>保存</Big>}
+    >
       <Field name="域名，一行一个" flaw={flaw} hint="拉和推大文件时会把授权带过去，别写不认识的。">
         <textarea
           rows={4}
@@ -155,9 +168,6 @@ function Hosts({ api, hosts, done, close }: HostsProps) {
           }}
         />
       </Field>
-      <Foot close={close}>
-        <Big onClick={() => void save()}>保存</Big>
-      </Foot>
     </Dialog>
   );
 }
@@ -187,7 +197,20 @@ function Reset({ api, house, started, close }: ResetProps) {
     house.unfinished > 0 ? `还有 ${house.unfinished} 件事没做完，做完或者撤销了再来。` : undefined;
   const blocked = stuck ?? (house.bound ? undefined : "先绑定验证码，再来重置。");
   return (
-    <Dialog title="重置工厂" danger onClose={close}>
+    <Dialog
+      title="重置工厂"
+      size="narrow"
+      danger
+      no="不重置"
+      onClose={close}
+      act={
+        blocked === undefined && (
+          <Big tone="danger" disabled={!ready} onClick={() => void reset()}>
+            重置
+          </Big>
+        )
+      }
+    >
       <p>项目、机器、订单和设置都要从头来。</p>
       <p class="hint">旧数据留着，在主机上能换回来。</p>
       {blocked !== undefined && <p class="problem">{blocked}</p>}
@@ -216,17 +239,6 @@ function Reset({ api, house, started, close }: ResetProps) {
           />
         </>
       )}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          不重置
-        </Big>
-        {blocked === undefined && (
-          <Big tone="danger" disabled={!ready} onClick={() => void reset()}>
-            重置
-          </Big>
-        )}
-      </div>
     </Dialog>
   );
 }

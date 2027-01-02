@@ -166,7 +166,15 @@ function Choose({ api, repo, refresh, close }: ChooseProps) {
     close();
   };
   return (
-    <Dialog title="给它用哪几台机器" onClose={close}>
+    <Dialog
+      title="给它用哪几台机器"
+      onClose={close}
+      act={
+        <Big disabled={!all} onClick={() => void save()}>
+          就这几台
+        </Big>
+      }
+    >
       <div class="ticks">
         {all?.map((machine) => (
           <Tick
@@ -182,15 +190,6 @@ function Choose({ api, repo, refresh, close }: ChooseProps) {
         ))}
       </div>
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
-        <Big disabled={!all} onClick={() => void save()}>
-          就这几台
-        </Big>
-      </div>
     </Dialog>
   );
 }
@@ -215,18 +214,19 @@ function Remove({ api, repo, removed, close }: RemoveProps) {
     go("/projects");
   };
   return (
-    <Dialog title={`移除 ${repo}`} danger onClose={close}>
-      <p>GitHub 上的都不动，以后再加回来，原来的订单还在。</p>
-      {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          算了
-        </Big>
+    <Dialog
+      title={`移除 ${repo}`}
+      size="narrow"
+      danger
+      onClose={close}
+      act={
         <Big tone="danger" onClick={() => void send()}>
           移除
         </Big>
-      </div>
+      }
+    >
+      <p>GitHub 上的都不动，以后再加回来，原来的订单还在。</p>
+      {problem !== "" && <p class="problem">{problem}</p>}
     </Dialog>
   );
 }
@@ -251,7 +251,7 @@ function Pick({ api, repo, machine, machines, pipelines, refresh, close }: PickP
     await refresh();
   };
   return (
-    <Dialog title={`${machine} 接哪些流水线`} onClose={close}>
+    <Dialog title={`${machine} 接哪些流水线`} no="好了" onClose={close}>
       <Segments
         label="接哪些流水线"
         options={[
@@ -276,12 +276,6 @@ function Pick({ api, repo, machine, machines, pipelines, refresh, close }: PickP
         </div>
       )}
       {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="dialog-foot">
-        <p />
-        <Big tone="secondary" onClick={close}>
-          好了
-        </Big>
-      </div>
     </Dialog>
   );
 }

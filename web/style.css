@@ -29,6 +29,8 @@
   --high: #477bae;
   --spark: #a6cff8;
   --primary: #feda3f;
+  --primary-off: rgba(254, 218, 63, 0.14);
+  --primary-dim: rgba(254, 218, 63, 0.5);
   --ink: #141641;
   --teal: #40bfbc;
   --pink: #fc6b8b;
@@ -52,6 +54,8 @@
   --danger: #251518;
   --danger-text: #ff8c9a;
   --danger-edge: #ff5b6e;
+  --danger-off: rgba(255, 91, 110, 0.35);
+  --danger-dim: rgba(255, 140, 154, 0.5);
   --title: Arena, "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --text: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --digits: Barlow, "Arial Narrow", sans-serif;
@@ -316,8 +320,8 @@ dialog .options {
 }
 .mine .lamp {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
+  right: -4px;
+  bottom: -4px;
   box-shadow: 0 0 0 2px var(--night);
 }
 .face {
@@ -392,10 +396,10 @@ dialog .options {
   line-height: 28px;
 }
 .lamp {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
   background: var(--success);
-  transform: rotate(45deg);
 }
 .lamp.off {
   background: var(--error);
@@ -433,6 +437,15 @@ dialog .options {
   border-color: var(--glass-edge);
   background: var(--glass-row);
   color: var(--disabled);
+}
+.big.primary:disabled {
+  border-color: transparent;
+  background: var(--primary-off);
+  color: var(--primary-dim);
+}
+.big.danger:disabled {
+  border-color: var(--danger-off);
+  color: var(--danger-dim);
 }
 .big .mark {
   width: 1.15em;
@@ -1269,14 +1282,24 @@ a.line:hover {
 }
 
 dialog {
-  width: min(720px, calc(100vw - 32px));
+  width: min(600px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   margin: auto;
-  padding: 36px 48px 0;
+  padding: 0;
   border: 1px solid var(--glass-shine);
   border-top: 3px solid var(--primary);
   background: var(--popup);
   color: var(--white);
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.narrow {
+  width: min(440px, calc(100vw - 32px));
+}
+dialog.wide {
+  width: min(1120px, calc(100vw - 32px));
 }
 dialog.danger {
   border-top-color: var(--danger-edge);
@@ -1285,18 +1308,74 @@ dialog::backdrop {
   background: var(--mask);
 }
 dialog h2 {
-  font: 32px/42px var(--title);
-  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
-dialog label {
-  display: block;
-  margin-top: 12px;
-  font-weight: 700;
+dialog > h2 {
+  flex: none;
+  padding: 24px 28px 0;
+  font: 26px/36px var(--title);
+}
+.dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 28px 24px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.dialog-body:empty {
+  padding-bottom: 8px;
+}
+.dialog-body > * {
+  margin: 0;
+}
+.dialog-body > .qr {
+  justify-self: center;
+}
+.dialog-body > details {
+  text-align: center;
+}
+.dialog-body summary {
+  color: var(--spark);
+  font-size: 14px;
+  cursor: pointer;
+}
+.dialog-body > .hint + .hint,
+.dialog-body > p:not(.hint, .problem) + .hint {
+  margin-top: -10px;
+}
+dialog > footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 16px 28px;
+  border-top: 1px solid var(--glass-edge);
+}
+dialog > footer > p {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--spark);
+  font-size: 13px;
+  line-height: 20px;
+}
+dialog > footer > .quiet {
+  font-size: 15px;
+}
+dialog > footer .big {
+  flex: none;
+  height: 46px;
+  min-width: 116px;
+  padding: 0 24px;
+  font-size: 20px;
+  line-height: 28px;
 }
 textarea {
   display: block;
   width: 100%;
-  margin-top: 6px;
   padding: 10px 14px;
   background: var(--glass-inset);
   border: 1px solid var(--glass-shine);
@@ -1316,7 +1395,6 @@ textarea::placeholder {
 .choices {
   display: flex;
   flex-wrap: wrap;
-  margin: 14px 0 8px;
   background: var(--glass-inset);
   border: 1px solid var(--glass-shine);
 }
@@ -1332,7 +1410,7 @@ textarea::placeholder {
 }
 .choices .on,
 .choices .on:hover {
-  background: var(--white);
+  background: var(--spark);
   color: var(--ink);
 }
 .hint {
@@ -1343,28 +1421,6 @@ textarea::placeholder {
 .hint {
   margin-top: 10px;
 }
-.dialog-foot {
-  position: sticky;
-  bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 40px;
-  margin: 12px -48px 0;
-  padding: 16px 48px 28px;
-  background: var(--popup);
-}
-.dialog-foot p {
-  flex: 1 1 200px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--spark);
-}
-.dialog-foot p:empty {
-  flex-basis: 0;
-}
-
 .door {
   min-height: 100vh;
   display: flex;
@@ -1671,12 +1727,9 @@ nav.pages a[aria-current] {
 .field {
   min-width: 0;
 }
-.field + .field,
-.checks + .field {
-  margin-top: 14px;
-}
 .field-name {
   display: block;
+  margin-bottom: 4px;
   font: 700 14px/24px var(--text);
   color: var(--spark);
 }
@@ -1764,8 +1817,7 @@ textarea:disabled {
   flex-wrap: wrap;
   gap: 4px 22px;
 }
-.checks label,
-dialog .checks label {
+.checks label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1876,9 +1928,6 @@ input[type="checkbox"] {
   gap: 16px;
   padding: 16px 20px 18px;
 }
-.bench-top .field + .field {
-  margin: 0;
-}
 .steps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
@@ -1957,6 +2006,9 @@ input[type="checkbox"] {
 .step .options {
   width: 100%;
 }
+.step > div > * + .field {
+  margin-top: 14px;
+}
 .how .field input,
 .how textarea {
   margin-top: 8px;
@@ -1971,7 +2023,7 @@ input[type="checkbox"] {
   gap: 10px;
   margin-top: 18px;
 }
-.bench footer {
+.bench-foot {
   position: sticky;
   bottom: 0;
   z-index: 2;
@@ -1983,12 +2035,12 @@ input[type="checkbox"] {
   background: var(--card);
   border-top: 1px solid var(--glass-shine);
 }
-.bench footer p {
+.bench-foot p {
   flex: 1;
   min-width: 0;
   font-size: 15px;
 }
-.bench footer .big {
+.bench-foot .big {
   height: 46px;
   min-width: 118px;
   padding: 0 24px;
@@ -1996,15 +2048,10 @@ input[type="checkbox"] {
   line-height: 28px;
 }
 
-dialog.wide {
-  width: min(1120px, calc(100vw - 32px));
-  padding: 28px 32px 28px;
-}
 .shelf {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr) 300px;
-  height: min(560px, calc(100vh - 190px));
-  margin-top: 12px;
+  height: min(520px, calc(100dvh - 230px));
   border: 1px solid var(--glass-shine);
 }
 .shelf nav {
@@ -2123,17 +2170,6 @@ dialog.wide {
   font-size: 14px;
   line-height: 38px;
 }
-.shelf-foot {
-  display: grid;
-  gap: 10px;
-  margin-top: auto;
-}
-.shelf-foot .big {
-  height: 50px;
-  font-size: 21px;
-  line-height: 28px;
-}
-
 @media (max-width: 1180px) {
   .top {
     gap: 20px;
@@ -2343,8 +2379,25 @@ dialog.wide {
     font-size: 15px;
     line-height: 25px;
   }
-  dialog {
-    padding: 24px 20px 0;
+  dialog > h2 {
+    padding: 20px 20px 0;
+    font-size: 24px;
+    line-height: 32px;
+  }
+  .dialog-body {
+    padding: 14px 20px 20px;
+  }
+  dialog > footer {
+    flex-wrap: wrap;
+    padding: 14px 20px;
+  }
+  dialog > footer > p {
+    flex-basis: 100%;
+  }
+  dialog > footer .big {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
   }
   nav.pages {
     order: 2;
@@ -2403,13 +2456,13 @@ dialog.wide {
     padding: 0 4px;
     font-size: 14px;
   }
-  .bench footer {
+  .bench-foot {
     flex-wrap: wrap;
     gap: 8px 10px;
     min-height: 0;
     padding: 10px 14px;
   }
-  .bench footer p {
+  .bench-foot p {
     flex: 1 1 100%;
   }
   .copy {
@@ -2422,9 +2475,6 @@ dialog.wide {
   }
   .copy small {
     flex: 1;
-  }
-  dialog.wide {
-    padding: 18px 14px 0;
   }
   .shelf {
     display: flex;
@@ -2470,36 +2520,6 @@ dialog.wide {
     padding: 12px 0 0;
     border: 0;
     overflow: visible;
-  }
-  .shelf-foot {
-    position: sticky;
-    bottom: 0;
-    display: flex;
-    flex-wrap: wrap;
-    padding: 10px 0 14px;
-    background: var(--card);
-  }
-  .shelf-foot .big {
-    flex: 1 1 150px;
-  }
-  .shelf-foot .small {
-    min-height: 50px;
-  }
-  .dialog-foot {
-    margin: 8px -20px 0;
-    padding: 12px 20px 20px;
-    gap: 20px;
-    justify-content: space-between;
-  }
-  .dialog-foot:has(button:nth-of-type(3)) {
-    flex-wrap: nowrap;
-    gap: 12px;
-  }
-  .dialog-foot button:first-of-type:nth-last-of-type(n + 3),
-  .dialog-foot button:first-of-type:nth-last-of-type(n + 3) ~ button {
-    flex: 1;
-    min-width: 0;
-    padding: 0;
   }
   .door .logo {
     font-size: 88px;
@@ -2646,7 +2666,6 @@ dialog.wide {
 }
 .install .field {
   width: 100%;
-  margin: 0;
   text-align: left;
 }
 .bind {
@@ -2655,8 +2674,11 @@ dialog.wide {
   gap: 16px;
   width: 100%;
 }
-.bind .two {
-  gap: 14px 16px;
+.pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
   width: 100%;
 }
 .bind .segments {
@@ -2684,10 +2706,33 @@ dialog.wide {
 .qr path {
   fill: black;
 }
-dialog p + .field {
-  margin-top: 16px;
+.cells {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
 }
-input.six {
+.cells i {
+  height: 60px;
+  border: 1px solid var(--glass-shine);
+  background: var(--glass-inset);
+  font: 700 26px/58px var(--text);
+  text-align: center;
+}
+.cells input[type="text"] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: text;
+}
+.cells:focus-within .next {
+  border-color: var(--white);
+}
+.field.wrong .cells i {
+  border-color: var(--danger-edge);
+}
+input.code {
   height: 60px;
   font: 800 32px/56px var(--digits);
   letter-spacing: 0.16em;
@@ -2747,15 +2792,6 @@ input.six {
   margin: 0;
   text-align: left;
 }
-.expecting {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--primary);
-}
-.expecting .lamp {
-  flex: none;
-}
 .tip {
   margin-bottom: 14px;
 }
@@ -2809,10 +2845,15 @@ input.six {
   }
 }
 
+.tiles + .tiles {
+  margin-top: 16px;
+}
+.tiles:not(:last-of-type) {
+  padding-bottom: 0;
+}
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
-  align-items: start;
   gap: 16px;
   padding-bottom: 40px;
 }
@@ -2820,6 +2861,7 @@ input.six {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 150px;
   background: var(--card);
   border: 1px solid var(--glass-shine);
 }
@@ -2922,6 +2964,7 @@ input.six {
 .project footer {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  margin-top: auto;
   border-top: 1px solid var(--glass-edge);
 }
 .project footer a {
@@ -2947,20 +2990,11 @@ input.six {
   display: flex;
   align-items: center;
   color: var(--white);
-  font: 800 30px/34px var(--digits);
+  font: 700 22px/34px var(--text);
 }
 .project footer b small {
   color: var(--spark);
-  font: 800 20px/34px var(--digits);
-}
-.project footer .going {
-  color: var(--primary);
-}
-.project footer .live {
-  color: var(--success);
-}
-.project footer .short {
-  color: var(--warning);
+  font: 700 16px/34px var(--text);
 }
 .project footer .none {
   color: var(--disabled);
@@ -2977,10 +3011,8 @@ input.six {
   text-align: center;
 }
 .tile.more {
-  align-self: stretch;
   align-items: center;
   justify-content: center;
-  min-height: 160px;
   border-style: dashed;
   background: none;
   color: var(--spark);
@@ -3035,6 +3067,10 @@ input.six {
   padding: 0 24px;
   font-size: 21px;
   line-height: 28px;
+}
+.tile > .lents,
+.tile > :not(.lents) + .facts {
+  margin-top: auto;
 }
 .lents {
   border-top: 1px solid var(--glass-edge);
@@ -3091,63 +3127,73 @@ input.six {
 .facts .shaky .icon {
   color: var(--warning);
 }
-.howto {
-  padding: 36px 28px 26px;
-}
 .ways {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
-  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-auto-flow: column;
+  gap: 16px;
   padding: 0;
   list-style: none;
 }
-.ways li {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto auto 44px;
-  justify-items: center;
+.ways .tile {
+  gap: 18px;
+  justify-content: space-between;
+  padding: 20px;
+}
+.ways h2 {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  text-align: center;
+  overflow: visible;
+  font: 700 17px/24px var(--text);
+  white-space: normal;
 }
-.ways .icon {
-  width: 44px;
-  height: 44px;
+.ways h2 .icon {
+  width: 32px;
+  height: 32px;
   color: var(--primary);
-  stroke-width: 1;
+  stroke-width: 1.1;
 }
-.ways .chip .icon {
-  width: 18px;
-  height: 18px;
-  color: var(--spark);
-  stroke-width: 1.4;
+.ways .tile > div {
+  display: flex;
+  gap: 10px;
 }
-.ways li + li::before {
-  content: "";
-  position: absolute;
-  top: 16px;
-  left: -28px;
-  width: 12px;
-  height: 12px;
-  border-top: 2px solid var(--spark);
-  border-right: 2px solid var(--spark);
-  transform: rotate(45deg);
+.ways .tile.more {
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+  color: var(--primary);
+}
+.ways .tile.more:hover {
+  border-color: var(--glass-shine);
+  background: none;
+}
+.ways .more .light {
+  width: 20px;
+  height: 20px;
 }
 .chip {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  max-width: 100%;
-  height: 44px;
+  min-width: 0;
+  height: 46px;
   padding: 0 14px;
   border: 1px solid var(--glass-shine);
   background: var(--glass-inset);
+}
+.chip .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--spark);
 }
 .chip code {
   min-width: 0;
   overflow: hidden;
   font:
-    400 15px/22px ui-monospace,
+    400 14px/22px ui-monospace,
     Consolas,
     monospace;
   text-overflow: ellipsis;
@@ -3157,12 +3203,8 @@ input.six {
   border-color: var(--white);
 }
 .chip.done,
-.ways .chip.done .icon {
+.chip.done .icon {
   color: var(--success);
-}
-.howto .expecting {
-  justify-content: center;
-  margin-top: 26px;
 }
 @media (max-width: 760px) {
   .who b {
@@ -3172,26 +3214,22 @@ input.six {
     width: auto;
     margin-left: auto;
   }
-  .tile.more {
+  .tiles > .tile.more {
     min-height: 84px;
   }
   .tiles {
     gap: 12px;
   }
-  .howto {
-    padding: 26px 16px 22px;
-  }
   .ways {
+    grid-auto-flow: row;
     grid-template-columns: minmax(0, 1fr);
-    gap: 34px;
+    gap: 12px;
   }
-  .ways li {
-    grid-template-rows: none;
+  .ways .tile {
+    min-height: 0;
   }
-  .ways li + li::before {
-    top: -26px;
-    left: calc(50% - 6px);
-    transform: rotate(135deg);
+  .pairs {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

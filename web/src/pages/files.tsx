@@ -3,6 +3,7 @@ import { why, type Api } from "../api/api.ts";
 import type { FilesChoice, FilesForm, FilesView } from "../generated/protocol.ts";
 import { Big } from "../parts/button.tsx";
 import { Field, Segments } from "../parts/field.tsx";
+import type { Frame } from "../parts/frame.ts";
 
 const KINDS = [
   { id: "oss", name: "阿里云 OSS" },
@@ -24,12 +25,11 @@ export const place = ({ kind, bucket, prefix }: FilesView): string =>
 interface FilesProps {
   readonly api: Api;
   readonly earlier: FilesView | undefined;
-  readonly later: string;
   readonly done: () => void;
-  readonly skip: () => void;
+  readonly frame: Frame;
 }
 
-export function Files({ api, earlier, later, done, skip }: FilesProps) {
+export function Files({ api, earlier, done, frame }: FilesProps) {
   const [form, setForm] = useState<FilesForm | undefined>(earlier ? undefined : EMPTY);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -55,60 +55,66 @@ export function Files({ api, earlier, later, done, skip }: FilesProps) {
       />
     </Field>
   );
-  return (
-    <div class="bind">
-      {earlier && !form && (
-        <>
-          <Big disabled={busy} onClick={() => void send({ kind: "earlier" })}>
-            {busy ? "正在连…" : `用 ${earlier.bucket}`}
-          </Big>
-          <p class="hint">{place(earlier)}</p>
-        </>
-      )}
-      {form && (
-        <>
-          <Segments
-            label="存储的种类"
-            options={KINDS}
-            chosen={form.kind === "s3" ? "s3" : "oss"}
-            choose={(kind) => {
-              setForm({ ...form, kind });
-            }}
-          />
-          <div class="two">
-            {text("region", "地域", form.kind === "oss" ? "cn-hangzhou" : "us-east-1")}
-            {text("bucket", "桶", "my-bucket")}
-            {text("key_id", "密钥 ID", "")}
-            {text("key_secret", "密钥", "", true)}
-            {text("prefix", "放在哪个目录", "a3-118/")}
-            {text("endpoint", "地址，一般不用填", "https://")}
-          </div>
-          <Big
-            disabled={busy || [form.region, form.bucket, form.key_id, form.key_secret].includes("")}
-            onClick={() => void send({ kind: "given", files: form })}
-          >
-            {busy ? "正在连…" : "连上"}
-          </Big>
-        </>
-      )}
-      {problem !== "" && <p class="problem">{problem}</p>}
-      <div class="quiet">
-        {earlier && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setProblem("");
-              setForm(form ? undefined : EMPTY);
-            }}
-          >
-            {form ? `还是用 ${earlier.bucket}` : "填另一个"}
-          </button>
-        )}
-        <button type="button" disabled={busy} onClick={skip}>
-          {later}
-        </button>
-      </div>
-    </div>
+  const fault = problem !== "" && <p class="problem">{problem}</p>;
+  const aside = earlier && (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => {
+        setProblem("");
+        setForm(form ? undefined : EMPTY);
+      }}
+    >
+      {form ? `还是用 ${earlier.bucket}` : "填另一个"}
+    </button>
   );
+  if (!form)
+    return frame({
+      busy,
+      aside,
+      act: (
+        <Big disabled={busy} onClick={() => void send({ kind: "earlier" })}>
+          {busy ? "正在连…" : `用 ${earlier?.bucket ?? ""}`}
+        </Big>
+      ),
+      body: (
+        <>
+          {earlier && <p class="hint">{place(earlier)}</p>}
+          {fault}
+        </>
+      ),
+    });
+  return frame({
+    busy,
+    aside,
+    act: (
+      <Big
+        disabled={busy || [form.region, form.bucket, form.key_id, form.key_secret].includes("")}
+        onClick={() => void send({ kind: "given", files: form })}
+      >
+        {busy ? "正在连…" : "连上"}
+      </Big>
+    ),
+    body: (
+      <>
+        <Segments
+          label="存储的种类"
+          options={KINDS}
+          chosen={form.kind === "s3" ? "s3" : "oss"}
+          choose={(kind) => {
+            setForm({ ...form, kind });
+          }}
+        />
+        <div class="pairs">
+          {text("region", "地域", form.kind === "oss" ? "cn-hangzhou" : "us-east-1")}
+          {text("bucket", "桶", "my-bucket")}
+          {text("key_id", "密钥 ID", "")}
+          {text("key_secret", "密钥", "", true)}
+          {text("prefix", "放在哪个目录", "a3-118/")}
+          {text("endpoint", "地址，一般不用填", "https://")}
+        </div>
+        {fault}
+      </>
+    ),
+  });
 }
