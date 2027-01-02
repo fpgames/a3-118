@@ -2,6 +2,7 @@
 
 mod app;
 mod ask;
+mod bare;
 mod big;
 mod ci;
 mod code;
@@ -102,7 +103,9 @@ impl<'a> Opening<'a> {
     }
 
     async fn open(self) -> Server {
-        let access = Access::parse(&admin_token(), &format!("mac-7={}", machine_token())).unwrap();
+        let machines =
+            if self.repo.is_empty() { String::new() } else { format!("mac-7={}", machine_token()) };
+        let access = Access::parse(&admin_token(), &machines).unwrap();
         let access = access.owned_by(self.owner).unwrap();
         let settings = Settings {
             repo: self.repo.to_owned(),

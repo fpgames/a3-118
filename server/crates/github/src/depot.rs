@@ -10,7 +10,7 @@ use a3_core::{Code, OrderId, Person, RepoId};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use tokio::{fs, process::Command, sync::Mutex, time::timeout};
 
-use crate::{Author, Config, Screen, Warehouse, keyring::Keyring, warehouse::Big};
+use crate::{Author, Place, Screen, Warehouse, keyring::Keyring, warehouse::Big};
 
 const GIT_LIMIT: Duration = Duration::from_secs(240);
 const PATCH_LIMIT: usize = 30_000_000;
@@ -76,9 +76,10 @@ pub(crate) fn branch(OrderId(order): OrderId) -> String {
 }
 
 impl Depot {
-    pub fn new(config: &Config, screen: Screen, home: PathBuf) -> Self {
-        let remote = format!("{}/{}.git", config.web, config.repo);
-        let keyring = Some((config.keyring.clone(), config.repo.clone()));
+    pub fn new(place: &Place, screen: Screen, home: PathBuf) -> Self {
+        let Place { repo, config } = place;
+        let remote = format!("{}/{repo}.git", config.web);
+        let keyring = Some((config.keyring.clone(), repo.clone()));
         Self { home, remote, keyring, screen, door: Arc::default() }
     }
 

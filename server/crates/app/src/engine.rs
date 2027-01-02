@@ -123,8 +123,8 @@ impl Engine {
         let mut works = Works::new(access.machines().filter(|_| store.is_none()).cloned());
         if let Some(store) = &mut store {
             fresh = store.adopt(&access.fingerprints()).await?;
-            if let Some(supply) = &supply {
-                store.settle(supply.first()).await?;
+            if let Some(first) = supply.as_ref().and_then(Supply::first) {
+                store.settle(first).await?;
             }
             saved = store.load().await?;
             recent = store.recent(Feed::LOADED).await?;
@@ -135,11 +135,11 @@ impl Engine {
                 (saved.sites.iter().map(|(_, kept)| kept.orders.len()).sum::<usize>(), saved.yard.runs.len());
             info!(projects = saved.sites.len(), orders, runs, "从数据库读回来了");
             keys.replace(saved.keys);
-        } else if let Some(supply) = &supply {
+        } else if let Some(first) = supply.as_ref().and_then(Supply::first) {
             let given = access.machines().map(|machine| (machine.clone(), None)).collect();
             saved.sites = vec![(
                 Site {
-                    repo: supply.first().clone(),
+                    repo: first.clone(),
                     given,
                     fits: BTreeMap::new(),
                     sessions: Box::default(),
@@ -337,7 +337,7 @@ impl Engine {
             }
             Request::At { repo, local } => self.local(repo, local).await,
             Request::Directory { reply } => {
-                let home = self.supply.as_ref().map(|supply| supply.first().clone());
+                let home = self.supply.as_ref().and_then(Supply::first).cloned();
                 answer(reply, Directory { repos: self.works.repos().cloned().collect(), home });
             }
             Request::Projects { repos, reply } => {
@@ -592,8 +592,8 @@ impl Engine {
                 name: if shared(repo) { repo.as_str().replace('/', ".") } else { repo.name().to_owned() },
             })
             .collect();
-        let first = self.supply.as_ref().map(|supply| supply.first().clone());
-        checkouts.sort_by_key(|checkout| Some(&checkout.repo) != first.as_ref());
+        let first = self.supply.as_ref().and_then(Supply::first);
+        checkouts.sort_by_key(|checkout| Some(&checkout.repo) != first);
         checkouts
     }
 

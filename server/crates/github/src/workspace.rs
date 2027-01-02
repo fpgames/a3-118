@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use crate::{
-    Author, Config, GitHubError, Wallet,
+    Author, Config, GitHubError, Place, Wallet,
     api::Api,
     depot::branch,
     page,
@@ -173,13 +173,13 @@ impl PullEntry {
 }
 
 impl Workspace {
-    pub fn new(config: Config) -> Result<Self, GitHubError> {
-        let screen = config.screen();
-        Self::behind(config, screen)
+    pub fn new(place: Place) -> Result<Self, GitHubError> {
+        let screen = place.config.screen();
+        Self::behind(place, screen)
     }
 
-    pub fn behind(config: Config, screen: Screen) -> Result<Self, GitHubError> {
-        let Config { repo, keyring, sign_key, api, web, machines: _, secrets: _, lfs_hosts: _ } = config;
+    pub fn behind(Place { repo, config }: Place, screen: Screen) -> Result<Self, GitHubError> {
+        let Config { first: _, keyring, sign_key, api, web, machines: _, secrets: _, lfs_hosts: _ } = config;
         Ok(Self {
             web,
             api: Api::repo(api, keyring, repo.clone())?,

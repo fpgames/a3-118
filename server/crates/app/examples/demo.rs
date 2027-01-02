@@ -501,8 +501,11 @@ fn app_key() -> String {
 #[tokio::main]
 async fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let images = env::args().skip(1).map(|path| Bytes::from(fs::read(path).unwrap())).collect();
-    let (admin, token) = ("a".repeat(40), "m".repeat(40));
+    let (flags, paths): (Vec<_>, Vec<_>) = env::args().skip(1).partition(|one| one == "--bare");
+    let bare = !flags.is_empty();
+    let images = paths.iter().map(|path| Bytes::from(fs::read(path).unwrap())).collect();
+    let admin = "a".repeat(40);
+    let token = if bare { format!("a3k_{}", "7".repeat(64)) } else { "m".repeat(40) };
     let github = GitHub::start().await;
     let example = root.join("pipelines/example");
     put_example(&github, &example, &example);
@@ -512,9 +515,10 @@ async fn main() {
     tool.allow(LOGIN, "admin");
     github.use_app();
 
-    let access = Access::parse(&admin, &format!("mac-7={token},studio-2={}", "s".repeat(40))).unwrap();
+    let machines = if bare { String::new() } else { format!("mac-7={token},studio-2={}", "s".repeat(40)) };
+    let access = Access::parse(&admin, &machines).unwrap().owned_by(if bare { LOGIN } else { "" }).unwrap();
     let config = Config::parse(Settings {
-        repo: REPO.to_owned(),
+        repo: if bare { String::new() } else { REPO.to_owned() },
         token: String::new(),
         app_id: "app-id".to_owned(),
         app_key: app_key(),
@@ -548,7 +552,11 @@ async fn main() {
     let served = tokio::join!(
         serve(listener, setup, pending()),
         machine.work(),
-        play(client, github),
+        async {
+            if !bare {
+                play(client, github).await;
+            }
+        },
         knock(reqwest::Client::new())
     );
     drop(served);
