@@ -714,6 +714,11 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     assert_eq!((status, knock(&made("a")).await.1), (StatusCode::OK, number.clone()));
     assert_eq!(waiting().await.pointer("/0/number"), Some(&json!(number)));
     assert!(!waiting().await.to_string().contains("a3k_"));
+    assert_eq!(waiting().await.pointer("/0/name"), None, "旧插件不说名字");
+    let named_knock = browser().post(format!("{}/v1/knock", server.url)).bearer_auth(made("a"));
+    let named_knock = named_knock.json(&json!({ "name": "Desk-3F" })).send().await.unwrap();
+    assert_eq!(named_knock.status(), StatusCode::OK);
+    assert_eq!(waiting().await.pointer("/0/name"), Some(&json!("Desk-3F")));
 
     let wrong = server.refused(Method::POST, &admit("2222-2222"), named("win-1")).await;
     assert_eq!(wrong.0, "unknown_machine");
@@ -741,6 +746,10 @@ async fn a_new_machine_shows_a_number_and_gets_in_once_an_admin_agrees() {
     let third = knock(&made("c")).await.1;
     server.done(Method::DELETE, &admit(&third), Value::Null).await;
     assert_eq!(knock(&made("c")).await.0, StatusCode::UNAUTHORIZED);
+    assert!(!waiting().await.to_string().contains(&third));
+    let again = server.done(Method::POST, "/v1/knocks", Value::Null).await;
+    assert!(again.to_string().contains(&third), "点一下刷新就回来：{again}");
+    assert_eq!(knock(&made("c")).await.0, StatusCode::OK);
     server.done(Method::DELETE, "/v1/machines/win-1", Value::Null).await;
     assert_eq!(knock(&made("b")).await.0, StatusCode::UNAUTHORIZED, "移除的机器不会自己冒出来");
 }

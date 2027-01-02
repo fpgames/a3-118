@@ -288,6 +288,20 @@ test("看得出主会话还是协同在等人，等的是什么", async () => {
   expect(await cindy.isBusy("t1")).toBe(false);
 });
 
+test("电脑名取 Cindy 里这一台的，拿不到就不说", async () => {
+  const named = (deviceName: string) => ({
+    devices: [
+      { deviceId: "abc", deviceName: "StudioMini", local: false },
+      { deviceId: "local", deviceName, local: true },
+    ],
+  });
+  const ask = (answers: Parameters<typeof helper>[0]) =>
+    realCindy({ ...raw({}), host: helper(answers) }, unused).computer();
+  expect(await ask({ host_devices: named("Desk-3F") })).toBe("Desk-3F");
+  expect(await ask({ host_devices: named("Local") })).toBeUndefined();
+  expect(await ask({})).toBeUndefined();
+});
+
 test("让 Cindy 拉项目，拉过的直接用，拉不下来带上原话", async () => {
   const [asked, name, url]: [unknown[], string, string] = [[], "game-factory", "https://x/git/k/game.git"];
   const made = { ok: true, project_path: "/projects/game-factory" };

@@ -1,19 +1,8 @@
 import type { OrderView } from "../generated/protocol.ts";
-import {
-  LIGHTS,
-  ago,
-  cells,
-  cover,
-  gist,
-  light,
-  moment,
-  mood,
-  progress,
-  returns,
-  status,
-} from "../model/order.ts";
+import { LIGHTS, ago, cells, cover, gist, light, moment, mood, returns, status } from "../model/order.ts";
 import { useHere } from "../parts/here.ts";
 import { go } from "../parts/hooks.ts";
+import { Icon } from "../parts/icon.tsx";
 import { Light } from "../parts/light.tsx";
 
 interface CardProps {
@@ -24,7 +13,7 @@ interface CardProps {
 
 export function Card({ order, nowMs, merge }: CardProps) {
   const here = useHere();
-  const [image, note, at, back] = [cover(order), gist(order), progress(order), returns(order)];
+  const [image, note, back] = [cover(order), gist(order), returns(order)];
   const lit = light(order);
   const last = order.attempts.at(-1)?.at_ms ?? order.placed_at_ms;
   return (
@@ -52,8 +41,12 @@ export function Card({ order, nowMs, merge }: CardProps) {
         </div>
         <div class="card-foot">
           {lit && <Light kind={lit} label={`自动检查${LIGHTS[lit]}`} />}
-          {at !== undefined && <span>{at}</span>}
-          {back > 0 && <span class="returned">退回过 {back} 次</span>}
+          {back > 0 && (
+            <span class="returned" title={`退回过 ${back} 次`}>
+              <Icon kind="back" />
+              {back}
+            </span>
+          )}
           <time title={moment(last, nowMs)}>{ago(last, nowMs)}</time>
         </div>
       </a>

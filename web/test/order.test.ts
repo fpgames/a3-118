@@ -18,9 +18,9 @@ import {
   mood,
   needsYou,
   pipelines,
-  progress,
   repo,
   size,
+  saysItself,
   status,
   tell,
   worthTelling,
@@ -152,16 +152,6 @@ describe("卡片上的字", () => {
     expect(clock(-5)).toBe("0:00");
   });
 
-  test.each<[string, Partial<OrderView>, string | undefined]>([
-    ["在等机器", {}, "第 1 步，共 3 步"],
-    ["停在第二步", { step: "pick", state: { kind: "asking" } }, "第 2 步，共 3 步"],
-    ["做完了", { state: { kind: "ready" } }, "3 步都做完了"],
-    ["那一步已经不在了", { step: "gone" }, "共 3 步"],
-    ["只有一步，不用说", { pipeline: { ...PIPELINE, steps: PIPELINE.steps.slice(0, 1) } }, undefined],
-  ])("%s，写明第几步", (_, more, expected) => {
-    expect(progress(order(1, more))).toBe(expected);
-  });
-
   test.each([
     [59_000, "刚刚"],
     [60_000, "1 分钟前"],
@@ -283,6 +273,16 @@ describe("动态", () => {
     ];
     expect(worthTelling(events).map(({ seq }) => seq)).toEqual([3, 2]);
   });
+
+  test("做不了就停下来，原因只说一遍", () => {
+    const blocked = { kind: "delivered", step: "sketch", number: 1, verdict: "blocked", files: 0 } as const;
+    const events = [
+      event(1, { ...blocked, note: "缺钥匙" }),
+      event(2, { kind: "stopped", reason: "「草图」做不了。缺钥匙" }),
+      event(3, { ...blocked, number: 2, note: "还是缺" }),
+    ];
+    expect(worthTelling(events).map(({ seq }) => seq)).toEqual([3, 2]);
+  });
 });
 
 test("点了合并，看得出正在合、没合上和合好了，一直留在做完那一列", () => {
@@ -334,7 +334,6 @@ test("工头看着的、拦下的、排着队的都在排队那一栏，拦下�
     expect(new Set(cells(one))).toEqual(new Set(["rest"]));
   }
   const open = order(1, { state: { kind: "looking" }, look: { picks: true } });
-  expect(progress(open)).toBe("流水线等工头来定");
   const news = (kind: EventView["news"]): string => tell({ seq: 1, order: 1, at_ms: 0, news: kind }, open);
   expect(news({ kind: "looked", advice: "same", about: 7, reason: "一样" })).toBe("工头：和 #7 重复。一样");
   expect(news({ kind: "released", on: 7 })).toBe("#7 合并了，开工");
@@ -350,4 +349,12 @@ test("自动检查只亮最要紧的那一个", () => {
   expect(lit({ runs: [], problem: "没有权限" })).toBe("unknown");
   expect(lit({ runs: [run("passed")], problem: "没列全" })).toBe("unknown");
   expect(lit({ runs: [run("failed")], problem: "没列全" })).toBe("failed");
+});
+
+test("横幅里说过状态的，标题旁边不再说一遍", () => {
+  const state = (one: OrderView["state"]) => saysItself(order(1, { state: one }));
+  expect(state({ kind: "asking" })).toBe(true);
+  expect(state({ kind: "stopped", reason: "缺钥匙" })).toBe(true);
+  expect(state({ kind: "working", run: "r", machine: "mac-7", since_ms: 0 })).toBe(false);
+  expect(state({ kind: "merged" })).toBe(false);
 });

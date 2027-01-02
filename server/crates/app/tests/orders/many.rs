@@ -59,6 +59,9 @@ async fn one_machine_works_for_two_projects_and_their_numbers_never_mix() {
         tool.place(&PlaceOrder { title: "做一把尺".to_owned(), ..lamp(&key(), "review") }).await.unwrap();
     assert_eq!((first, second.number), (1, 1));
     let (first, second) = (server.finishes(REPO, 1).await, server.finishes(TOOL, 1).await);
+    let (_, projects) = server.admin(Method::GET, "/v1/projects", Value::Null).await;
+    let online: Vec<_> = projects.as_array().unwrap().iter().map(|one| one["online"].clone()).collect();
+    assert_eq!(online, [json!(1), json!(1)], "一台机器给两个项目用，两边都数得到");
     assert_eq!((first.title.as_str(), first.attempts.len()), ("做一盏灯", 1));
     assert_eq!((second.title.as_str(), second.attempts.len()), ("做一把尺", 2));
     assert_eq!(text(&only(github.issues()), "title"), "做一盏灯");
@@ -338,4 +341,31 @@ async fn a_connected_machine_starts_on_a_project_as_soon_as_it_is_given() {
         Some(&json!(["one"])),
         "改整台的设置，不动每个项目的"
     );
+}
+
+#[tokio::test]
+async fn a_card_shows_what_is_going_on_and_faces_come_through_the_factory() {
+    let (github, database) = (workshop().await, Database::new().await);
+    github.allow("writer", "write");
+    let server = Server::with(&github, &database).await;
+    let quiet = server.acting(|_| vec![]);
+    let (_, writer) = server.enter(&github, "writer").await;
+    let number = server.places(&writer, "one").await;
+    server.until(number, "在做", |order| matches!(order.state, OrderState::Working { .. })).await;
+    let (_, projects) = server.sees(&writer, "/v1/projects").await;
+    let doing = json!([{ "order": number, "title": "做一盏灯", "step": "do" }]);
+    assert_eq!((&projects[0]["doing"], &projects[0]["waiting"]), (&doing, &json!([])));
+    drop(quiet);
+
+    let face = async |cookie: &str, login: &str| {
+        let url = format!("{}/v1/faces/{login}", server.url);
+        let reply = browser().get(url).header("cookie", cookie).send().await.unwrap();
+        let kind = reply.headers().get("content-type").map(|kind| kind.to_str().unwrap().to_owned());
+        (reply.status(), kind, reply.bytes().await.unwrap().len())
+    };
+    let (status, kind, size) = face(&writer, "writer").await;
+    assert_eq!((status, kind.as_deref(), size > 1000), (StatusCode::OK, Some("image/png"), true));
+    assert_eq!(face(&writer, "nobody").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(face(&writer, "a%2Fb").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(face("", "writer").await.0, StatusCode::UNAUTHORIZED, "没登录的取不到");
 }

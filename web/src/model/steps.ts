@@ -25,7 +25,9 @@ export function reached<T extends string>(
   steps: readonly Named<T>[],
   step: T,
   now: T,
+  done?: readonly T[],
 ): "past" | "now" | "later" {
+  if (done) return step === now ? "now" : done.includes(step) ? "past" : "later";
   const at = (wanted: T): number => {
     const index = steps.findIndex(({ id }) => id === wanted);
     return index < 0 ? steps.length : index;

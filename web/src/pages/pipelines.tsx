@@ -31,6 +31,8 @@ import {
 import { about } from "../model/order.ts";
 import { lookable } from "../model/shelf.ts";
 import { Big, Small } from "../parts/button.tsx";
+import { GitHubMark } from "../parts/github.tsx";
+import { IconButton } from "../parts/icon.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Count, Field, Segments } from "../parts/field.tsx";
 import { useHere } from "../parts/here.ts";
@@ -92,24 +94,23 @@ export function Pipelines(props: PipelinesProps) {
     <main>
       <div class="head">
         <h1>流水线</h1>
-        <p>流水线保存在项目仓库，会话和评审设置保存在工厂。新订单按生效后的设置执行。</p>
         {admin && (
           <div class="doings">
             {workshop.sessions && (
               <SessionSettings api={api} machines={machines} saved={workshop.sessions} refresh={refresh} />
             )}
             {workshop.review && <ReviewSettings api={api} saved={workshop.review} refresh={refresh} />}
-            <Small
+            <IconButton
+              kind="plus"
+              label="新建一条"
               onClick={() => {
                 start(blank());
               }}
-            >
-              新建一条
-            </Small>
+            />
           </div>
         )}
       </div>
-      {!admin && <p class="hint">只有仓库的管理员能改，你可以看。</p>}
+      {!admin && <p class="hint">只有项目的管理员能改</p>}
       {workshop.proposal && (
         <Waiting api={api} admin={admin} proposal={workshop.proposal} settled={settled} />
       )}
@@ -177,11 +178,11 @@ function Waiting({ api, admin, proposal, settled }: WaitingProps) {
     <section class="banner">
       <div>
         <h2>{proposalText(proposal)}</h2>
-        <p>{problem === "" ? "生效前新订单还走原来的。" : problem}</p>
+        {problem !== "" && <p class="problem">{problem}</p>}
       </div>
       <div class="doings">
         <a class="small" href={proposal.url} target="_blank" rel="noreferrer">
-          去 GitHub 看
+          <GitHubMark />
         </a>
         {admin && (
           <>
@@ -234,7 +235,7 @@ function Bench(props: BenchProps) {
     changed ? wrong.find((flaw) => flaw.field === field && flaw.step === of)?.text : undefined;
   const [first] = changed ? wrong : [];
   const bad = problem !== "" || first !== undefined;
-  const state = !changed ? "" : waiting ? "先处理上面那份没生效的改动，才能保存这一份" : "有改动还没保存";
+  const state = waiting ? "先处理上面那份没生效的改动" : "";
   const said = problem === "" ? (first?.text ?? state) : problem;
   const save = async (): Promise<void> => {
     setBusy(true);
@@ -286,6 +287,20 @@ function Bench(props: BenchProps) {
             }}
           />
         </Field>
+        {admin && !changed && (
+          <div class="bench-tools">
+            <IconButton kind="copy" label="复制一条" onClick={copy} />
+            <IconButton
+              kind="trash"
+              label="删掉这条"
+              danger
+              disabled={waiting}
+              onClick={() => {
+                setDropping(true);
+              }}
+            />
+          </div>
+        )}
       </div>
       <ol class="steps">
         {pipeline.steps.map((one, place) => (
@@ -355,39 +370,21 @@ function Bench(props: BenchProps) {
           refresh={refresh}
         />
       )}
-      {admin && (
+      {admin && changed && (
         <footer>
           <p class={bad ? "problem" : ""}>{said}</p>
-          {!changed && (
-            <>
-              <Small onClick={copy}>复制一条</Small>
-              <Small
-                danger
-                disabled={waiting}
-                onClick={() => {
-                  setDropping(true);
-                }}
-              >
-                删掉这条
-              </Small>
-            </>
-          )}
-          {changed && (
-            <>
-              <Small
-                disabled={busy}
-                onClick={() => {
-                  if (saved) put(undefined);
-                  else void settled();
-                }}
-              >
-                不改了
-              </Small>
-              <Big disabled={busy || waiting || wrong.length > 0} onClick={() => void save()}>
-                {busy ? "正在保存" : "保存"}
-              </Big>
-            </>
-          )}
+          <Small
+            disabled={busy}
+            onClick={() => {
+              if (saved) put(undefined);
+              else void settled();
+            }}
+          >
+            不改了
+          </Small>
+          <Big disabled={busy || waiting || wrong.length > 0} onClick={() => void save()}>
+            {busy ? "正在保存" : "保存"}
+          </Big>
         </footer>
       )}
       {dropping && (
@@ -429,12 +426,7 @@ function Drop({ api, pipeline, running, settled, close }: DropProps) {
   };
   return (
     <Dialog title={`删掉「${pipeline.name}」`} danger onClose={close}>
-      <p>
-        {running > 0
-          ? `现在有 ${running} 张订单在走这条流水线。它们会照原来的做完，新订单不能再选它。`
-          : "现在没有订单在走它。删掉后，新订单不能再选它。"}
-      </p>
-      <p class="hint">删掉也要点一次「马上生效」。用到的 Skill 都留着。</p>
+      {running > 0 && <p>在走它的 {running} 张订单照原来的做完。</p>}
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p />
@@ -551,40 +543,36 @@ function StepForm(props: StepFormProps) {
         )}
         {admin && (
           <div class="moves">
-            <Small
+            <IconButton
+              kind="left"
+              label="往前移"
               disabled={index === 0}
               onClick={() => {
                 put(moveStep(draft, index, index - 1));
               }}
-            >
-              往前移
-            </Small>
-            <Small
+            />
+            <IconButton
+              kind="right"
+              label="往后移"
               disabled={index === pipeline.steps.length - 1}
               onClick={() => {
                 put(moveStep(draft, index, index + 1));
               }}
-            >
-              往后移
-            </Small>
-            <Small
+            />
+            <IconButton
+              kind="trash"
+              label="删掉这一步"
               danger
               disabled={pipeline.steps.length === 1}
               onClick={() => {
                 put(removeStep(draft, index));
                 select(pipeline.steps[index - 1]?.id ?? pipeline.steps[index + 1]?.id ?? "");
               }}
-            >
-              删掉这一步
-            </Small>
+            />
           </div>
         )}
       </div>
-      {step.human ? (
-        <p class="hint">走到这一步，订单会停下来，在看板上标黄等你。你看过前面交的东西，满意就往下走。</p>
-      ) : (
-        <SkillField {...props} change={change} />
-      )}
+      {!step.human && <SkillField {...props} change={change} />}
     </div>
   );
 }
@@ -609,7 +597,7 @@ function ModelField({ api, admin, machines, pipeline, step, chosen, refresh }: M
     await refresh();
     return undefined;
   };
-  const hint = online.length === 0 ? "没有机器在线，看不到有哪些模型" : "选了马上生效，不用保存";
+  const hint = online.length === 0 ? "没有机器在线" : undefined;
   return (
     <Field name="用什么模型" hint={admin ? hint : undefined}>
       <button

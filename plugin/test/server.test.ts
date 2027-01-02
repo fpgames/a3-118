@@ -106,7 +106,9 @@ const say = async (text: string, continues?: string, expects: FileKind[] = []): 
   return (await admin(SayReply, "/v1/admin/say", body)).run;
 };
 
-function network(token: string): Pick<Cindy, "server" | "open" | "read" | "close" | "post" | "uploadFile"> {
+function network(
+  token: string,
+): Pick<Cindy, "server" | "computer" | "open" | "read" | "close" | "post" | "uploadFile"> {
   const lines = new Map<string, { text: string; closed: boolean; stop: AbortController }>();
   const plain = (url: string) => url.replace("https://", "http://");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -143,6 +145,7 @@ function network(token: string): Pick<Cindy, "server" | "open" | "read" | "close
       lines.get(connection)?.stop.abort();
       return Promise.resolve();
     },
+    computer: () => Promise.resolve("Studio-2"),
     post: async (url, body) => {
       try {
         const response = await fetch(plain(url), { method: "POST", headers, body });

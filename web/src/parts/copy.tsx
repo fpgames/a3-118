@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { Small } from "./button.tsx";
+import { Icon } from "./icon.tsx";
 
 interface CopyProps {
   readonly label: string;
@@ -28,5 +29,25 @@ export function Copy({ label, text }: CopyProps) {
       <code>{text}</code>
       <CopyButton text={text} />
     </div>
+  );
+}
+
+export function CopyChip({ label, text }: CopyProps) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      class={`chip ${copied ? "done" : ""}`}
+      title={`复制${label}`}
+      aria-label={`复制${label} ${text}`}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+        })
+      }
+    >
+      <code>{text.replace("https://", "")}</code>
+      <Icon kind={copied ? "check" : "copy"} />
+    </button>
   );
 }

@@ -41,7 +41,9 @@ use crate::{
     Access, Arrange, Call, Checkout, Directory, Following, Local, Request, Requests, Standing, Surroundings,
     Told, Trouble,
     code::{CodeCall, CodeSource, Package, READ},
-    convert, house,
+    convert,
+    faces::{Faces, face},
+    house,
     knocks::{Knock, Knocks, Unheard},
     login::{Passes, forget},
     reply::Problem,
@@ -69,6 +71,7 @@ pub(crate) struct Gate {
     random: Arc<dyn Fn() -> String + Send + Sync>,
     code: Option<CodeSource>,
     knocks: Knocks,
+    pub faces: Option<Faces>,
 }
 
 pub(crate) struct Admin;
@@ -100,7 +103,7 @@ struct Chosen(RepoId);
 pub(crate) type Body<T> = Result<Json<T>, JsonRejection>;
 
 pub fn router(access: Access, requests: Requests, surroundings: Surroundings) -> Router {
-    let Surroundings { now_ms, random, web, files, code, round } = surroundings;
+    let Surroundings { now_ms, random, web, files, code, round, faces } = surroundings;
     let passes = Passes::new(access.admin(), round);
     let api = Router::new()
         .route("/healthz", get(async || "ok"))
@@ -119,7 +122,8 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
         .route("/v1/probes/{token}", post(probed))
         .route("/v1/work", get(listen))
         .route("/v1/knock", post(knock))
-        .route("/v1/knocks", get(knocks))
+        .route("/v1/faces/{login}", get(face))
+        .route("/v1/knocks", get(knocks).post(listen_again))
         .route("/v1/knocks/{number}", post(admit).delete(turn_away))
         .route("/v1/runs/{run}/session", post(attach))
         .route("/v1/runs/{run}/prompt", post(prompted))
@@ -174,6 +178,7 @@ pub fn router(access: Access, requests: Requests, surroundings: Surroundings) ->
             random,
             code,
             knocks: Knocks::default(),
+            faces,
         });
     let api = Router::new().fallback_service(MapRequestLayer::new(narrow).layer(behind(api, web)));
     dressed(api, &policy(files.as_deref(), None))
@@ -1001,18 +1006,29 @@ async fn join(
     Ok(Json(wire::Joined { code }))
 }
 
-async fn knock(State(gate): State<Gate>, headers: HeaderMap) -> Result<Json<wire::Knocked>, Problem> {
+async fn knock(
+    State(gate): State<Gate>,
+    headers: HeaderMap,
+    body: Whole,
+) -> Result<Json<wire::Knocked>, Problem> {
     let key = gate.access.stranger(&headers).ok_or(Problem::Unauthorized)?;
-    let number = gate.knocks.hear(&key, (gate.now_ms)()).map_err(|unheard| match unheard {
-        Unheard::TurnedAway => Problem::Unauthorized,
-        Unheard::Crowded => Problem::Crowded,
-    })?;
+    let name = serde_json::from_slice(&body).ok().and_then(|wire::Knock { name }| name);
+    let number =
+        gate.knocks.hear(&key, name.as_deref(), (gate.now_ms)()).map_err(|unheard| match unheard {
+            Unheard::TurnedAway => Problem::Unauthorized,
+            Unheard::Crowded => Problem::Crowded,
+        })?;
     Ok(Json(wire::Knocked { number }))
 }
 
 async fn knocks(_: Owner, State(gate): State<Gate>) -> Json<Vec<wire::KnockView>> {
     let waiting = gate.knocks.waiting((gate.now_ms)()).into_iter();
-    Json(waiting.map(|Knock { number, since_ms }| wire::KnockView { number, since_ms }).collect())
+    Json(waiting.map(|Knock { number, name, since_ms }| wire::KnockView { number, name, since_ms }).collect())
+}
+
+async fn listen_again(owner: Owner, State(gate): State<Gate>) -> Json<Vec<wire::KnockView>> {
+    gate.knocks.listen_again((gate.now_ms)());
+    knocks(owner, State(gate)).await
 }
 
 async fn admit(
@@ -1342,6 +1358,7 @@ mod tests {
             files: None,
             code: None,
             round: 1,
+            faces: None,
         };
         let service = router(access, requests, surroundings);
         let request = HttpRequest::get("/v1/work")

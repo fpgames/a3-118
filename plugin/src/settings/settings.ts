@@ -51,7 +51,7 @@ async function refresh(): Promise<void> {
   form.hidden = current !== undefined;
   connected.hidden = current === undefined;
   server.textContent = current?.host ?? "";
-  if (!current) status.textContent = "填工厂的地址，点连接。密钥会自动生成，不用抄";
+  if (!current) status.textContent = "";
   channel.postMessage({ type: "ask" } satisfies Message);
 }
 
@@ -91,10 +91,10 @@ function show(message: Message): void {
       status.textContent = "正在连接";
       return;
     case "knocking":
-      status.textContent = `短号 ${state.number}。到工厂的「机器」页，核对是这个号再点同意`;
+      status.textContent = `短号 ${state.number}，到工厂的机器页点同意`;
       return;
     case "online":
-      status.textContent = `已连上，这台机器叫 ${state.machine}`;
+      status.textContent = `已连上，叫 ${state.machine}`;
       return;
     case "offline":
       status.textContent = `没连上，会自动再试。${state.reason}`;

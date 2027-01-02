@@ -515,9 +515,12 @@ async fn play(client: Arc<Client>, github: GitHub) {
 }
 
 async fn knock(http: reqwest::Client) {
+    let named = json!({ "name": "Desk-3F" });
     loop {
-        let code = format!("a3k_{}", "7".repeat(64));
-        drop(http.post(format!("{URL}/v1/knock")).bearer_auth(code).send().await);
+        for (key, about) in [("7", &named), ("5", &json!({}))] {
+            let code = format!("a3k_{}", key.repeat(64));
+            drop(http.post(format!("{URL}/v1/knock")).bearer_auth(code).json(about).send().await);
+        }
         sleep(Duration::from_secs(3)).await;
     }
 }

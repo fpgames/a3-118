@@ -1,6 +1,13 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Api } from "../api/api.ts";
-import type { AttemptView, EventView, FileView, OrderView, PipelineView } from "../generated/protocol.ts";
+import { freshKey, why, type Api } from "../api/api.ts";
+import type {
+  AttemptView,
+  EventView,
+  FileView,
+  OrderView,
+  PipelineView,
+  CommandKind,
+} from "../generated/protocol.ts";
 import {
   amount,
   doorway,
@@ -8,7 +15,7 @@ import {
   isUnstarted,
   moment,
   mood,
-  returns,
+  saysItself,
   size,
   status,
   tell,
@@ -16,9 +23,11 @@ import {
   worthTelling,
 } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
+import { GitHubMark } from "../parts/github.tsx";
 import { useHere } from "../parts/here.ts";
-import { go, useNow, usePhone } from "../parts/hooks.ts";
-import { useSize } from "../parts/plate.tsx";
+import { go, useNow, usePhone, useSize } from "../parts/hooks.ts";
+import { Icon, IconButton } from "../parts/icon.tsx";
+import { Light } from "../parts/light.tsx";
 import { Ask, type Question } from "./ask.tsx";
 import { Checks } from "./checks.tsx";
 import { Flow } from "./flow.tsx";
@@ -27,7 +36,12 @@ import { Reply } from "./reply.tsx";
 import { Said } from "./said.tsx";
 
 const ROOMY = 1_000;
-const MARKS = { passed: ["通过", "good"], failed: ["没过", "bad"], untested: ["没测", "warn"] } as const;
+const MARKS = {
+  passed: ["passed", "通过"],
+  failed: ["failed", "没过"],
+  untested: ["unknown", "没测"],
+} as const;
+const OUTCOMES = { passed: "passed", rejected: "failed", blocked: "unknown" } as const;
 
 interface DetailProps {
   readonly api: Api;
@@ -52,24 +66,29 @@ export function Detail({ api, order, repo, pipelines, other, heard, put }: Detai
       setQuestion(next);
     };
   };
-  const may = (kind: Question): boolean => can.includes(kind);
+  const [trouble, setTrouble] = useState("");
+  const may = (kind: CommandKind): boolean => can.includes(kind);
+  const tell = async (kind: "pause" | "resume"): Promise<void> => {
+    const answer = await api.command(order.number, freshKey("cmd"), { kind });
+    if (answer.kind === "ok") put(answer.value);
+    setTrouble(answer.kind === "ok" ? "" : why(answer));
+  };
+  const handed = order.attempts.some((attempt) => attempt.step === step || attempt.back === step);
   return (
     <main class="detail">
       <div class="title">
-        <button
-          type="button"
-          class="back"
+        <IconButton
+          kind="left"
+          label="回看板"
           onClick={() => {
             go(here(`/p/${pipeline.id}`));
           }}
-        >
-          ‹ 看板
-        </button>
+        />
         <h1>
           <em>#{order.number}</em>
           {order.title}
         </h1>
-        <b class={`label ${mood(order)}`}>{status(order, nowMs)}</b>
+        {!saysItself(order) && <b class={`label ${mood(order)}`}>{status(order, nowMs)}</b>}
         <div class="doings">
           <a class="small" href={`${repo}/issues/${order.number}`} target="_blank" rel="noreferrer">
             Issue
@@ -80,8 +99,10 @@ export function Detail({ api, order, repo, pipelines, other, heard, put }: Detai
             </a>
           )}
           {may("say") && <Small onClick={ask("say")}>说一句</Small>}
-          {may("pause") && <Small onClick={ask("pause")}>暂停</Small>}
-          {may("resume") && <Small onClick={ask("resume")}>继续</Small>}
+          {may("pause") && (
+            <IconButton kind="pause" label="做完这一步就停" onClick={() => void tell("pause")} />
+          )}
+          {may("resume") && <IconButton kind="play" label="接着做" onClick={() => void tell("resume")} />}
           {may("cancel") && (
             <Small danger onClick={ask("cancel")}>
               撤销
@@ -89,6 +110,7 @@ export function Detail({ api, order, repo, pipelines, other, heard, put }: Detai
           )}
         </div>
       </div>
+      {trouble !== "" && <p class="problem">{trouble}</p>}
       {order.ci && <Checks ci={order.ci} page={`${repo}/pull/${order.pull ?? ""}/checks`} />}
       <Banner order={order} ask={ask} />
       {isUnstarted(order) && (
@@ -110,8 +132,14 @@ export function Detail({ api, order, repo, pipelines, other, heard, put }: Detai
       <Said remarks={(order.remarks ?? []).filter(({ seen }) => !seen)} />
       <Flow order={order} nowMs={nowMs} chosen={step} choose={setPicked} />
       <div class="columns">
-        <Work key={step} order={order} step={step} repo={repo} />
-        <Side api={api} order={order} heard={heard} nowMs={nowMs} />
+        {handed ? (
+          <Work key={step} order={order} step={step} repo={repo} />
+        ) : (
+          <section class="panel body words">
+            <Words order={order} />
+          </section>
+        )}
+        <Side api={api} order={order} heard={heard} nowMs={nowMs} told={!handed} />
       </div>
       {question && (
         <Ask
@@ -141,18 +169,17 @@ function Merging({ order: { merging, can }, ask }: MergingProps) {
       <section class="banner">
         <div>
           <h2>正在合并</h2>
-          <p>{merging?.by} 点了合并。工厂正在把它合进主线，合好会自己变成「已合并」。</p>
         </div>
       </section>
     );
   return (
     <section class="banner bad">
       <div>
-        <h2>没合上，等你处理</h2>
+        <h2>没合上</h2>
         <p>{merging.problem}</p>
       </div>
       <div class="doings">
-        {can.includes("back") && <Small onClick={ask("back")}>写意见，退回</Small>}
+        {can.includes("back") && <Small onClick={ask("back")}>退回</Small>}
         {can.includes("merge") && <Big onClick={ask("merge")}>再合一次</Big>}
       </div>
     </section>
@@ -178,11 +205,11 @@ function Banner({ order, ask }: BannerProps) {
       return (
         <section class="banner bad">
           <div>
-            <h2>停在「{name}」，等你处理</h2>
-            <p>{state.reason}</p>
+            <h2>停在「{name}」</h2>
+            <p>{state.reason.replace(`「${name}」做不了。`, "")}</p>
           </div>
           <div class="doings">
-            {can.includes("back") && <Small onClick={ask("back")}>退回到…</Small>}
+            {can.includes("back") && <Small onClick={ask("back")}>退回</Small>}
             <Big onClick={ask("retry")}>重试</Big>
           </div>
         </section>
@@ -192,10 +219,9 @@ function Banner({ order, ask }: BannerProps) {
         <section class="banner">
           <div>
             <h2>「{name}」，等你看</h2>
-            <p>看过前面交的东西，满意就往下走，不满意就写意见退回去。</p>
           </div>
           <div class="doings">
-            <Small onClick={ask("back")}>写意见，退回</Small>
+            <Small onClick={ask("back")}>退回</Small>
             <Big onClick={ask("approve")}>满意</Big>
           </div>
         </section>
@@ -223,7 +249,7 @@ function Banner({ order, ask }: BannerProps) {
               )}
             </div>
             <div class="doings">
-              {can.includes("back") && <Small onClick={ask("back")}>退回开发</Small>}
+              {can.includes("back") && <Small onClick={ask("back")}>退回</Small>}
               {can.includes("retry") && <Big onClick={ask("retry")}>重新评审</Big>}
               {can.includes("merge") && <Big onClick={ask("merge")}>合并</Big>}
             </div>
@@ -233,16 +259,10 @@ function Banner({ order, ask }: BannerProps) {
       return (
         <section class="banner good">
           <div>
-            <h2>全部做完了，等{can.includes("merge") ? "你" : "主人"}合并</h2>
-            <p>
-              {returns(order) > 0 ? `中间退回过 ${returns(order)} 次。` : ""}
-              {can.includes("merge")
-                ? "看过没问题就合并，工厂会把它合进主线。"
-                : "只有工厂的主人能在这里合并。"}
-            </p>
+            <h2>做完了，等{can.includes("merge") ? "你" : "工厂的主人"}合并</h2>
           </div>
           <div class="doings">
-            {can.includes("back") && <Small onClick={ask("back")}>写意见，退回</Small>}
+            {can.includes("back") && <Small onClick={ask("back")}>退回</Small>}
             {can.includes("merge") && <Big onClick={ask("merge")}>合并</Big>}
           </div>
         </section>
@@ -253,9 +273,12 @@ function Banner({ order, ask }: BannerProps) {
         <section class="banner">
           <div>
             <h2>
-              「{name}」的会话停下来，{status(order, 0)}
+              「{name}」{status(order, 0)}
             </h2>
-            <p>会话在 {state.machine} 上弹了一张卡片。去 Cindy 里点掉，它就自己接着做，这里不用再操作。</p>
+            <span class="stat small-stat" title="在哪台机器上">
+              <Icon kind="monitor" />
+              {state.machine}
+            </span>
           </div>
           <div class="doings">
             <Big
@@ -292,12 +315,7 @@ function Work({ order, step, repo }: WorkProps) {
   const [chosen, setChosen] = useState<string>();
   const shown = all.find((attempt) => attempt.run === chosen) ?? all[0];
   const name = (id: string): string => order.pipeline.steps.find((step) => step.id === id)?.name ?? id;
-  if (!shown)
-    return (
-      <section class="panel body">
-        <p class="empty">「{name(step)}」还没有交过东西。</p>
-      </section>
-    );
+  if (!shown) return null;
   return (
     <section class="panel">
       <header class="panel-head">
@@ -312,10 +330,8 @@ function Work({ order, step, repo }: WorkProps) {
                 setChosen(attempt.run);
               }}
             >
-              {attempt.step === step
-                ? `第 ${attempt.number} 次`
-                : `「${name(attempt.step)}」的意见 ${attempt.number}`}
-              <em class={attempt.verdict}>{verdict(attempt)}</em>
+              {attempt.step === step ? `第 ${attempt.number} 次` : `${name(attempt.step)} ${attempt.number}`}
+              <Light kind={OUTCOMES[attempt.verdict]} label={verdict(attempt)} />
             </button>
           ))}
         </div>
@@ -343,14 +359,19 @@ function Handed({ attempt, changes }: HandedProps) {
   return (
     <div ref={ref} class={`body ${split ? "split" : ""}`}>
       {note !== "" && <p class="say">{note}</p>}
-      {typeof used === "string" && <p class="hint">用的模型：{used}</p>}
+      {typeof used === "string" && (
+        <span class="stat small-stat" title="用的模型">
+          <Icon kind="chip" />
+          {used}
+        </span>
+      )}
       {code && (
         <a class="line" href={changes} target="_blank" rel="noreferrer">
           <span>
-            看改了什么
+            改动
             <small>{amount(code)}</small>
           </span>
-          <b>去 GitHub</b>
+          <GitHubMark />
         </a>
       )}
       <div>
@@ -383,14 +404,14 @@ function Handed({ attempt, changes }: HandedProps) {
       <div class={checks.length > 0 && rest.length > 0 ? "two" : ""}>
         {checks.length > 0 && (
           <section>
-            <h2>检查结果</h2>
+            <h2>检查</h2>
             {checks.map(({ what, verdict: how, note: more }, index) => (
               <div class="line" key={index}>
                 <span>
                   {what}
                   {more !== undefined && more !== "" && <small>{more}</small>}
                 </span>
-                <b class={MARKS[how][1]}>{MARKS[how][0]}</b>
+                <Light kind={MARKS[how][0]} label={MARKS[how][1]} />
               </div>
             ))}
           </section>
@@ -429,17 +450,52 @@ function Look({ run, file }: { readonly run: string; readonly file: FileView }) 
   );
 }
 
+function Words({ order }: { readonly order: OrderView }) {
+  const after = order.look?.after;
+  const words = [
+    ["要做什么", order.want],
+    ["不做什么", order.skip],
+    ["怎么算做好", order.done],
+    ...(typeof after === "number" ? [["接着哪张做", `#${after}`]] : []),
+  ];
+  return (
+    <>
+      <span class="stat small-stat" title="谁下的单">
+        <Icon kind="person" />
+        {order.by}
+      </span>
+      {words.map(([name, text]) => (
+        <div class="word" key={name}>
+          <h3>{name}</h3>
+          <p>{text}</p>
+        </div>
+      ))}
+      <Said remarks={order.remarks ?? []} />
+      {(order.answers ?? []).map(({ number, question, by, text }) => (
+        <div class="word" key={number}>
+          <h3>{question}</h3>
+          <p>
+            {by}：{text}
+          </p>
+        </div>
+      ))}
+    </>
+  );
+}
+
 interface SideProps {
   readonly api: Api;
   readonly order: OrderView;
   readonly heard: number;
   readonly nowMs: number;
+  readonly told: boolean;
 }
 
-function Side({ api, order, heard, nowMs }: SideProps) {
+function Side({ api, order, heard, nowMs, told }: SideProps) {
   const [events, setEvents] = useState<readonly EventView[]>([]);
-  const [trouble, setTrouble] = useState("正在取…");
-  const [tab, setTab] = useState<"news" | "words">("news");
+  const [trouble, setTrouble] = useState("");
+  const [picked, setTab] = useState<"news" | "words">("news");
+  const tab = told ? "news" : picked;
   useEffect(() => {
     let current = true;
     void api.events(order.number).then((answer) => {
@@ -464,41 +520,22 @@ function Side({ api, order, heard, nowMs }: SideProps) {
   );
   return (
     <section class="panel side">
-      <header class="panel-head">
-        <div class="tries">
-          {choice("news", "动态")}
-          {choice("words", "下单原话")}
-        </div>
-      </header>
+      {!told && (
+        <header class="panel-head">
+          <div class="tries">
+            {choice("news", "动态")}
+            {choice("words", "原话")}
+          </div>
+        </header>
+      )}
       <div class="body">
         {tab === "news" && trouble !== "" && <p class="hint">{trouble}</p>}
-        {tab === "news"
-          ? worthTelling(events).map((event, index) => (
-              <div class={`event ${index === 0 && mood(order) !== "gone" ? "new" : ""}`} key={event.seq}>
-                <time>{moment(event.at_ms, nowMs)}</time>
-                <p>{tell(event, order)}</p>
-              </div>
-            ))
-          : [
-              ["要做什么", order.want],
-              ["不做什么", order.skip],
-              ["怎么算做好", order.done],
-              ["谁下的单", order.by],
-              ...(typeof order.look?.after === "number" ? [["接着哪张做", `#${order.look.after}`]] : []),
-            ].map(([name, text]) => (
-              <div class="word" key={name}>
-                <h3>{name}</h3>
-                <p>{text}</p>
-              </div>
-            ))}
-        {tab === "words" && <Said remarks={order.remarks ?? []} />}
-        {tab === "words" &&
-          (order.answers ?? []).map(({ number, question, by, text }) => (
-            <div class="word" key={number}>
-              <h3>做的时候问过：{question}</h3>
-              <p>
-                {by} 答：{text}
-              </p>
+        {tab === "words" && <Words order={order} />}
+        {tab === "news" &&
+          worthTelling(events).map((event, index) => (
+            <div class={`event ${index === 0 && mood(order) !== "gone" ? "new" : ""}`} key={event.seq}>
+              <time>{moment(event.at_ms, nowMs)}</time>
+              <p>{tell(event, order)}</p>
             </div>
           ))}
       </div>

@@ -711,7 +711,11 @@ pub(crate) fn given(machines: Vec<wire::GiveMachine>) -> Result<Given, NameError
 }
 
 pub(crate) fn project_view(found: Summary, admin: bool) -> wire::ProjectView {
-    let Summary { repo, shop: front, working, asking, waiting, machines } = found;
+    let Summary { repo, shop: front, working, asking, waiting, doing, machines, online } = found;
+    let listed = |orders: Vec<(OrderId, String, String)>| {
+        let orders = orders.into_iter();
+        orders.map(|(OrderId(order), title, step)| wire::Waiting { order, title, step }).collect()
+    };
     let wire::Shop { repo_url, pipelines, problem, .. } = shop(front);
     wire::ProjectView {
         repo: repo.to_string(),
@@ -719,11 +723,10 @@ pub(crate) fn project_view(found: Summary, admin: bool) -> wire::ProjectView {
         admin,
         working,
         asking,
-        waiting: waiting
-            .into_iter()
-            .map(|(OrderId(order), title, step)| wire::Waiting { order, title, step })
-            .collect(),
+        waiting: listed(waiting),
+        doing: listed(doing),
         machines: machines.iter().map(ToString::to_string).collect(),
+        online,
         pipelines: pipelines.into_iter().map(|pipeline| pipeline.name).collect(),
         problem,
     }

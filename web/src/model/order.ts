@@ -122,13 +122,10 @@ export function ago(atMs: number, nowMs: number): string {
   return hours < 24 ? `${hours} 小时前` : `${Math.floor(hours / 24)} 天前`;
 }
 
-export function progress(order: OrderView): string | undefined {
-  const { steps } = order.pipeline;
-  if (isRouteOpen(order)) return "流水线等工头来定";
-  if (steps.length < 2) return undefined;
-  if (order.state.kind === "ready" || order.state.kind === "merged") return `${steps.length} 步都做完了`;
-  const at = isUnstarted(order) ? -1 : steps.findIndex((step) => step.id === order.step);
-  return at < 0 ? `共 ${steps.length} 步` : `第 ${at + 1} 步，共 ${steps.length} 步`;
+export function saysItself(order: OrderView): boolean {
+  const { state } = order;
+  if (isUnstarted(order) || ["asking", "stopped", "ready"].includes(state.kind)) return true;
+  return state.kind === "working" && Boolean(state.prompt ?? state.asked);
 }
 
 const WAITS: Readonly<Record<Wait, string>> = {
@@ -350,7 +347,11 @@ export function size(bytes: number): string {
 }
 
 export const worthTelling = (events: readonly EventView[]): readonly EventView[] =>
-  events.toReversed().filter(({ news }, index) => news.kind !== "queued" || index === 0);
+  events.toReversed().filter(({ news }, index, all) => {
+    const next = all[index - 1]?.news;
+    const told = next?.kind === "stopped" && news.kind === "delivered" && news.note !== "";
+    return (news.kind !== "queued" || index === 0) && !(told && next.reason.includes(news.note));
+  });
 
 const DEEDS: Readonly<Record<CommandKind, string>> = {
   approve: "满意，往下走",

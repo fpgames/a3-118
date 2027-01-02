@@ -984,7 +984,9 @@ pub struct ProjectView {
     pub working: usize,
     pub asking: usize,
     pub waiting: Vec<Waiting>,
+    pub doing: Vec<Waiting>,
     pub machines: Vec<String>,
+    pub online: usize,
     pub pipelines: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -1044,8 +1046,16 @@ pub struct Knocked {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Knock {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KnockView {
     pub number: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub since_ms: u64,
 }
 
@@ -1401,6 +1411,7 @@ pub struct Protocol {
     pub tuning: Tuning,
     pub join_machine: JoinMachine,
     pub joined: Joined,
+    pub knock: Knock,
     pub knocked: Knocked,
     pub knock_view: KnockView,
     pub chosen: Chosen,

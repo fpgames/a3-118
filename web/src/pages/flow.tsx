@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { OrderView } from "../generated/protocol.ts";
 import { cells, clock, isUnstarted, lastOf, mood, status, verdict, type Cell } from "../model/order.ts";
 import { usePhone } from "../parts/hooks.ts";
+import { Icon } from "../parts/icon.tsx";
 
 const SIGNS: Readonly<Partial<Record<Cell, string>>> = { done: "✓", bad: "!" };
 
@@ -53,13 +54,14 @@ export function Flow({ order, nowMs, chosen, choose }: FlowProps) {
             place={index + 1}
             name={step.name}
             cell={cells(order)[index] ?? "rest"}
-            about={say(order, step.id, step.human, step.team, nowMs)}
+            about={say(order, step.id, step.human, nowMs)}
+            human={step.human}
             chosen={chosen === step.id}
             choose={choose}
           />
         </Fragment>
       ))}
-      <svg class="shapes backs" aria-hidden="true">
+      <svg class="backs" aria-hidden="true">
         {arcs.map(({ path, head, label, x, y }) => (
           <g key={path}>
             <path d={path} stroke-dasharray="8 6" />
@@ -76,19 +78,15 @@ export function Flow({ order, nowMs, chosen, choose }: FlowProps) {
   );
 }
 
-function say(order: OrderView, id: string, human: boolean, team: boolean, nowMs: number): string {
-  const [last, who] = [lastOf(order, id), human ? "你" : team ? "协同会话" : "主会话"];
-  if (order.step === id && order.state.kind === "working" && mood(order) === "working") {
-    const number = order.attempts.filter((attempt) => attempt.step === id).length + 1;
-    return `第 ${number} 次 · 在做 ${clock(nowMs - order.state.since_ms)}`;
-  }
+function say(order: OrderView, id: string, human: boolean, nowMs: number): string {
+  const last = lastOf(order, id);
+  if (order.step === id && order.state.kind === "working" && mood(order) === "working")
+    return clock(nowMs - order.state.since_ms);
   if (order.step === id && mood(order) === "asking" && !isUnstarted(order)) return status(order, nowMs);
-  if (!last) return human ? "停下来等你" : who;
-  return human
-    ? last.note === ""
-      ? verdict(last)
-      : last.note
-    : `第 ${last.number} 次${verdict(last)} · ${who}`;
+  if (!last) return "";
+  if (human && last.note !== "") return last.note;
+  if (last.verdict !== "passed") return verdict(last);
+  return last.number > 1 ? `第 ${last.number} 次` : "";
 }
 
 function arc(row: HTMLElement, pair: string, times: number, index: number, phone: boolean): readonly Arc[] {
@@ -118,12 +116,13 @@ interface NodeProps {
   readonly place: number;
   readonly name: string;
   readonly about: string;
+  readonly human: boolean;
   readonly cell: Cell;
   readonly chosen: boolean;
   readonly choose: (step: string) => void;
 }
 
-function Node({ id, place, name, about, cell, chosen, choose }: NodeProps) {
+function Node({ id, place, name, about, human, cell, chosen, choose }: NodeProps) {
   return (
     <button
       type="button"
@@ -137,8 +136,9 @@ function Node({ id, place, name, about, cell, chosen, choose }: NodeProps) {
       <i aria-hidden="true">{SIGNS[cell] ?? place}</i>
       <span>
         <b>{name}</b>
-        <small>{about}</small>
+        {about !== "" && <small>{about}</small>}
       </span>
+      {human && <Icon kind="person" />}
     </button>
   );
 }

@@ -737,7 +737,9 @@ export const ProjectView = z.object({
   working: z.int().nonnegative(),
   asking: z.int().nonnegative(),
   waiting: z.array(Waiting),
+  doing: z.array(Waiting),
   machines: z.array(z.string()),
+  online: z.int().nonnegative(),
   pipelines: z.array(z.string()),
   problem: z.string().nullable().optional(),
 });
@@ -832,10 +834,17 @@ export type JoinMachine = z.infer<typeof JoinMachine>;
 export const Joined = z.object({ code: z.string() });
 export type Joined = z.infer<typeof Joined>;
 
+export const Knock = z.object({ name: z.string().nullable().optional() });
+export type Knock = z.infer<typeof Knock>;
+
 export const Knocked = z.object({ number: z.string() });
 export type Knocked = z.infer<typeof Knocked>;
 
-export const KnockView = z.object({ number: z.string(), since_ms: z.int().nonnegative() });
+export const KnockView = z.object({
+  number: z.string(),
+  name: z.string().nullable().optional(),
+  since_ms: z.int().nonnegative(),
+});
 export type KnockView = z.infer<typeof KnockView>;
 
 export const Chosen = z.object({

@@ -12,7 +12,7 @@
 |---|---|
 | `src/api` | `live.ts`，听事件、取订单、断线重连。`api.ts`，每个接口 |
 | `src/model` | `order.ts`，订单放哪条泳道、显示什么字。`factory.ts`，机器的说法、流水线的草稿和哪里没写对。`shelf.ts`，模型怎么分类、怎么搜。`permissions.ts`，所选模型和执行引擎的权限下拉选项。`project.ts`，项目怎么排、机器准备到哪一步。`steps.ts`，安装和开工前各有哪几步 |
-| `src/parts` | `shape.ts`，撕边的形状。`stage.tsx`，背景。`menu.tsx`，下拉。`field.tsx`，表单里的一项。`here.ts`，现在在哪个项目里。`qr.tsx`，二维码。`rail.tsx`，走到第几步 |
+| `src/parts` | `stage.tsx`，背景。`menu.tsx`，下拉。`field.tsx`，表单里的一项。`here.ts`，现在在哪个项目里。`qr.tsx`，二维码。`rail.tsx`，走到第几步。`icon.tsx`，线条图标和图标按钮。`face.tsx`，头像。`knocks.ts`，等着接入的电脑 |
 | `src/pages` | `board.tsx`，看板。`detail.tsx`，订单详情。`reply.tsx`，回答会话的问题。`said.tsx`，下单以后又说的话。`foreman.tsx`，工头看到哪了、为什么拦下来。`place.tsx`，下单。`projects.tsx`，项目和加项目。`machines.tsx`，所有机器。`topology.tsx`，工厂主人在 `/topology` 看每台机器正在做的订单和网络情况。`readiness.tsx`，一个项目的机器准备得怎样。`pipelines.tsx`，流水线。`review.tsx`，正式 PR 评审设置。`sessions.tsx`，开发和独立评审的会话设置。`models.tsx`，选模型。`install.tsx`，第一次打开时的安装。`begin.tsx`，装完以后带着走到下第一张单。`settings.tsx`，工厂的设置和重置。`digits.tsx`，绑定验证码。`files.tsx`，填存储 |
 | `src/generated` | 从 Server 生成的类型，不手改 |
 | `style.css` | 颜色、字号和手机上的排法。颜色只在最上面定 |

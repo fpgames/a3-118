@@ -12,10 +12,10 @@
 |---|---|
 | `crates/core` | `works.rs`，几个项目怎么共用机器。`factory.rs`，一个项目里派活和收结果的规矩。`orders.rs`，一张订单怎么往下走。`review.rs`，正式 PR 的评审和合并授权。`look.rs` 和 `orders/gaze.rs`，工头看什么、怎么读它的结论。`pipeline.rs`，流水线怎么写、错在哪、怎么改。`machine.rs`，机器设置、模型和会话权限。`news.rs`，有哪些事件。只是计算 |
 | `crates/store` | `lib.rs`，存和取。`migrations/`，表的样子 |
-| `crates/github` | `workspace.rs`，读写工作仓库。`review.rs` 和 `review/gate.rs`，核对正式 PR、发评审意见、查 CI 和合并条件。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`warehouse.rs`，替机器和 Git LFS 的存储打交道。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`app.rs`，新建 GitHub App。`safe.rs`，加密。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写 |
+| `crates/github` | `workspace.rs`，读写工作仓库。`review.rs` 和 `review/gate.rs`，核对正式 PR、发评审意见、查 CI 和合并条件。`workshop.rs`，把流水线的改动开成 PR、合并。`mirror.rs`，替机器拉代码。`warehouse.rs`，替机器和 Git LFS 的存储打交道。`depot.rs`，查机器交来的代码，推到订单的分支。`seal.rs`，签名。`public.rs`，拦下不能公开的内容。`door.rs`，用 GitHub 登录。`app.rs`，新建 GitHub App。`safe.rs`，加密。`keyring.rs`，向 GitHub 要临时钥匙。`wallet.rs`，存登录凭据，替下单的人写。`faces.rs`，取头像 |
 | `crates/files` | `storage.rs`，给对象存储签临时链接、核对传到没有。`config.rs`，存储怎么配 |
 | `crates/protocol` | `lib.rs`，和插件往来的全部类型。改完运行 `npm run types` |
-| `crates/gateway` | `transport.rs`，通讯接口和默认的 HTTP + SSE 实现。 `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码和推代码的入口。`login.rs`，认出登录的人。`install.rs`，还没装好时的接口。`house.rs`，设置和重置的接口 |
+| `crates/gateway` | `transport.rs`，通讯接口和默认的 HTTP + SSE 实现。 `routes.rs`，接口。`access.rs`，认出机器和管理口令。`code.rs`，拉代码和推代码的入口。`login.rs`，认出登录的人。`install.rs`，还没装好时的接口。`house.rs`，设置和重置的接口。`knocks.rs`，等着接入的电脑 |
 | `crates/app` | `premises.rs`，照数据库里的设置开门，重置或换设置后重新开。`install.rs`，一步步装好。`house.rs`，改设置、验证码和重置。`book.rs`，有哪些设置。`digits.rs`，6 位验证码。`serve.rs`，选择通讯实现。`engine.rs`，主循环。`network.rs`，按机器记录通讯往返耗时和重连。`supply.rs`，替每个项目拉代码和推代码。`clerk.rs`，排队写 GitHub，失败了重试。`feed.rs`，把事件发给在听的人。`main.rs`，命令行。`examples/demo.rs`，本机演示 |
 | `crates/fake` | 测试用的假 GitHub 和假机器 |
 

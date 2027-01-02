@@ -1,20 +1,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { why, type Api } from "../api/api.ts";
 import type { MachineView, Me, PipelineView } from "../generated/protocol.ts";
-import {
-  gathered,
-  giving,
-  isReady,
-  lentTo,
-  narrowed,
-  preparation,
-  readiness,
-  takes,
-} from "../model/project.ts";
-import { Big, Small } from "../parts/button.tsx";
+import { giving, isReady, lentTo, narrowed, preparation, readiness, takes } from "../model/project.ts";
+import { Big } from "../parts/button.tsx";
 import { Dialog } from "../parts/dialog.tsx";
 import { Segments } from "../parts/field.tsx";
 import { go, useNow } from "../parts/hooks.ts";
+import { Icon, IconButton } from "../parts/icon.tsx";
 import { Tick } from "../parts/tick.tsx";
 
 interface ReadinessProps {
@@ -45,64 +37,66 @@ export function Readiness(props: ReadinessProps) {
     <main>
       <div class="head">
         <h1>机器</h1>
-        <p>{gathered(machines, repo)}</p>
         {me.owner && (
           <div class="doings">
-            <Small
+            <IconButton
+              kind="sliders"
+              label="选哪几台机器"
               onClick={() => {
                 setAsked("choose");
               }}
-            >
-              选机器
-            </Small>
+            />
           </div>
         )}
       </div>
       {problem !== "" && <p class="problem">{problem}</p>}
-      {machines.map((machine) => {
-        const lent = lentTo(machine, repo);
-        if (!lent) return null;
-        const settled = lent.fit && lent.fit.state !== "checking" && machine.online;
-        return (
-          <section key={machine.machine} class={`machine ${machine.online ? "" : "away"}`}>
-            <header>
-              <span class={`lamp ${machine.online ? (isReady(lent) ? "" : "held") : "off"}`} />
-              <h2>{machine.machine}</h2>
-              <span class="standing">{readiness(machine, lent)}</span>
-              {settled && me.admin && (
-                <div class="doings">
-                  <Small onClick={() => void check(machine.machine)}>再查一次</Small>
-                </div>
-              )}
-            </header>
-            <ul class="prepared">
-              {preparation(machine, lent, nowMs).map(({ name, state, note }) => (
-                <li key={name} class={state}>
-                  {name}
-                  {note !== undefined && <small>{note}</small>}
-                </li>
-              ))}
-            </ul>
-            <p class="only">
-              <span>接哪些流水线</span>
-              {takes(lent, pipelines)}
-              {me.owner && (
-                <Small
-                  onClick={() => {
-                    setPicking(machine.machine);
-                  }}
-                >
-                  改
-                </Small>
-              )}
-            </p>
-          </section>
-        );
-      })}
+      <div class="tiles">
+        {machines.map((machine) => {
+          const lent = lentTo(machine, repo);
+          if (!lent) return null;
+          const settled = lent.fit && lent.fit.state !== "checking" && machine.online;
+          return (
+            <section key={machine.machine} class={`tile ${machine.online ? "" : "away"}`}>
+              <header>
+                <span
+                  class={`lamp ${machine.online ? (isReady(lent) ? "" : "held") : "off"}`}
+                  role="img"
+                  aria-label={readiness(machine, lent)}
+                />
+                <h2 title={readiness(machine, lent)}>{machine.machine}</h2>
+                {settled && me.admin && (
+                  <div class="doings">
+                    <IconButton kind="refresh" label="再查一次" onClick={() => void check(machine.machine)} />
+                  </div>
+                )}
+              </header>
+              <ul class="prepared">
+                {preparation(machine, lent, nowMs).map(({ name, state, note }) => (
+                  <li key={name} class={state}>
+                    {name}
+                    {note !== undefined && <small>{note}</small>}
+                  </li>
+                ))}
+              </ul>
+              <p class="only" title="接哪些流水线">
+                <Icon kind="flow" />
+                {takes(lent, pipelines)}
+                {me.owner && (
+                  <IconButton
+                    kind="sliders"
+                    label="改接哪些流水线"
+                    onClick={() => {
+                      setPicking(machine.machine);
+                    }}
+                  />
+                )}
+              </p>
+            </section>
+          );
+        })}
+      </div>
       {machines.length === 0 && (
-        <p class="empty">
-          {me.owner ? "还没有给它机器。点「选机器」，订单才有人做。" : "还没有给它机器，找工厂的主人。"}
-        </p>
+        <p class="empty">{me.owner ? "还没选机器" : "还没有给它机器，找工厂的主人。"}</p>
       )}
       {me.owner && (
         <p class="quiet">
@@ -113,7 +107,7 @@ export function Readiness(props: ReadinessProps) {
               setAsked("remove");
             }}
           >
-            把这个项目从工厂移除
+            移除这个项目
           </button>
         </p>
       )}
@@ -174,7 +168,6 @@ function Choose({ api, repo, refresh, close }: ChooseProps) {
   return (
     <Dialog title="给它用哪几台机器" onClose={close}>
       <div class="ticks">
-        {!all && problem === "" && <p class="hint">正在看有哪些机器…</p>}
         {all?.map((machine) => (
           <Tick
             key={machine.machine}
@@ -223,7 +216,7 @@ function Remove({ api, repo, removed, close }: RemoveProps) {
   };
   return (
     <Dialog title={`移除 ${repo}`} danger onClose={close}>
-      <p>工厂不再管它。GitHub 上的代码、Issue 和 PR 都不动，以后再加进来，原来的订单还在。</p>
+      <p>GitHub 上的都不动，以后再加回来，原来的订单还在。</p>
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p />
@@ -259,7 +252,6 @@ function Pick({ api, repo, machine, machines, pipelines, refresh, close }: PickP
   };
   return (
     <Dialog title={`${machine} 接哪些流水线`} onClose={close}>
-      <p class="hint">只管这个项目，改了马上生效。</p>
       <Segments
         label="接哪些流水线"
         options={[

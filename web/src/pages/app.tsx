@@ -6,9 +6,12 @@ import type { InstallView, MachineView, Me, ProjectView, Workshop } from "../gen
 import { choices, pipelines, repo } from "../model/order.ts";
 import { busyness, inOrder, landing, owner, route, short } from "../model/project.ts";
 import { Big } from "../parts/button.tsx";
+import { Face } from "../parts/face.tsx";
 import { GitHubMark } from "../parts/github.tsx";
 import { InProject, useHere, within } from "../parts/here.ts";
 import { go, usePath } from "../parts/hooks.ts";
+import { IconButton } from "../parts/icon.tsx";
+import { useKnocks } from "../parts/knocks.ts";
 import { Menu } from "../parts/menu.tsx";
 import { Picker } from "../parts/picker.tsx";
 import { Stage } from "../parts/stage.tsx";
@@ -133,6 +136,7 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
   const onSettings = kind === "settings" && me.owner;
   const onProjects = !onMachines && !onTopology && !onSettings;
   const wanted = onMachines || (onProjects && me.owner && projects.length === 0);
+  const knocks = useKnocks(api, onMachines);
   const look = async (): Promise<void> => {
     const answer = await api.machines();
     if (answer.kind === "ok") setMachines(answer.value);
@@ -166,7 +170,6 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
             <HomeLink>
               <Wordmark />
             </HomeLink>
-            <span class="repo">全部项目</span>
           </div>
         </div>
         <Nav pages={pages} />
@@ -187,10 +190,15 @@ function Lobby({ api, send, hall, kind, adding, refresh, started }: LobbyProps) 
           refresh={refresh}
         />
       )}
-      {onMachines && machines && (
-        <Machines api={api} machines={machines} idle={projects.length === 0} refresh={() => void look()} />
+      {onMachines && (
+        <Machines
+          api={api}
+          machines={machines}
+          knocks={knocks}
+          idle={projects.length === 0}
+          refresh={() => void look()}
+        />
       )}
-      {onMachines && !machines && <p class="empty">正在看…</p>}
     </div>
   );
 }
@@ -201,7 +209,6 @@ function Again({ me }: { readonly me: Me }) {
     <section class="banner">
       <div>
         <h2>重新登录一次，GitHub 上才显示成你</h2>
-        <p>不重新登录也能用，只是你下的单、提的意见会先显示成工厂。</p>
       </div>
       <a class="small" href="/login">
         重新登录
@@ -295,7 +302,6 @@ function Door() {
       <h1>
         <Wordmark />
       </h1>
-      <p>一间 Agent 工厂。用 GitHub 账号登录，能写入工厂里任何一个项目的人都能进来。</p>
       {why !== undefined && <p class="problem">{why}</p>}
       <Big
         onClick={() => {
@@ -343,20 +349,26 @@ interface WhoProps {
 function Who({ api, me, live }: WhoProps) {
   return (
     <span class="who">
-      {live !== undefined && (
-        <span class={`lamp ${live ? "" : "off"}`} title={live ? "实时" : "断开了，正在重连"} />
-      )}
-      {me.login}
-      <button
-        type="button"
+      <span class="mine" title={me.login}>
+        <Face login={me.login} />
+        {live !== undefined && (
+          <span
+            class={`lamp ${live ? "" : "off"}`}
+            role="img"
+            aria-label={live ? "实时" : "断开了，正在重连"}
+          />
+        )}
+      </span>
+      <b>{me.login}</b>
+      <IconButton
+        kind="leave"
+        label="退出登录"
         onClick={() =>
           void api.leave().then(() => {
             location.assign("/");
           })
         }
-      >
-        退出
-      </button>
+      />
     </span>
   );
 }
@@ -435,6 +447,8 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
   const here = useHere();
   const blocked = typeof view.shop.problem === "string" || view.shop.pipelines.length === 0;
   const first = kind !== "o" && kind !== "pipelines" && hall.me.owner && orders.length === 0 && !blocked;
+  const manned = (hall.projects.find(({ repo }) => repo === project)?.machines.length ?? 0) > 0;
+  const onBoard = kind !== "o" && kind !== "machines" && kind !== "pipelines";
   const onFloor = kind === "machines" || kind === "pipelines";
   const { machines, workshop, refresh } = useFloor(api, view, onFloor);
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
@@ -464,10 +478,9 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
             { path: here("/"), on: !onFloor, name: "看板" },
             { path: here("/pipelines"), on: kind === "pipelines", name: "流水线" },
             { path: here("/machines"), on: kind === "machines", name: "机器" },
-            ...(hall.me.owner ? [{ path: "/topology", on: false, name: "拓扑" }] : []),
           ]}
         />
-        {current && !onFloor && (
+        {current && onBoard && (
           <Picker
             choices={choices(all, orders)}
             chosen={current.id}
@@ -477,7 +490,7 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
           />
         )}
         <Who api={api} me={view.me} live={view.live} />
-        {!first && (
+        {!first && onBoard && (
           <Big
             disabled={view.shop.pipelines.length === 0}
             onClick={() => {
@@ -498,14 +511,24 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
         </section>
       )}
       {first && (
-        <Begin now="order" title="下第一张单" hint="机器还在准备也能下，准备好了就开始做。">
-          <Big
-            onClick={() => {
-              setPlacing(true);
-            }}
-          >
-            下单
-          </Big>
+        <Begin now={manned ? "order" : "machine"} done={manned ? ["machine", "project"] : ["project"]}>
+          {manned ? (
+            <Big
+              onClick={() => {
+                setPlacing(true);
+              }}
+            >
+              下第一张单
+            </Big>
+          ) : (
+            <Big
+              onClick={() => {
+                go("/machines");
+              }}
+            >
+              接一台电脑
+            </Big>
+          )}
         </Begin>
       )}
       {kind === "o" && order && (
@@ -541,7 +564,6 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
           refresh={refresh}
         />
       )}
-      {onFloor && !(kind === "machines" ? machines : workshop) && <p class="empty">正在看…</p>}
       {kind !== "o" && !onFloor && current && (
         <Board key={current.id} api={api} pipeline={current} orders={orders} put={live.put} />
       )}
