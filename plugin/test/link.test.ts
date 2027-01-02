@@ -118,6 +118,31 @@ test("从市场装的会说一声；工厂叫它更新就断开两分钟，中�
   expect(last()?.kind).toBe("online");
 });
 
+test("从市场装的掉线以后占着旧连接，重新连上才放手，免得 Cindy 趁空更新", async () => {
+  renews = true;
+  coming.push(HELLO, { kind: "lost", reason: "断了" });
+  await link.next(0);
+  opened = { kind: "unreachable", reason: "还没好" };
+  while (now < 60_000) await link.next(0);
+  expect(last()?.kind).toBe("offline");
+  expect(calls).not.toContain("关掉 c1");
+  opened = { kind: "open", connection: "c2" };
+  coming = [];
+  while (last()?.kind !== "connecting") await link.next(0);
+  coming.push(HELLO);
+  await link.next(0);
+  expect(last()?.kind).toBe("online");
+  expect(calls.slice(-2)).toEqual([`打开 https://${SERVER}/v1/work?version=0.5.0&renews=1`, "关掉 c1"]);
+});
+
+test("工厂嫌插件太旧时不占着，好让 Cindy 更新它", async () => {
+  renews = true;
+  coming.push('event: plugin_update\ndata: {"minimum":"0.16.0","required":true}\n\n');
+  await link.next(0);
+  expect(last()).toMatchObject({ kind: "offline", minimum: "0.16.0" });
+  expect(calls.at(-1)).toBe("关掉 c1");
+});
+
 test("没填地址就不连，填了马上连，删了马上断", async () => {
   server = null;
   await link.next(20_000);
