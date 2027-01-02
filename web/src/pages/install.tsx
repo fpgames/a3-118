@@ -298,7 +298,7 @@ function Have({ api, earlier, next }: StepProps & { readonly earlier: string | u
           rows={3}
           spellcheck={false}
           aria-label="私钥"
-          placeholder="-----BEGIN RSA PRIVATE KEY-----"
+          placeholder="从头到尾整段粘进来"
           value={key}
           onInput={(event) => {
             setKey(event.currentTarget.value);
