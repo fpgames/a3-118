@@ -370,6 +370,13 @@ dialog .options {
   background: var(--glass-hot);
   color: var(--white);
 }
+.icon-button.danger {
+  color: var(--danger-text);
+}
+.icon-button:disabled {
+  color: var(--disabled);
+  cursor: default;
+}
 .icon-button.on {
   color: var(--primary);
 }
@@ -623,6 +630,7 @@ dialog .options {
 }
 .card-foot {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0 12px;
   padding: 8px 0 11px;
@@ -634,7 +642,36 @@ dialog .options {
   margin-left: auto;
 }
 .returned {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--pink);
+}
+.returned .icon {
+  width: 15px;
+  height: 15px;
+}
+.words > .stat {
+  margin-bottom: 14px;
+}
+.body > .stat {
+  margin: 0 0 14px;
+}
+.line .light,
+.line .mark {
+  width: 20px;
+  height: 20px;
+}
+.line .mark {
+  flex: none;
+  fill: currentColor;
+}
+.light.unknown {
+  color: var(--spark);
+}
+.bench-tools {
+  display: flex;
+  align-self: end;
 }
 .light {
   flex: none;
@@ -807,17 +844,6 @@ dialog .options {
   color: var(--spark);
   margin-right: 12px;
 }
-.back {
-  height: 44px;
-  padding: 0 16px;
-  background: var(--glass-hot);
-  border: 1px solid var(--glass-shine);
-  font: 700 16px/24px var(--text);
-}
-.back:hover {
-  background: var(--white);
-  color: var(--ink);
-}
 .label {
   padding: 0 12px;
   background: var(--spark);
@@ -951,6 +977,10 @@ dialog .options {
 .node span {
   min-width: 0;
 }
+.node .icon {
+  margin-left: auto;
+  color: var(--spark);
+}
 .node b {
   display: block;
   font-size: 18px;
@@ -992,6 +1022,14 @@ dialog .options {
   border: solid var(--spark);
   border-width: 2px 2px 0 0;
   transform: rotate(45deg);
+}
+.backs {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
 }
 .backs path {
   fill: none;
@@ -1052,6 +1090,12 @@ dialog .options {
 .tries button.on {
   background: var(--glass-shine);
   color: var(--white);
+}
+.tries .light {
+  width: 16px;
+  height: 16px;
+  margin-left: 7px;
+  vertical-align: -3px;
 }
 .tries em {
   margin-left: 7px;
@@ -1438,14 +1482,17 @@ nav.pages a[aria-current] {
 .only {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 10px 20px 12px;
+  gap: 10px;
+  min-height: 52px;
+  padding: 4px 8px 4px 18px;
   border-top: 1px solid var(--glass-edge);
   font-size: 15px;
 }
-.only span {
+.only > .icon {
   color: var(--spark);
+}
+.only .icon-button {
+  margin-left: auto;
 }
 .lent {
   display: block;
@@ -1554,6 +1601,14 @@ nav.pages a[aria-current] {
 .machine.away h2,
 .machine.away dd {
   color: var(--soft);
+}
+.lamp.idle {
+  background: var(--disabled);
+}
+.small .lamp {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: 1px;
 }
 .lamp.held {
   background: var(--warning);
@@ -1817,7 +1872,7 @@ input[type="checkbox"] {
 }
 .bench-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto auto;
   gap: 16px;
   padding: 16px 20px 18px;
 }
@@ -2223,6 +2278,8 @@ dialog.wide {
   .title h1 {
     font-size: 25px;
     line-height: 34px;
+    flex: 1;
+    min-width: 0;
   }
   .title h1 em {
     font-size: 18px;
@@ -2231,11 +2288,6 @@ dialog.wide {
   .title .doings {
     margin: 0;
     width: 100%;
-  }
-  .back {
-    height: 38px;
-    font-size: 15px;
-    padding: 0 12px;
   }
   .banner {
     flex-direction: column;
@@ -3328,4 +3380,9 @@ input.six {
     left: calc(50% - 6px);
     transform: rotate(135deg);
   }
+}
+
+.banner .doings .big,
+.banner .doings .small {
+  height: 46px;
 }

@@ -457,7 +457,7 @@ function Tune({ api, machine, tune, remove, close }: TuneProps) {
           }}
         >
           <b>{modelText(tuning.model) ?? "跟着 Cindy 的默认"}</b>
-          <small>{machine.online ? "换一个" : "它离线了，看不到有哪些模型"}</small>
+          <small>{machine.online ? "换一个" : "离线"}</small>
         </button>
       </Field>
       {tuning.full_access != null && (
@@ -509,7 +509,7 @@ function Remove({ api, machine, refresh, close }: RemoveProps) {
   };
   return (
     <Dialog title={`移除 ${machine.machine}`} danger onClose={close}>
-      <p>它的密钥马上失效，它不会再接活。交到它手上还没做完的订单，会换一台机器、开新会话接着做。</p>
+      <p>手上没做完的订单会换一台机器接着做。</p>
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="dialog-foot">
         <p />

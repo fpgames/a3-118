@@ -22,6 +22,11 @@ const PATHS = {
   broken:
     "M6.200 3.800 7.600 2.400a2.900 2.900 0 0 1 4.100 4.100L10.300 7.900M9.800 12.200l-1.400 1.400a2.900 2.900 0 0 1-4.100-4.100L5.700 8.100M2 4.600l1.800.600M4.800 2l.600 1.800M14 11.400l-1.800-.600M11.200 14l-.600-1.800",
   clock: "M14.200 8a6.200 6.200 0 1 1-12.400 0 6.200 6.200 0 1 1 12.400 0M8 4.600V8l2.400 1.500",
+  back: "M6 3.200 2.800 6.400 6 9.600M3 6.400h6.400a3.800 3.800 0 0 1 0 7.600H7",
+  left: "M9.800 3.200 5 8l4.800 4.800",
+  right: "M6.200 3.200 11 8l-4.800 4.800",
+  trash:
+    "M2.600 4.400h10.800M6 4.200V2.400h4v1.800M4 4.600l.700 9h6.600l.700-9M6.800 7.200v3.800M9.200 7.200v3.800",
   layers:
     "M8 1.900 14.400 5.200 8 8.500 1.600 5.200zM1.800 8.400 8 11.600l6.200-3.200M1.800 11.400 8 14.500l6.200-3.100",
   chip: "M4.400 4.400h7.200v7.200H4.400zM6.400 1.800v2.600M9.600 1.800v2.600M6.400 11.600v2.600M9.600 11.600v2.600M1.800 6.400h2.600M1.800 9.600h2.600M11.600 6.400h2.600M11.600 9.600h2.600",
@@ -42,18 +47,28 @@ interface IconButtonProps {
   readonly label: string;
   readonly on?: boolean;
   readonly busy?: boolean;
+  readonly danger?: boolean;
+  readonly disabled?: boolean;
   readonly onClick: () => void;
 }
 
-export function IconButton({ kind, label, on, busy = false, onClick }: IconButtonProps) {
+export function IconButton({
+  kind,
+  label,
+  on,
+  busy = false,
+  danger = false,
+  disabled = false,
+  onClick,
+}: IconButtonProps) {
   return (
     <button
       type="button"
-      class={`icon-button ${on === true ? "on" : ""} ${busy ? "busy" : ""}`}
+      class={`icon-button ${on === true ? "on" : ""} ${busy ? "busy" : ""} ${danger ? "danger" : ""}`}
       title={label}
       aria-label={label}
       aria-pressed={on}
-      disabled={busy}
+      disabled={busy || disabled}
       onClick={onClick}
     >
       <Icon kind={kind} />

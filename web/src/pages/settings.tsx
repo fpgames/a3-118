@@ -66,13 +66,13 @@ export function Settings({ api, started }: SettingsProps) {
               )}
             </Row>
             <Row name="图片和视频" act={change("files", house.files ? "换" : "配上")}>
-              {house.files ? place(house.files) : <i>还没配，交不了图片和视频</i>}
+              {house.files ? place(house.files) : <i>没配</i>}
             </Row>
             <Row name="信得过的大文件服务" act={change("hosts", "改")}>
               {house.lfs_hosts.length === 0 ? "只用 GitHub 自带的" : house.lfs_hosts.join("、")}
             </Row>
             <Row name="验证码" act={change("digits", house.bound ? "换一个" : "绑定")}>
-              {house.bound ? <b class="good">✓ 绑定了</b> : <i>还没绑定，网页上重置不了</i>}
+              {house.bound ? <b class="good">✓ 绑定了</b> : <i>没绑定</i>}
             </Row>
           </section>
           <section class="panel settings">
@@ -188,8 +188,8 @@ function Reset({ api, house, started, close }: ResetProps) {
   const blocked = stuck ?? (house.bound ? undefined : "先绑定验证码，再来重置。");
   return (
     <Dialog title="重置工厂" danger onClose={close}>
-      <p>回到第一次打开的样子：项目、机器、订单、主人和这些设置都要重新来。</p>
-      <p class="hint">数据都留着，在主机上能换回来。GitHub 上的 Issue 和 PR 不动。</p>
+      <p>项目、机器、订单和设置都要从头来。</p>
+      <p class="hint">旧数据留着，在主机上能换回来。</p>
       {blocked !== undefined && <p class="problem">{blocked}</p>}
       {blocked === undefined && (
         <>

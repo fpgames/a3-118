@@ -2,6 +2,7 @@ import type { AdviceKind, OrderView } from "../generated/protocol.ts";
 import { advised, status } from "../model/order.ts";
 import { Big, Small } from "../parts/button.tsx";
 import { useHere } from "../parts/here.ts";
+import { Icon } from "../parts/icon.tsx";
 import { Sign } from "../parts/sign.tsx";
 import type { Question } from "./ask.tsx";
 
@@ -31,7 +32,6 @@ export function Foreman({ order, repo, nowMs, pipeline, ask }: ForemanProps) {
         <Sign kind="look" />
         <div>
           <h2>{status(order, nowMs)}</h2>
-          <p>看有没有重复、冲突，没问题就自己开工。</p>
         </div>
         <div class="doings">
           <Small onClick={ask("start")}>直接开工</Small>
@@ -58,7 +58,12 @@ export function Foreman({ order, repo, nowMs, pipeline, ask }: ForemanProps) {
           )}
         </h2>
         <p>{reason}</p>
-        {pipeline !== undefined && <p class="hint">更适合走「{pipeline}」</p>}
+        {pipeline !== undefined && (
+          <span class="stat small-stat" title="更适合走这条流水线">
+            <Icon kind="flow" />
+            {pipeline}
+          </span>
+        )}
       </div>
       <div class="doings">
         <Small onClick={ask("start")}>直接开工</Small>

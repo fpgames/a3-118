@@ -27,7 +27,7 @@ export function Reply({ api, order, asked, put }: ReplyProps) {
     if (answer.kind === "ok") put(answer.value);
     else setProblem(answer.kind === "failed" ? answer.reason : "登录过期了，刷新页面重新登录");
   };
-  const hint = choices.length > 0 ? "都不合适就自己写，也可以补充一句" : "写下你的决定";
+  const hint = choices.length > 0 ? "自己写，或者补充一句" : "写下你的决定";
   return (
     <section class="banner reply">
       <div>
@@ -62,9 +62,8 @@ export function Reply({ api, order, asked, put }: ReplyProps) {
       />
       {problem !== "" && <p class="problem">{problem}</p>}
       <div class="reply-foot">
-        <p class="hint">答完它在原来的会话里接着做。</p>
         <Big disabled={busy || note === ""} onClick={() => void send()}>
-          就这样
+          回答
         </Big>
       </div>
     </section>

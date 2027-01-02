@@ -136,14 +136,7 @@ function Configure({ saved, api, machines, refresh, close }: Settings & { readon
       <div class="field">
         <Segments label="会话类型" options={ROLES} chosen={role} choose={setRole} disabled={busy} />
       </div>
-      <Field
-        name="模型和思考强度"
-        hint={
-          role === "development"
-            ? "步骤单独选过模型时，优先用步骤的设置。"
-            : "不参与开发。评审只交报告，由工厂核对后发到 PR。"
-        }
-      >
+      <Field name="模型和思考强度">
         <button
           type="button"
           class="picked"
@@ -193,11 +186,10 @@ function Configure({ saved, api, machines, refresh, close }: Settings & { readon
         </p>
       )}
       {profile.permission === "bypassPermissions" && !machines.some((m) => m.tuning.full_access) && (
-        <p class="problem">还没有获准完全访问的机器。请工厂主人到「机器」里授权，否则订单会等待。</p>
+        <p class="problem">还没有机器允许完全访问，先去「机器」里打开，不然订单会一直等</p>
       )}
-      <p class="hint">新订单在项目里使用独立工作目录。已有会话和合并授权不变。</p>
       {changed.some(({ id }) => draft[id].permission !== (id === "review" ? "ask" : "auto")) && (
-        <p class="hint">更改默认权限需要 0.14.0 或更新的插件。</p>
+        <p class="hint">插件要 0.14.0 或更新</p>
       )}
       {problem && (
         <p class="problem" role="alert">
@@ -205,7 +197,9 @@ function Configure({ saved, api, machines, refresh, close }: Settings & { readon
         </p>
       )}
       <div class="dialog-foot">
-        <Small onClick={close}>取消</Small>
+        <Big tone="secondary" onClick={close}>
+          算了
+        </Big>
         <Big disabled={busy || changed.length === 0 || invalid !== undefined} onClick={() => void save()}>
           {full ? "确认完全访问并保存" : "保存"}
         </Big>

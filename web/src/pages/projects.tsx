@@ -200,7 +200,7 @@ function Add({ api, send, refresh, close }: AddProps) {
   if (nowhere && page !== undefined)
     return (
       <Dialog title="加一个项目" onClose={close}>
-        <p>工厂的 GitHub App 还没装到你的任何仓库上。去 GitHub 上选好仓库，回来就能加。</p>
+        <p>工厂的 GitHub App 还没装到你的仓库上。</p>
         <div class="dialog-foot">
           <p />
           <Big tone="secondary" onClick={close}>

@@ -209,7 +209,6 @@ function Again({ me }: { readonly me: Me }) {
     <section class="banner">
       <div>
         <h2>重新登录一次，GitHub 上才显示成你</h2>
-        <p>不重新登录也能用，只是你下的单、提的意见会先显示成工厂。</p>
       </div>
       <a class="small" href="/login">
         重新登录
@@ -449,6 +448,7 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
   const blocked = typeof view.shop.problem === "string" || view.shop.pipelines.length === 0;
   const first = kind !== "o" && kind !== "pipelines" && hall.me.owner && orders.length === 0 && !blocked;
   const manned = (hall.projects.find(({ repo }) => repo === project)?.machines.length ?? 0) > 0;
+  const onBoard = kind !== "o" && kind !== "machines" && kind !== "pipelines";
   const onFloor = kind === "machines" || kind === "pipelines";
   const { machines, workshop, refresh } = useFloor(api, view, onFloor);
   const order = kind === "o" ? view.orders.get(Number(id)) : undefined;
@@ -478,10 +478,9 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
             { path: here("/"), on: !onFloor, name: "看板" },
             { path: here("/pipelines"), on: kind === "pipelines", name: "流水线" },
             { path: here("/machines"), on: kind === "machines", name: "机器" },
-            ...(hall.me.owner ? [{ path: "/topology", on: false, name: "拓扑" }] : []),
           ]}
         />
-        {current && !onFloor && (
+        {current && onBoard && (
           <Picker
             choices={choices(all, orders)}
             chosen={current.id}
@@ -491,7 +490,7 @@ function Shopfloor({ api, live, view, hall, project, refreshHall }: ShopfloorPro
           />
         )}
         <Who api={api} me={view.me} live={view.live} />
-        {!first && (
+        {!first && onBoard && (
           <Big
             disabled={view.shop.pipelines.length === 0}
             onClick={() => {

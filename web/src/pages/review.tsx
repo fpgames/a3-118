@@ -23,7 +23,7 @@ export function ReviewSettings(props: Settings) {
           setOpen(true);
         }}
       >
-        正式 PR 评审 · {status}
+        <span class={`lamp ${enabled ? "" : "idle"}`} role="img" aria-label={status} /> PR 评审
       </Small>
       {open && (
         <Configure
@@ -68,7 +68,7 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
   const unchanged = enabled === saved.enabled && skill === saved.skill && merge === saved.auto_merge;
   const missing = enabled && (!skill || !skills?.includes(skill));
   return (
-    <Dialog title="正式 PR 评审" onClose={close}>
+    <Dialog title="PR 评审" onClose={close}>
       <div class="checks">
         <label>
           <input
@@ -115,7 +115,9 @@ function Configure({ api, saved, refresh, close }: Settings & { readonly close: 
         </p>
       )}
       <div class="dialog-foot">
-        <Small onClick={close}>取消</Small>
+        <Big tone="secondary" onClick={close}>
+          算了
+        </Big>
         <Big disabled={busy || missing || unchanged} onClick={() => void save()}>
           {merge ? "保存并授权" : "保存"}
         </Big>
