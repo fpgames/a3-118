@@ -1261,6 +1261,9 @@ textarea::placeholder {
   line-height: 20px;
   color: var(--spark);
 }
+.dialog-foot p:empty {
+  flex-basis: 0;
+}
 
 .door {
   min-height: 100vh;
